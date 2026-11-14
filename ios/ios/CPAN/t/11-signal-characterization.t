@@ -1,0 +1,73 @@
+#!perl
+
+use strict;
+use warnings;
+use Config;
+use POSIX ();
+use Test::More;
+
+plan skip_all => 'iOS pseudofork support is not enabled'
+    unless $^O =~ /darwin-ios/ && $Config::Config{d_pseudofork};
+
+my $pid;
+my $handler_count = 0;
+$SIG{USR1} = sub { ++$handler_count };
+
+my $plain_raise_result = POSIX::raise('SIGUSR1');
+ok($plain_raise_result, 'POSIX::raise succeeds without pseudofork');
+ok($handler_count >= 0,
+   'parent remains usable after POSIX::raise without pseudofork');
+
+my $self_signal_result = kill 'USR1', $$;
+is($self_signal_result, 1, 'self-directed process signal succeeds without pseudofork');
+is($handler_count, 2,
+   'self-directed process signal reaches the parent Perl handler without pseudofork');
+
+my @targeted_signal_calls = (
+    [ 'builtin symbolic kill', sub { kill 'USR1', $_[0] } ],
+    [ 'builtin numeric kill',   sub { kill 30, $_[0] } ],
+    [ 'POSIX::kill',            sub { POSIX::kill($_[0], 'SIGUSR1') } ],
+);
+
+for my $signal_call (@targeted_signal_calls) {
+    my ($label, $send_signal) = @{$signal_call};
+    pipe my $reader, my $writer
+        or BAIL_OUT("pipe unavailable: $!");
+
+    $pid = fork();
+    if (!defined $pid) {
+        BAIL_OUT("fork unavailable: $!");
+    }
+    elsif ($pid == 0) {
+        close $reader;
+        syswrite($writer, "ready\n");
+        sleep 1;
+        syswrite($writer, "child_handler=$handler_count\n");
+        close $writer;
+        exit 0;
+    }
+
+    close $writer;
+    my $ready = <$reader> // '';
+    my $send_result = $send_signal->($pid);
+    my $report = <$reader> // '';
+    close $reader;
+    my $waited = waitpid($pid, 0);
+    my ($child_handler) = $report =~ /child_handler=(\d+)/;
+
+    ok($ready eq "ready\n", "$label child reports ready");
+    is($send_result, 1, "$label reports one pseudo-child signaled");
+    is($waited, $pid, "$label child is reaped");
+    is($child_handler, 1, "$label reaches the child Perl handler");
+}
+
+my $parent_raise_result = POSIX::raise('SIGUSR1');
+ok($parent_raise_result, 'POSIX::raise succeeds');
+ok($handler_count >= 0,
+   'parent remains usable after process-directed POSIX::raise');
+
+diag join ' ',
+    "parent_raise=$parent_raise_result",
+    "parent_handler=$handler_count";
+
+done_testing();
