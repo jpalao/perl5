@@ -523,10 +523,61 @@ however libperl.dylib and the built modules can be embedded on an iOS or
 Apple TV application and can be consumed from C/C++/Objective-C code.
 Swift interfaces are planned.
 
-On iOS the fork call (and others like execv) exist, however these will
-fail at runtime. On Apple TV it seems to not exist at all, and the perl
-wrappers will always fail. Windows-like fork emulation is in the
-roadmap.
+=head3 Signals and pseudofork
+
+iOS pseudofork interpreters run as pthread-backed interpreters in the same
+native process. They have negative pseudo-PIDs and are not isolated POSIX
+processes. The current signal behavior therefore differs from a real
+C<fork()> in the following ways:
+
+=over 4
+
+=item *
+
+Builtin C<kill> and C<POSIX::kill> can target a live pseudofork child by its
+negative pseudo-PID. The iOS pseudofork layer resolves that ID and sends the
+signal to the child's pthread. Only pseudofork children are routable this
+way in the current implementation; ordinary embedded interpreters are not
+yet in the shared signal registry.
+
+=item *
+
+C<SIGUSR1> remains a normal Perl signal for the receiving child, including
+its installed Perl handler. In addition, a C<SIGUSR1> received by a
+pseudofork child records an event for its immediate parent. The parent
+handler, when applicable, runs later at a safe Perl async point. This
+parent notification is an iOS pseudofork extension and is not POSIX
+process behavior.
+
+=item *
+
+C<POSIX::raise('SIGUSR1')> from a pseudofork child is directed to that
+child's Perl thread. A process-directed signal can instead arrive on a
+non-Perl thread; without an interpreter context the current iOS signal
+boundary does not dispatch a Perl handler. Reliable signal routing for
+ordinary embedded interpreters is deferred until the interpreter registry
+is implemented.
+
+=item *
+
+C<SIGUSR2> is reserved by the iOS embedding contract as a cooperative
+termination request for a pseudofork child. It bypasses a user C<SIGUSR2>
+handler and exits the child at a Perl safe point through the normal
+pseudofork status and C<wait>/C<waitpid> path. This is the iOS replacement
+for tests that require C<SIGKILL>; sending native C<SIGKILL> to a pthread
+would terminate the entire application.
+
+=item *
+
+Signal dispositions and process state are still shared by all interpreters
+because they share one native process. A signal cannot provide the process
+isolation that a real C<fork()> would provide.
+
+=back
+
+The pseudofork implementation is available only for configured iOS targets
+that provide the required pthread and interpreter support. It does not make
+arbitrary subprocess execution or C<execv> available in the iOS sandbox.
 
 =head2 Cocoa
 
@@ -547,4 +598,4 @@ E<lt>garu@cpan.orgE<gt>
 
 =head1 DATE
 
-Last modified 2021-04-25
+Last modified 2026-11-16

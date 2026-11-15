@@ -71,6 +71,9 @@ Perl_ios_pseudofork_clear_current_pid(void);
 void
 Perl_ios_pseudofork_enqueue_parent_signal(int sig);
 
+int
+Perl_ios_pseudofork_termination_requested(void);
+
 void
 Perl_ios_pseudofork_dispatch_parent_events(pTHX);
 

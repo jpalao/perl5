@@ -39,6 +39,7 @@ struct Perl_ios_pseudofork_child {
     I32 exit_status;
     int exit_status_set;
     int status;
+    volatile sig_atomic_t termination_requested;
 };
 
 static pthread_mutex_t ios_pseudofork_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -556,6 +557,15 @@ Perl_ios_pseudofork_enqueue_parent_signal(int sig)
     if (sig == SIGUSR1 && ios_pseudofork_current_child != NULL
         && ios_pseudofork_current_child->parent_queue != NULL)
         ios_pseudofork_current_child->parent_queue->signal_pending = TRUE;
+    else if (sig == SIGUSR2 && ios_pseudofork_current_child != NULL)
+        ios_pseudofork_current_child->termination_requested = TRUE;
+}
+
+int
+Perl_ios_pseudofork_termination_requested(void)
+{
+    return ios_pseudofork_current_child != NULL
+        && ios_pseudofork_current_child->termination_requested;
 }
 
 void

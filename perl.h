@@ -4032,6 +4032,7 @@ void Perl_ios_pseudofork_join_all(pTHX_ PerlInterpreter *);
 void Perl_ios_pseudofork_record_exit_status(I32);
 int Perl_ios_pseudofork_get_exit_status(I32 *);
 int Perl_ios_pseudofork_kill(pTHX_ Pid_t, int);
+int Perl_ios_pseudofork_termination_requested(void);
 void Perl_ios_pseudofork_dispatch_parent_events(pTHX);
 #    define PERL_WAIT_FOR_CHILDREN \
         Perl_ios_pseudofork_join_all(aTHX_ my_perl)
@@ -7631,6 +7632,10 @@ C<strtoul>.
 #       if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
 #           define PERL_ASYNC_CHECK() \
                 do { \
+                    if (UNLIKELY(Perl_ios_pseudofork_termination_requested())) { \
+                        PL_exit_flags |= PERL_EXIT_EXPECTED; \
+                        my_exit(0); \
+                    } \
                     Perl_ios_pseudofork_dispatch_parent_events(aTHX); \
                     if (UNLIKELY(PL_sig_pending)) \
                         PL_signalhook(aTHX); \
