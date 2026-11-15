@@ -43,6 +43,9 @@ tie.
 #include "EXTERN.h"
 #define PERL_IN_MG_C
 #include "perl.h"
+#ifdef PERL_IOS
+#  include "ios_pseudofork.h"
+#endif
 #include "feature.h"
 
 #if defined(HAS_GETGROUPS) || defined(HAS_SETGROUPS)
@@ -1498,6 +1501,7 @@ Signal_t
 Perl_csighandler3(int sig, Siginfo_t *sip PERL_UNUSED_DECL, void *uap PERL_UNUSED_DECL)
 {
 #ifdef PERL_IOS
+    Perl_ios_pseudofork_enqueue_parent_signal(sig);
     if (PERL_GET_CONTEXT == NULL)
         return;
 #endif

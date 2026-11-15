@@ -15,8 +15,18 @@ typedef struct {
     PerlInterpreter *interp;
 } Perl_ios_pseudofork_child_arg;
 
+typedef struct Perl_ios_pseudofork_parent_queue
+    Perl_ios_pseudofork_parent_queue;
+
+struct Perl_ios_pseudofork_parent_queue {
+    Perl_ios_pseudofork_parent_queue *next;
+    PerlInterpreter *parent;
+    volatile sig_atomic_t signal_pending;
+};
+
 struct Perl_ios_pseudofork_child {
     Perl_ios_pseudofork_child *next;
+    Perl_ios_pseudofork_parent_queue *parent_queue;
     PerlInterpreter *parent;
     Pid_t parent_pid;
     Pid_t pid;
@@ -35,8 +45,10 @@ static pthread_mutex_t ios_pseudofork_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t ios_pseudofork_condition = PTHREAD_COND_INITIALIZER;
 static Pid_t ios_pseudofork_next_pid = 2;
 static Perl_ios_pseudofork_child *ios_pseudofork_children;
+static Perl_ios_pseudofork_parent_queue *ios_pseudofork_parent_queues;
 static pthread_once_t ios_pseudofork_pid_once = PTHREAD_ONCE_INIT;
 static pthread_key_t ios_pseudofork_pid_key;
+static __thread Perl_ios_pseudofork_child *ios_pseudofork_current_child;
 
 static int
 ios_pseudofork_ignore_sigpipe(void)
@@ -99,12 +111,14 @@ ios_pseudofork_start_child(void *arg)
 
     free(child_arg);
     ios_pseudofork_wait_for_thread(child);
+    ios_pseudofork_current_child = child;
     PERL_SET_THX(my_perl);
     if (Perl_ios_pseudofork_set_current_pid(
             Perl_ios_pseudofork_child_pid(child)) == -1) {
         Perl_ios_pseudofork_child_complete(child, 1 << 8);
         perl_destruct(my_perl);
         perl_free(my_perl);
+        ios_pseudofork_current_child = NULL;
         return NULL;
     }
     {
@@ -169,6 +183,7 @@ restart:
     perl_destruct(my_perl);
     perl_free(my_perl);
     Perl_ios_pseudofork_clear_current_pid();
+    ios_pseudofork_current_child = NULL;
     Perl_ios_pseudofork_child_complete(child, status);
     return NULL;
 }
@@ -178,6 +193,7 @@ Perl_ios_pseudofork_child_create(pTHX_ PerlInterpreter *parent,
                                   Pid_t parent_pid)
 {
     Perl_ios_pseudofork_child *child;
+    Perl_ios_pseudofork_parent_queue *parent_queue;
 
     Newxz(child, 1, Perl_ios_pseudofork_child);
     if (child == NULL)
@@ -186,6 +202,21 @@ Perl_ios_pseudofork_child_create(pTHX_ PerlInterpreter *parent,
     child->parent_pid = parent_pid;
 
     pthread_mutex_lock(&ios_pseudofork_mutex);
+    parent_queue = ios_pseudofork_parent_queues;
+    while (parent_queue != NULL && parent_queue->parent != parent)
+        parent_queue = parent_queue->next;
+    if (parent_queue == NULL) {
+        Newxz(parent_queue, 1, Perl_ios_pseudofork_parent_queue);
+        if (parent_queue == NULL) {
+            pthread_mutex_unlock(&ios_pseudofork_mutex);
+            Safefree(child);
+            return NULL;
+        }
+        parent_queue->parent = parent;
+        parent_queue->next = ios_pseudofork_parent_queues;
+        ios_pseudofork_parent_queues = parent_queue;
+    }
+    child->parent_queue = parent_queue;
     child->pid = ios_pseudofork_allocate_pid_locked();
     child->next = ios_pseudofork_children;
     ios_pseudofork_children = child;
@@ -517,6 +548,36 @@ Perl_ios_pseudofork_clear_current_pid(void)
     value = (Pid_t *)pthread_getspecific(ios_pseudofork_pid_key);
     (void)pthread_setspecific(ios_pseudofork_pid_key, NULL);
     free(value);
+}
+
+void
+Perl_ios_pseudofork_enqueue_parent_signal(int sig)
+{
+    if (sig == SIGUSR1 && ios_pseudofork_current_child != NULL
+        && ios_pseudofork_current_child->parent_queue != NULL)
+        ios_pseudofork_current_child->parent_queue->signal_pending = TRUE;
+}
+
+void
+Perl_ios_pseudofork_dispatch_parent_events(pTHX)
+{
+    Perl_ios_pseudofork_parent_queue *parent_queue;
+
+    for (;;) {
+        pthread_mutex_lock(&ios_pseudofork_mutex);
+        parent_queue = ios_pseudofork_parent_queues;
+        while (parent_queue != NULL
+               && (parent_queue->parent != aTHX
+                   || !parent_queue->signal_pending))
+            parent_queue = parent_queue->next;
+        if (parent_queue != NULL)
+            parent_queue->signal_pending = FALSE;
+        pthread_mutex_unlock(&ios_pseudofork_mutex);
+
+        if (parent_queue == NULL)
+            return;
+        Perl_csighandler3(SIGUSR1, NULL, NULL);
+    }
 }
 
 void
