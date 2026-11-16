@@ -88,6 +88,29 @@ ios_pseudofork_allocate_pid_locked(void)
 }
 
 static void
+ios_pseudofork_remove_parent_queue_locked(
+    Perl_ios_pseudofork_parent_queue *parent_queue)
+{
+    Perl_ios_pseudofork_child *child;
+    Perl_ios_pseudofork_parent_queue **link;
+
+    if (parent_queue->signal_pending)
+        return;
+    for (child = ios_pseudofork_children; child != NULL;
+         child = child->next) {
+        if (child->parent_queue == parent_queue)
+            return;
+    }
+    link = &ios_pseudofork_parent_queues;
+    while (*link != NULL && *link != parent_queue)
+        link = &(*link)->next;
+    if (*link == parent_queue) {
+        *link = parent_queue->next;
+        Safefree(parent_queue);
+    }
+}
+
+static void
 ios_pseudofork_wait_for_thread(
     Perl_ios_pseudofork_child *child)
 {
@@ -490,13 +513,16 @@ Perl_ios_pseudofork_child_reap(
     pTHX_ Perl_ios_pseudofork_child *child)
 {
     Perl_ios_pseudofork_child **link;
+    Perl_ios_pseudofork_parent_queue *parent_queue;
 
     pthread_mutex_lock(&ios_pseudofork_mutex);
+    parent_queue = child->parent_queue;
     link = &ios_pseudofork_children;
     while (*link != NULL && *link != child)
         link = &(*link)->next;
     if (*link == child)
         *link = child->next;
+    ios_pseudofork_remove_parent_queue_locked(parent_queue);
     pthread_mutex_unlock(&ios_pseudofork_mutex);
 
     Safefree(child);
@@ -582,6 +608,8 @@ Perl_ios_pseudofork_dispatch_parent_events(pTHX)
             parent_queue = parent_queue->next;
         if (parent_queue != NULL)
             parent_queue->signal_pending = FALSE;
+        if (parent_queue != NULL)
+            ios_pseudofork_remove_parent_queue_locked(parent_queue);
         pthread_mutex_unlock(&ios_pseudofork_mutex);
 
         if (parent_queue == NULL)
