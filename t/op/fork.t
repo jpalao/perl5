@@ -46,7 +46,7 @@ __END__
 $| = 1;
 if ($cid = fork) {
     sleep 1;
-    if ($result = (kill 9, $cid)) {
+    if ($result = (kill(($^O =~ /darwin-ios/ ? 'USR2' : 9), $cid))) {
 	print "ok 2\n";
     }
     else {

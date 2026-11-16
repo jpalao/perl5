@@ -545,7 +545,7 @@ launch_harness_with_idevicedebug() {
         return 1
     }
     echo "Launching $HARNESS_APP_ID with idevicedebug on $IOS_DEVICE_UUID"
-    idevicedebug -u "$IOS_DEVICE_UUID" run "$HARNESS_APP_ID"
+    idevicedebug -u "$IOS_DEVICE_UUID" --pass-signals run "$HARNESS_APP_ID"
     status=$?
     if [ "$status" -eq 0 ]; then
         echo "idevicedebug session exited successfully"
