@@ -15051,11 +15051,18 @@ Perl_ss_dup(pTHX_ PerlInterpreter *proto_perl, CLONE_PARAMS* param)
             break;
         case SAVEt_HPTR:			/* HV* reference */
         case SAVEt_APTR:			/* AV* reference */
-        case SAVEt_SPTR:			/* SV* reference */
             ptr = POPPTR(ss,ix);
             TOPPTR(nss,ix) = any_dup(ptr, proto_perl);
             sv = (const SV *)POPPTR(ss,ix);
             TOPPTR(nss,ix) = sv_dup(sv, param);
+            break;
+        case SAVEt_SPTR:			/* SV* reference */
+            ptr = POPPTR(ss,ix);
+            TOPPTR(nss,ix) = any_dup(ptr, proto_perl);
+            sv = (const SV *)POPPTR(ss,ix);
+            TOPPTR(nss,ix) = ptr == &proto_perl->Ibeginav
+                ? sv_dup_inc(sv, param)
+                : sv_dup(sv, param);
             break;
         case SAVEt_VPTR:			/* random* reference */
             ptr = POPPTR(ss,ix);
