@@ -7,6 +7,7 @@
 
 #import "PerlCtrl.h"
 #import "NativeMethods.h"
+#include "ios_interpreter.h"
 
 #include <stdio.h>
 #include <signal.h>
@@ -444,9 +445,15 @@ int CBRunPerlSystem(void *context, const char *selectedProgram, int argc, char *
     NSArray *childArguments = [args copy];
     NSString *childPwd = [pwd copy];
     NSString *childProgramName = selectedProgram != NULL ? [words[0] copy] : nil;
+    Perl_ios_interpreter *parentIdentity =
+        Perl_ios_interpreter_current();
+    Perl_ios_interpreter_retain(parentIdentity);
 
     NSThread *worker = [[NSThread alloc] initWithBlock:^{
         @autoreleasepool {
+            Perl_ios_interpreter *previousIdentity =
+                Perl_ios_interpreter_current();
+            Perl_ios_interpreter_set_current(parentIdentity);
             @try {
                 CBUnblockPerlSignalProbe();
                 NSError *perlError = nil;
@@ -483,6 +490,7 @@ int CBRunPerlSystem(void *context, const char *selectedProgram, int argc, char *
                 childResult = -1;
             }
             @finally {
+                Perl_ios_interpreter_set_current(previousIdentity);
                 [condition lock];
                 finished = YES;
                 [condition signal];
@@ -502,6 +510,7 @@ int CBRunPerlSystem(void *context, const char *selectedProgram, int argc, char *
     [childProgramName release];
     [childSwitches release];
     [condition release];
+    Perl_ios_interpreter_release(parentIdentity);
 
     PERL_SET_CONTEXT(parentContext);
     if (childResult < 0) {
@@ -542,56 +551,68 @@ void* CBRunPerl (char * json)
     }
     else
     {
+        Perl_ios_interpreter *parentIdentity =
+            Perl_ios_interpreter_current();
+        Perl_ios_interpreter_retain(parentIdentity);
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, (unsigned long)NULL), ^(void) {
             @autoreleasepool {
-                CBUnblockPerlSignalProbe();
-                NSString * filePath = [cbRunPerlDict objectForKey:@"filePath"];
-                NSString * absPwd = [cbRunPerlDict objectForKey:@"absPwd"];
-                BOOL fileExists = [[NSFileManager defaultManager] fileExistsAtPath:filePath];
+                Perl_ios_interpreter *previousIdentity =
+                    Perl_ios_interpreter_current();
+                Perl_ios_interpreter_set_current(parentIdentity);
+                @try {
+                    CBUnblockPerlSignalProbe();
+                    NSString * filePath = [cbRunPerlDict objectForKey:@"filePath"];
+                    NSString * absPwd = [cbRunPerlDict objectForKey:@"absPwd"];
+                    BOOL fileExists = [[NSFileManager defaultManager] fileExistsAtPath:filePath];
 
-                if (!fileExists && ![filePath isAbsolutePath] && absPwd != nil)
-                {
-                    NSString * pathWithCwd = [NSString stringWithFormat:@"%@/%@", absPwd, filePath];
-                    fileExists =  [[NSFileManager defaultManager] fileExistsAtPath:pathWithCwd];
-                    if (fileExists)
+                    if (!fileExists && ![filePath isAbsolutePath] && absPwd != nil)
                     {
-                        filePath = [NSString stringWithString: pathWithCwd];
-                    }
-                }
-
-                if (retval == 0)
-                {
-                    @try
-                    {
-                        NSError *perlError = nil;
-                        [
-                            [PerlCtrl alloc]
-                            initWithFileName:filePath
-                            withAbsolutePwd:absPwd
-                            withDebugger:debuggerEnabledForSwitches(
-                                [cbRunPerlDict objectForKey:@"switches"])
-                            withOptions:[cbRunPerlDict objectForKey:@"switches"]
-                            withArguments:[cbRunPerlDict objectForKey:@"args"]
-                            withStdinBytes:[cbRunPerlDict objectForKey:@"stdinBytes"]
-                            error:&perlError
-                            completion: (PerlCompletionBlock) ^ (int perlResult) {
-                                retval = perlResult;
-                                fflush(stdout);
-                                fflush(stderr);
-                                [NSThread sleepForTimeInterval: 0.05];
-                            }
-                        ];
-                        if (perlError) {
-                            retval = perlError.code;
+                        NSString * pathWithCwd = [NSString stringWithFormat:@"%@/%@", absPwd, filePath];
+                        fileExists =  [[NSFileManager defaultManager] fileExistsAtPath:pathWithCwd];
+                        if (fileExists)
+                        {
+                            filePath = [NSString stringWithString: pathWithCwd];
                         }
                     }
-                    @catch (NSException *)
+
+                    if (retval == 0)
                     {
-                        retval = 5;
+                        @try
+                        {
+                            NSError *perlError = nil;
+                            [
+                                [PerlCtrl alloc]
+                                initWithFileName:filePath
+                                withAbsolutePwd:absPwd
+                                withDebugger:debuggerEnabledForSwitches(
+                                    [cbRunPerlDict objectForKey:@"switches"])
+                                withOptions:[cbRunPerlDict objectForKey:@"switches"]
+                                withArguments:[cbRunPerlDict objectForKey:@"args"]
+                                withStdinBytes:[cbRunPerlDict objectForKey:@"stdinBytes"]
+                                error:&perlError
+                                completion: (PerlCompletionBlock) ^ (int perlResult) {
+                                    retval = perlResult;
+                                    fflush(stdout);
+                                    fflush(stderr);
+                                    [NSThread sleepForTimeInterval: 0.05];
+                                }
+                            ];
+                            if (perlError) {
+                                retval = perlError.code;
+                            }
+                        }
+                        @catch (NSException *)
+                        {
+                            retval = 5;
+                        }
                     }
                 }
-                @synchronized (stdioQueue) {
-                    wait_for_perl = FALSE;
+                @finally {
+                    Perl_ios_interpreter_set_current(previousIdentity);
+                    Perl_ios_interpreter_release(parentIdentity);
+                    @synchronized (stdioQueue) {
+                        wait_for_perl = FALSE;
+                    }
                 }
             }
         });

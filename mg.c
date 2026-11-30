@@ -44,7 +44,7 @@ tie.
 #define PERL_IN_MG_C
 #include "perl.h"
 #ifdef PERL_IOS
-#  include "ios_pseudofork.h"
+# include "ios/ios/ios_pseudofork.h"
 #endif
 #include "feature.h"
 

@@ -12,6 +12,9 @@ plan skip_all => 'iOS pseudofork support is not enabled'
 my $pid;
 my $handler_count = 0;
 $SIG{USR1} = sub { ++$handler_count };
+my $root_pid = $$;
+
+ok($root_pid < 0, 'ordinary embedded interpreter has a negative logical PID');
 
 my $plain_raise_result = POSIX::raise('SIGUSR1');
 ok($plain_raise_result, 'POSIX::raise succeeds without pseudofork');
@@ -20,11 +23,18 @@ ok($handler_count >= 0,
 
 my $self_signal_result = kill 'USR1', $$;
 is($self_signal_result, 1, 'self-directed process signal succeeds without pseudofork');
-TODO: {
-    local $TODO = 'Requires registration of the ordinary embedded interpreter';
-    is($handler_count, 2,
-       'self-directed process signal reaches the parent Perl handler without pseudofork');
-}
+is($handler_count, 2,
+   'self-directed process signal reaches the parent Perl handler without pseudofork');
+
+my $nested_status = system(
+    $^X,
+    '-e',
+    'my $handled = 0; $SIG{USR1} = sub { ++$handled }; '
+        . 'exit($$ < 0 && kill("USR1", $$) == 1 && $handled == 1 ? 0 : 1)',
+);
+is($nested_status, 0,
+   'nested runperl interpreter receives targeted SIGUSR1 by negative PID');
+is($$, $root_pid, 'nested runperl preserves the parent logical identity');
 
 my @targeted_signal_calls = (
     [ 'builtin symbolic kill', sub { kill 'USR1', $_[0] } ],

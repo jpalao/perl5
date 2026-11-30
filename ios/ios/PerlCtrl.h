@@ -10,12 +10,16 @@
 #import "PerlImports.h"
 #include "perlxsi.h"
 
+typedef struct Perl_ios_interpreter Perl_ios_interpreter;
+
 #define PerlCtrlErrorException @"PerlCtrlErrorException"
 
 typedef void (^PerlCompletionBlock)(int perlRunResult);
 
 @interface PerlCtrl : NSObject {
     PerlInterpreter * _PerlCtrlInterpreter;
+    Perl_ios_interpreter * _PerlCtrlIdentity;
+    Perl_ios_interpreter * _PerlCtrlPreviousIdentity;
 }
 
 // _PerlCtrlInterpreter: pointer to this PerlCtrl object's perl interpreter

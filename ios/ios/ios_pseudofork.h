@@ -1,7 +1,8 @@
 #ifndef PERL_IOS_PSEUDOFORK_H
 #define PERL_IOS_PSEUDOFORK_H
 
-#include "perl.h"
+#include "../../perl.h"
+#include "ios_interpreter.h"
 
 #if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
 
@@ -11,6 +12,8 @@ typedef struct Perl_ios_pseudofork_child Perl_ios_pseudofork_child;
 
 Perl_ios_pseudofork_child *
 Perl_ios_pseudofork_child_create(pTHX_ PerlInterpreter *parent,
+                                  PerlInterpreter *interp,
+                                  Perl_ios_interpreter *parent_identity,
                                   Pid_t parent_pid);
 
 void

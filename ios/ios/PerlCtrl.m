@@ -9,6 +9,7 @@
 #import "AppMain.h"
 
 #import "PerlCtrl.h"
+#include "ios_interpreter.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -351,6 +352,23 @@ static Boolean perlInitialized = false;
                 NSLog(@"perl_construct threw Exception %@", [exception description]);
                 return;
             }
+            _PerlCtrlPreviousIdentity = Perl_ios_interpreter_current();
+            _PerlCtrlIdentity = Perl_ios_interpreter_register(
+                _PerlCtrlInterpreter,
+                _PerlCtrlPreviousIdentity,
+                _PerlCtrlPreviousIdentity == NULL
+                    ? PERL_IOS_INTERPRETER_ROOT
+                    : PERL_IOS_INTERPRETER_RUNPERL);
+            if (_PerlCtrlIdentity == NULL) {
+                *error = [[NSError alloc] initWithDomain:@"dev.perla.init"
+                    code:02
+                    userInfo:@{@"reason": @"Cannot register Perl interpreter"}];
+                [self cleanUp];
+                return;
+            }
+            Perl_ios_interpreter_set_thread(
+                _PerlCtrlIdentity, pthread_self());
+            Perl_ios_interpreter_set_current(_PerlCtrlIdentity);
 
         } else {
             // Wonder what happened here?
@@ -459,6 +477,11 @@ static Boolean perlInitialized = false;
         [[PerlCtrl getPerlInstanceDictionary] removeObjectForKey:[NSString stringWithFormat:@"%llx", (unsigned long long) _PerlCtrlInterpreter]];
         result = destructPerlInterpreter(_PerlCtrlInterpreter);
         perl_free(_PerlCtrlInterpreter);
+        if (Perl_ios_interpreter_current() == _PerlCtrlIdentity)
+            Perl_ios_interpreter_set_current(_PerlCtrlPreviousIdentity);
+        Perl_ios_interpreter_unregister(_PerlCtrlIdentity);
+        _PerlCtrlIdentity = NULL;
+        _PerlCtrlPreviousIdentity = NULL;
         // NSInteger rc = [self retainCount];
         NSArray *syms = [NSThread callStackSymbols];
         BOOL checkCBRunPerl = NO;
