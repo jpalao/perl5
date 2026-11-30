@@ -39,6 +39,7 @@ struct Perl_ios_pseudofork_child {
     I32 exit_status;
     int exit_status_set;
     int status;
+    unsigned int refcount;
     volatile sig_atomic_t termination_requested;
 };
 
@@ -50,6 +51,30 @@ static Perl_ios_pseudofork_parent_queue *ios_pseudofork_parent_queues;
 static pthread_once_t ios_pseudofork_pid_once = PTHREAD_ONCE_INIT;
 static pthread_key_t ios_pseudofork_pid_key;
 static __thread Perl_ios_pseudofork_child *ios_pseudofork_current_child;
+
+static void
+ios_pseudofork_child_acquire_locked(
+    Perl_ios_pseudofork_child *child)
+{
+    assert(child->refcount > 0);
+    child->refcount++;
+}
+
+static void
+ios_pseudofork_child_release(
+    Perl_ios_pseudofork_child *child)
+{
+    int free_child = FALSE;
+
+    pthread_mutex_lock(&ios_pseudofork_mutex);
+    assert(child->refcount > 0);
+    if (--child->refcount == 0)
+        free_child = TRUE;
+    pthread_mutex_unlock(&ios_pseudofork_mutex);
+
+    if (free_child)
+        Safefree(child);
+}
 
 static int
 ios_pseudofork_ignore_sigpipe(void)
@@ -143,6 +168,7 @@ ios_pseudofork_start_child(void *arg)
         perl_destruct(my_perl);
         perl_free(my_perl);
         ios_pseudofork_current_child = NULL;
+        ios_pseudofork_child_release(child);
         return NULL;
     }
     {
@@ -170,7 +196,8 @@ restart:
             if (Perl_ios_pseudofork_get_exit_status(&exit_status))
                 status = (exit_status & 0xff) << 8;
             else
-                status = STATUS_EXIT < 0 ? -1 : (STATUS_EXIT & 0xff) << 8;
+                status = PL_statusvalue < 0
+                    ? -1 : (PL_statusvalue & 0xff) << 8;
             while (PL_scopestack_ix > oldscope)
                 LEAVE;
             FREETMPS;
@@ -209,6 +236,7 @@ restart:
     Perl_ios_pseudofork_clear_current_pid();
     ios_pseudofork_current_child = NULL;
     Perl_ios_pseudofork_child_complete(child, status);
+    ios_pseudofork_child_release(child);
     return NULL;
 }
 
@@ -224,6 +252,7 @@ Perl_ios_pseudofork_child_create(pTHX_ PerlInterpreter *parent,
         return NULL;
     child->parent = parent;
     child->parent_pid = parent_pid;
+    child->refcount = 1;
 
     pthread_mutex_lock(&ios_pseudofork_mutex);
     parent_queue = ios_pseudofork_parent_queues;
@@ -394,6 +423,7 @@ Perl_ios_pseudofork_wait(pTHX_ Pid_t pid, int *statusp, int flags)
         }
     }
     child->reaping = TRUE;
+    ios_pseudofork_child_acquire_locked(child);
     status = child->status;
     pthread_mutex_unlock(&ios_pseudofork_mutex);
 
@@ -402,12 +432,14 @@ Perl_ios_pseudofork_wait(pTHX_ Pid_t pid, int *statusp, int flags)
         child->reaping = FALSE;
         pthread_cond_broadcast(&ios_pseudofork_condition);
         pthread_mutex_unlock(&ios_pseudofork_mutex);
+        ios_pseudofork_child_release(child);
         return -1;
     }
     if (statusp != NULL)
         *statusp = status;
     child_pid = child->pid;
     Perl_ios_pseudofork_child_reap(aTHX_ child);
+    ios_pseudofork_child_release(child);
     return child_pid;
 }
 
@@ -454,10 +486,14 @@ Perl_ios_pseudofork_fork(pTHX)
     child_arg->child = child;
     child_arg->interp = interp;
 
+    pthread_mutex_lock(&ios_pseudofork_mutex);
+    ios_pseudofork_child_acquire_locked(child);
+    pthread_mutex_unlock(&ios_pseudofork_mutex);
     result = pthread_create(&thread, NULL, ios_pseudofork_start_child,
                             child_arg);
     if (result != 0) {
         free(child_arg);
+        ios_pseudofork_child_release(child);
         Perl_ios_pseudofork_child_reap(aTHX_ child);
         perl_destruct(interp);
         perl_free(interp);
@@ -525,7 +561,7 @@ Perl_ios_pseudofork_child_reap(
     ios_pseudofork_remove_parent_queue_locked(parent_queue);
     pthread_mutex_unlock(&ios_pseudofork_mutex);
 
-    Safefree(child);
+    ios_pseudofork_child_release(child);
 }
 
 Pid_t
@@ -624,11 +660,14 @@ Perl_ios_pseudofork_record_exit_status(I32 status)
     Perl_ios_pseudofork_child *child;
     Pid_t pid;
 
+    child = ios_pseudofork_current_child;
     pid = Perl_ios_pseudofork_getpid();
     pthread_mutex_lock(&ios_pseudofork_mutex);
-    child = ios_pseudofork_children;
-    while (child != NULL && child->pid != pid)
-        child = child->next;
+    if (child == NULL) {
+        child = ios_pseudofork_children;
+        while (child != NULL && child->pid != pid)
+            child = child->next;
+    }
     if (child != NULL) {
         child->exit_status = status;
         child->exit_status_set = TRUE;
@@ -643,11 +682,14 @@ Perl_ios_pseudofork_get_exit_status(I32 *statusp)
     int result;
     Pid_t pid;
 
+    child = ios_pseudofork_current_child;
     pid = Perl_ios_pseudofork_getpid();
     pthread_mutex_lock(&ios_pseudofork_mutex);
-    child = ios_pseudofork_children;
-    while (child != NULL && child->pid != pid)
-        child = child->next;
+    if (child == NULL) {
+        child = ios_pseudofork_children;
+        while (child != NULL && child->pid != pid)
+            child = child->next;
+    }
     result = child != NULL && child->exit_status_set;
     if (result && statusp != NULL)
         *statusp = child->exit_status;
@@ -694,8 +736,10 @@ Perl_ios_pseudofork_join_all(pTHX_ PerlInterpreter *parent)
         while (child != NULL
                && (child->parent != parent || child->reaping))
             child = child->next;
-        if (child != NULL)
+        if (child != NULL) {
             child->reaping = TRUE;
+            ios_pseudofork_child_acquire_locked(child);
+        }
         pthread_mutex_unlock(&ios_pseudofork_mutex);
 
         if (child == NULL)
@@ -705,9 +749,11 @@ Perl_ios_pseudofork_join_all(pTHX_ PerlInterpreter *parent)
             child->reaping = FALSE;
             pthread_cond_broadcast(&ios_pseudofork_condition);
             pthread_mutex_unlock(&ios_pseudofork_mutex);
+            ios_pseudofork_child_release(child);
             return;
         }
         Perl_ios_pseudofork_child_reap(aTHX_ child);
+        ios_pseudofork_child_release(child);
     }
 }
 
