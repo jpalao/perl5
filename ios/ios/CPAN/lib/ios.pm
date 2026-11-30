@@ -60,6 +60,7 @@ our $VERSION = '0.0.1';
 
 our @methods = (
     'is_simulator',
+    'logical_pid',
     'capture_test',
     'exec_perl_capture',
     'exec_perl',

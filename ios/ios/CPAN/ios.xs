@@ -3,6 +3,8 @@
 #import <ios/NativeMethods.h>
 #import <ios/ios_make.h>
 
+#include "ios/ios/ios_interpreter.h"
+
 #ifdef GNUSTEP
 #include <objc/objc.h>
 #else
@@ -47,6 +49,18 @@ iosRunMakeRecipe(const char *command, void *context)
 MODULE = ios	PACKAGE = ios
 
 PROTOTYPES: ENABLE
+
+IV
+logical_pid()
+    PREINIT:
+        Perl_ios_interpreter *identity;
+    CODE:
+        identity = Perl_ios_interpreter_current();
+        if (identity == NULL)
+            croak("Current Perl interpreter has no iOS logical identity");
+        RETVAL = (IV)Perl_ios_interpreter_pid(identity);
+    OUTPUT:
+        RETVAL
 
 void
 CBInit()

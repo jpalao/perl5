@@ -548,6 +548,8 @@ Perl_ios_pseudofork_getpid(void)
     Perl_ios_interpreter *identity = Perl_ios_interpreter_current();
 
     return identity != NULL
+        && Perl_ios_interpreter_get_kind(identity)
+            == PERL_IOS_INTERPRETER_PSEUDOFORK
         ? Perl_ios_interpreter_pid(identity) : (Pid_t)getpid();
 }
 
@@ -667,6 +669,7 @@ int
 Perl_ios_pseudofork_kill(pTHX_ Pid_t pid, int sig)
 {
     Perl_ios_interpreter *identity;
+    Perl_ios_interpreter *current;
     pthread_t thread;
     int result;
 
@@ -679,7 +682,13 @@ Perl_ios_pseudofork_kill(pTHX_ Pid_t pid, int sig)
         return -1;
     }
 
-    result = pthread_kill(thread, sig);
+    current = Perl_ios_interpreter_current();
+    if (sig == 0)
+        result = 0;
+    else if (identity == current)
+        result = pthread_kill(pthread_self(), sig);
+    else
+        result = pthread_kill(thread, sig);
     Perl_ios_interpreter_release(identity);
     if (result != 0) {
         errno = result;

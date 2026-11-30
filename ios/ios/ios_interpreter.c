@@ -170,6 +170,14 @@ Perl_ios_interpreter_current(void)
     return ios_interpreter_current;
 }
 
+Perl_ios_interpreter_kind
+Perl_ios_interpreter_get_kind(
+    const Perl_ios_interpreter *identity)
+{
+    return identity == NULL
+        ? PERL_IOS_INTERPRETER_ROOT : identity->kind;
+}
+
 void
 Perl_ios_interpreter_set_current(Perl_ios_interpreter *identity)
 {

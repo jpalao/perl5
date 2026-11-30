@@ -43,6 +43,10 @@ Perl_ios_interpreter_get_thread(
 Perl_ios_interpreter *
 Perl_ios_interpreter_current(void);
 
+Perl_ios_interpreter_kind
+Perl_ios_interpreter_get_kind(
+    const Perl_ios_interpreter *identity);
+
 void
 Perl_ios_interpreter_set_current(Perl_ios_interpreter *identity);
 

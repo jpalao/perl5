@@ -13,28 +13,35 @@ my $pid;
 my $handler_count = 0;
 $SIG{USR1} = sub { ++$handler_count };
 my $root_pid = $$;
+my $root_logical_pid = ios::logical_pid();
 
-ok($root_pid < 0, 'ordinary embedded interpreter has a negative logical PID');
+ok($root_pid > 0 && $root_logical_pid < 0,
+   'ordinary embedded interpreter has native and logical PIDs');
 
 my $plain_raise_result = POSIX::raise('SIGUSR1');
 ok($plain_raise_result, 'POSIX::raise succeeds without pseudofork');
 ok($handler_count >= 0,
    'parent remains usable after POSIX::raise without pseudofork');
 
-my $self_signal_result = kill 'USR1', $$;
-is($self_signal_result, 1, 'self-directed process signal succeeds without pseudofork');
-is($handler_count, 2,
-   'self-directed process signal reaches the parent Perl handler without pseudofork');
+is(kill(0, $root_logical_pid), 1,
+   'logical root PID resolves to a live interpreter');
+my $handler_count_before_logical_signal = $handler_count;
+my $self_signal_result = kill 'USR1', $root_logical_pid;
+is($self_signal_result, 1, 'self-directed logical signal succeeds without pseudofork');
+is($handler_count, $handler_count_before_logical_signal + 1,
+   'self-directed logical signal reaches the parent Perl handler without pseudofork');
 
 my $nested_status = system(
     $^X,
     '-e',
-    'my $handled = 0; $SIG{USR1} = sub { ++$handled }; '
-        . 'exit($$ < 0 && kill("USR1", $$) == 1 && $handled == 1 ? 0 : 1)',
+    'use ios (); my $handled = 0; $SIG{USR1} = sub { ++$handled }; '
+        . 'my $logical_pid = ios::logical_pid(); '
+        . 'exit($$ > 0 && $logical_pid < 0 '
+        . '&& kill("USR1", $logical_pid) == 1 && $handled == 1 ? 0 : 1)',
 );
 is($nested_status, 0,
    'nested runperl interpreter receives targeted SIGUSR1 by negative PID');
-is($$, $root_pid, 'nested runperl preserves the parent logical identity');
+is($$, $root_pid, 'nested runperl preserves the parent native PID');
 
 my @targeted_signal_calls = (
     [ 'builtin symbolic kill', sub { kill 'USR1', $_[0] } ],
