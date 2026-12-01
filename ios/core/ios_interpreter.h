@@ -62,11 +62,17 @@ Perl_ios_interpreter_pid(const Perl_ios_interpreter *identity);
 int
 Perl_ios_interpreter_kill(pTHX_ Pid_t pid, int sig);
 
+int
+Perl_ios_interpreter_request_termination(Pid_t pid);
+
 PerlInterpreter *
 Perl_ios_interpreter_interp(const Perl_ios_interpreter *identity);
 
 Perl_ios_interpreter *
 Perl_ios_interpreter_parent(const Perl_ios_interpreter *identity);
+
+Pid_t
+Perl_ios_interpreter_getppid(void);
 
 int
 Perl_ios_interpreter_is_complete(Perl_ios_interpreter *identity);
@@ -80,13 +86,8 @@ int
 Perl_ios_interpreter_status(
     Perl_ios_interpreter *identity);
 
-void
-Perl_ios_interpreter_set_termination_requested(
-    Perl_ios_interpreter *identity);
-
 int
-Perl_ios_interpreter_termination_requested(
-    Perl_ios_interpreter *identity);
+Perl_ios_interpreter_termination_requested(void);
 
 #endif
 

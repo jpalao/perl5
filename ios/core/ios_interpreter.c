@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 struct Perl_ios_interpreter {
     Perl_ios_interpreter *next;
@@ -244,6 +245,30 @@ Perl_ios_interpreter_kill(pTHX_ Pid_t pid, int sig)
     return 0;
 }
 
+int
+Perl_ios_interpreter_request_termination(Pid_t pid)
+{
+    Perl_ios_interpreter *identity;
+
+    identity = Perl_ios_interpreter_lookup_retain(pid);
+    if (identity == NULL) {
+        errno = ESRCH;
+        return -1;
+    }
+
+    pthread_mutex_lock(&ios_interpreter_mutex);
+    if (identity->complete || !identity->thread_set) {
+        pthread_mutex_unlock(&ios_interpreter_mutex);
+        Perl_ios_interpreter_release(identity);
+        errno = ESRCH;
+        return -1;
+    }
+    identity->termination_requested = TRUE;
+    pthread_mutex_unlock(&ios_interpreter_mutex);
+    Perl_ios_interpreter_release(identity);
+    return 0;
+}
+
 PerlInterpreter *
 Perl_ios_interpreter_interp(const Perl_ios_interpreter *identity)
 {
@@ -254,6 +279,15 @@ Perl_ios_interpreter *
 Perl_ios_interpreter_parent(const Perl_ios_interpreter *identity)
 {
     return identity == NULL ? NULL : identity->parent;
+}
+
+Pid_t
+Perl_ios_interpreter_getppid(void)
+{
+    Perl_ios_interpreter *identity = Perl_ios_interpreter_current();
+
+    return identity != NULL && identity->parent != NULL
+        ? identity->parent->pid : (Pid_t)getppid();
 }
 
 int
@@ -296,18 +330,11 @@ Perl_ios_interpreter_status(
     return status;
 }
 
-void
-Perl_ios_interpreter_set_termination_requested(
-    Perl_ios_interpreter *identity)
-{
-    if (identity != NULL)
-        identity->termination_requested = TRUE;
-}
-
 int
-Perl_ios_interpreter_termination_requested(
-    Perl_ios_interpreter *identity)
+Perl_ios_interpreter_termination_requested(void)
 {
+    Perl_ios_interpreter *identity = Perl_ios_interpreter_current();
+
     return identity != NULL && identity->termination_requested;
 }
 

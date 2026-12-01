@@ -1502,8 +1502,6 @@ Perl_csighandler3(int sig, Siginfo_t *sip PERL_UNUSED_DECL, void *uap PERL_UNUSE
 {
 #ifdef PERL_IOS
     Perl_ios_pseudofork_enqueue_parent_signal(sig);
-    if (sig == SIGUSR2 && Perl_ios_pseudofork_termination_requested())
-        return;
     if (PERL_GET_CONTEXT == NULL)
         return;
 #endif

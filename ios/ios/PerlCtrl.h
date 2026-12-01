@@ -53,6 +53,9 @@ typedef void (^PerlCompletionBlock)(int perlRunResult);
 // clean up this PerlCtrl object's perl interpreter
 - (int) cleanUp;
 
+// request cooperative termination at the next safe Perl execution point
+- (BOOL) requestTermination;
+
 // init this PerlCtrl object with a new perl interpreter
 -(void) initWithFileName:(NSString*)fileName withAbsolutePwd:(NSString*)pwd withDebugger:(Boolean)debuggerEnabled withOptions:(NSArray *) options withArguments:(NSArray *) arguments error:(NSError **)error completion:(PerlCompletionBlock)completion;
 

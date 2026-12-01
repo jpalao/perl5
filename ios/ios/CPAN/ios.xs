@@ -62,6 +62,15 @@ logical_pid()
     OUTPUT:
         RETVAL
 
+IV
+terminate(logical_pid)
+    IV logical_pid
+    CODE:
+        RETVAL = Perl_ios_interpreter_request_termination(
+            (Pid_t)logical_pid) == 0;
+    OUTPUT:
+        RETVAL
+
 void
 CBInit()
     CODE:

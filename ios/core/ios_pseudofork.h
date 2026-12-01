@@ -13,8 +13,7 @@ typedef struct Perl_ios_pseudofork_child Perl_ios_pseudofork_child;
 Perl_ios_pseudofork_child *
 Perl_ios_pseudofork_child_create(pTHX_ PerlInterpreter *parent,
                                   PerlInterpreter *interp,
-                                  Perl_ios_interpreter *parent_identity,
-                                  Pid_t parent_pid);
+                                  Perl_ios_interpreter *parent_identity);
 
 void
 Perl_ios_pseudofork_child_set_thread(
@@ -26,10 +25,6 @@ Perl_ios_pseudofork_child_complete(
 
 Pid_t
 Perl_ios_pseudofork_child_pid(
-    const Perl_ios_pseudofork_child *child);
-
-Pid_t
-Perl_ios_pseudofork_child_parent_pid(
     const Perl_ios_pseudofork_child *child);
 
 PerlInterpreter *
@@ -73,9 +68,6 @@ Perl_ios_pseudofork_clear_current_pid(void);
 
 void
 Perl_ios_pseudofork_enqueue_parent_signal(int sig);
-
-int
-Perl_ios_pseudofork_termination_requested(void);
 
 void
 Perl_ios_pseudofork_dispatch_parent_events(pTHX);

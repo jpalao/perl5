@@ -4675,7 +4675,11 @@ PP(pp_getppid)
 {
 #ifdef HAS_GETPPID
     dSP; dTARGET;
+#  if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+    XPUSHi( Perl_ios_interpreter_getppid() );
+#  else
     XPUSHi( getppid() );
+#  endif
     RETURN;
 #else
     DIE(aTHX_ PL_no_func, "getppid");

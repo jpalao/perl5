@@ -29,7 +29,6 @@ struct Perl_ios_pseudofork_child {
     Perl_ios_pseudofork_parent_queue *parent_queue;
     Perl_ios_interpreter *identity;
     PerlInterpreter *parent;
-    Pid_t parent_pid;
     pthread_t thread;
     int thread_set;
     int complete;
@@ -206,8 +205,7 @@ restart:
 Perl_ios_pseudofork_child *
 Perl_ios_pseudofork_child_create(pTHX_ PerlInterpreter *parent,
                                   PerlInterpreter *interp,
-                                  Perl_ios_interpreter *parent_identity,
-                                  Pid_t parent_pid)
+                                  Perl_ios_interpreter *parent_identity)
 {
     Perl_ios_pseudofork_child *child;
     Perl_ios_pseudofork_parent_queue *parent_queue;
@@ -222,7 +220,6 @@ Perl_ios_pseudofork_child_create(pTHX_ PerlInterpreter *parent,
         return NULL;
     }
     child->parent = parent;
-    child->parent_pid = parent_pid;
     child->refcount = 1;
 
     pthread_mutex_lock(&ios_pseudofork_mutex);
@@ -278,13 +275,6 @@ Perl_ios_pseudofork_child_pid(
     const Perl_ios_pseudofork_child *child)
 {
     return Perl_ios_interpreter_pid(child->identity);
-}
-
-Pid_t
-Perl_ios_pseudofork_child_parent_pid(
-    const Perl_ios_pseudofork_child *child)
-{
-    return child->parent_pid;
 }
 
 PerlInterpreter *
@@ -428,7 +418,6 @@ Perl_ios_pseudofork_fork(pTHX)
     PerlInterpreter *interp;
     pthread_t thread;
     int result;
-    Pid_t parent_pid;
 
     /*
      * Pseudofork children share the native process, so SIGPIPE cannot be
@@ -438,7 +427,6 @@ Perl_ios_pseudofork_fork(pTHX)
     if (ios_pseudofork_ignore_sigpipe() == -1)
         return -1;
 
-    parent_pid = Perl_ios_pseudofork_getpid();
     interp = perl_clone(parent, CLONEf_COPY_STACKS | CLONEf_CLONE_HOST);
     if (interp == NULL) {
         errno = ENOMEM;
@@ -447,7 +435,7 @@ Perl_ios_pseudofork_fork(pTHX)
     PERL_SET_THX(parent);
 
     child = Perl_ios_pseudofork_child_create(
-        aTHX_ parent, interp, Perl_ios_interpreter_current(), parent_pid);
+        aTHX_ parent, interp, Perl_ios_interpreter_current());
     child_arg = (Perl_ios_pseudofork_child_arg *)
         malloc(sizeof(*child_arg));
     if (child == NULL || child_arg == NULL) {
@@ -580,17 +568,6 @@ Perl_ios_pseudofork_enqueue_parent_signal(int sig)
     if (sig == SIGUSR1 && ios_pseudofork_current_child != NULL
         && ios_pseudofork_current_child->parent_queue != NULL)
         ios_pseudofork_current_child->parent_queue->signal_pending = TRUE;
-    else if (sig == SIGUSR2 && ios_pseudofork_current_child != NULL)
-        Perl_ios_interpreter_set_termination_requested(
-            ios_pseudofork_current_child->identity);
-}
-
-int
-Perl_ios_pseudofork_termination_requested(void)
-{
-    return ios_pseudofork_current_child != NULL
-        && Perl_ios_interpreter_termination_requested(
-            ios_pseudofork_current_child->identity);
 }
 
 void

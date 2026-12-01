@@ -41,12 +41,13 @@ PerlCtrl_xs_init(pTHX)
 }
 
 static void
-PerlCtrl_unblock_signal_probe(void)
+PerlCtrl_unblock_routed_signals(void)
 {
     sigset_t set;
 
     sigemptyset(&set);
     sigaddset(&set, SIGUSR1);
+    sigaddset(&set, SIGUSR2);
     (void)pthread_sigmask(SIG_UNBLOCK, &set, NULL);
 }
 
@@ -380,7 +381,7 @@ static Boolean perlInitialized = false;
             Perl_ios_interpreter_set_thread(
                 _PerlCtrlIdentity, pthread_self());
             Perl_ios_interpreter_set_current(_PerlCtrlIdentity);
-            PerlCtrl_unblock_signal_probe();
+            PerlCtrl_unblock_routed_signals();
 
         } else {
             // Wonder what happened here?
@@ -479,6 +480,20 @@ static Boolean perlInitialized = false;
     }
     if (completion) completion(result);
 }
+}
+
+- (BOOL) requestTermination {
+    int result;
+
+    @synchronized(perlInstanceDict) {
+        if (_PerlCtrlIdentity == NULL) {
+            errno = ESRCH;
+            return NO;
+        }
+        result = Perl_ios_interpreter_request_termination(
+            Perl_ios_interpreter_pid(_PerlCtrlIdentity));
+    }
+    return result == 0;
 }
 
 -(int) cleanUp {
