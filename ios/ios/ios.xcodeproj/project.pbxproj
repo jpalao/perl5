@@ -239,7 +239,7 @@
 				AA50E4620C876684004DA7BD /* Private-Include */,
 				AA50E45B0C87664F004DA7BD /* Include */,
 				AA50E40D0C875DD2004DA7BD /* Framework */,
-				F20000000000000000000001 /* Core */,
+				D30000000000000000000001 /* Core */,
 			);
 			name = ios;
 			sourceTree = "<group>";
@@ -257,7 +257,7 @@
 			name = Framework;
 			sourceTree = "<group>";
 		};
-		F20000000000000000000001 /* Core */ = {
+		D30000000000000000000001 /* Core */ = {
 			isa = PBXGroup;
 			children = (
 				AA50E3D31D4D561C006DF121 /* ios_interpreter.c */,
