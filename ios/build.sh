@@ -153,11 +153,11 @@ mkdir "$PREFIX"
 mkdir "$PREFIX/lib"
 mkdir "$PREFIX/include"
 
-# passed to Configure as optimize; release matches the darwin hints default
+# Passed to Configure as optimize; Release keeps optimization and emits DWARF.
 if [ $DEBUG -eq 1 ]; then
   OPTIMIZER="-O0 -g"
 else
-  OPTIMIZER="-O3"
+  OPTIMIZER="-O3 -g"
 fi
 
 # simulator builds cannot produce bitcode
