@@ -13,6 +13,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -37,6 +38,16 @@ PerlCtrl_xs_init(pTHX)
         croak("Cannot initialize iOS Perl runtime path");
     sv_setpv(path, runtimePath.UTF8String);
     SvREADONLY_on(path);
+}
+
+static void
+PerlCtrl_unblock_signal_probe(void)
+{
+    sigset_t set;
+
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    (void)pthread_sigmask(SIG_UNBLOCK, &set, NULL);
 }
 
 @implementation PerlCtrl
@@ -369,6 +380,7 @@ static Boolean perlInitialized = false;
             Perl_ios_interpreter_set_thread(
                 _PerlCtrlIdentity, pthread_self());
             Perl_ios_interpreter_set_current(_PerlCtrlIdentity);
+            PerlCtrl_unblock_signal_probe();
 
         } else {
             // Wonder what happened here?
