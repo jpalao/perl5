@@ -27,6 +27,8 @@ static pthread_mutex_t ios_interpreter_mutex = PTHREAD_MUTEX_INITIALIZER;
 static Pid_t ios_interpreter_next_pid = 2;
 static Perl_ios_interpreter *ios_interpreters;
 static __thread Perl_ios_interpreter *ios_interpreter_current;
+static __thread Pid_t ios_interpreter_inherited_parent_pid;
+static __thread int ios_interpreter_inherited_parent_pid_set;
 
 static void
 ios_interpreter_unblock_signals(void)
@@ -301,13 +303,30 @@ Perl_ios_interpreter_parent(const Perl_ios_interpreter *identity)
     return identity == NULL ? NULL : identity->parent;
 }
 
+void
+Perl_ios_interpreter_set_inherited_parent_pid(Pid_t parent_pid)
+{
+    ios_interpreter_inherited_parent_pid = parent_pid;
+    ios_interpreter_inherited_parent_pid_set = TRUE;
+}
+
+void
+Perl_ios_interpreter_clear_inherited_parent_pid(void)
+{
+    ios_interpreter_inherited_parent_pid = (Pid_t)0;
+    ios_interpreter_inherited_parent_pid_set = FALSE;
+}
+
 Pid_t
 Perl_ios_interpreter_getppid(void)
 {
     Perl_ios_interpreter *identity = Perl_ios_interpreter_current();
 
-    return identity != NULL && identity->parent != NULL
-        ? identity->parent->pid : (Pid_t)getppid();
+    if (identity != NULL && identity->parent != NULL)
+        return identity->parent->pid;
+    if (ios_interpreter_inherited_parent_pid_set)
+        return ios_interpreter_inherited_parent_pid;
+    return (Pid_t)getppid();
 }
 
 int

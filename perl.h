@@ -4032,6 +4032,8 @@ void Perl_ios_pseudofork_join_all(pTHX_ PerlInterpreter *);
 void Perl_ios_pseudofork_record_exit_status(I32);
 int Perl_ios_pseudofork_get_exit_status(I32 *);
 int Perl_ios_interpreter_kill(pTHX_ Pid_t, int);
+void Perl_ios_interpreter_set_inherited_parent_pid(Pid_t);
+void Perl_ios_interpreter_clear_inherited_parent_pid(void);
 Pid_t Perl_ios_interpreter_getppid(void);
 int Perl_ios_interpreter_termination_requested(void);
 void Perl_ios_pseudofork_dispatch_parent_events(pTHX);
