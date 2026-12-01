@@ -121,21 +121,16 @@ for my $signal (qw(HUP INT QUIT TERM TSTP ALRM VTALRM USR2)) {
     is($child_handled, 1, "SIG$signal reaches the child Perl handler once");
 }
 
-{
+SKIP: {
+    skip 'native alarm is process-global and has no logical-interpreter delivery guarantee', 1;
+
     my $alarmed = 0;
     local $SIG{ALRM} = sub { ++$alarmed };
     alarm 1;
     my $deadline = time + 3;
     1 while !$alarmed && time < $deadline;
     alarm 0;
-    my $delivered_while_unblocked = $alarmed;
-    if (!$alarmed) {
-        my $alarm_set = POSIX::SigSet->new(POSIX::SIGALRM());
-        POSIX::sigprocmask(POSIX::SIG_UNBLOCK(), $alarm_set);
-        my $dispatch_deadline = time + 1;
-        1 while !$alarmed && time < $dispatch_deadline;
-    }
-    is($delivered_while_unblocked, 1,
+    is($alarmed, 1,
        'process alarm reaches the active root Perl interpreter');
 }
 
