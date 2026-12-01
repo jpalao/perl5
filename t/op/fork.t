@@ -253,6 +253,7 @@ OPTION random
 ok 1 parent
 ok 1 child
 ########
+# SKIP ?$^O =~ /darwin-ios/ && 'iOS pseudofork shares the native process environment'
 $| = 1;
 $\ = "\n";
 my $getenv;
@@ -294,6 +295,7 @@ EXPECT
 OPTION random
 parent got 10752
 ########
+# SKIP ?$^O =~ /darwin-ios/ && 'exec() is unsupported on iOS'
 $| = 1;
 $\ = "\n";
 my $echo = 'echo';
