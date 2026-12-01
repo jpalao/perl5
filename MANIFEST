@@ -4889,10 +4889,10 @@ ios/ios/CPAN/t/08-nested-user-props.t	iOS nested interpreter user property cache
 ios/ios/CPAN/t/09-shell-quoting.t	iOS backtick and system() quoting test
 ios/ios/CPAN/t/10-pseudofork.t	iOS pthread pseudofork lifecycle and wait tests
 ios/ios/CPAN/t/11-signal-characterization.t	iOS interpreter signal routing tests
-ios/ios/ios_interpreter.c	iOS managed interpreter identity registry
-ios/ios/ios_interpreter.h	iOS managed interpreter identity declarations
-ios/ios/ios_pseudofork.c	iOS pthread-backed pseudofork implementation
-ios/ios/ios_pseudofork.h	iOS pthread-backed pseudofork declarations
+ios/core/ios_interpreter.c	iOS managed interpreter identity registry
+ios/core/ios_interpreter.h	iOS managed interpreter identity declarations
+ios/core/ios_pseudofork.c	iOS pthread-backed pseudofork implementation
+ios/core/ios_pseudofork.h	iOS pthread-backed pseudofork declarations
 ios/setup_test.sh		iOS test app
 ios/test.sh		iOS test app
 ios/test/fix_ios_dylibs.pl		iOS test app

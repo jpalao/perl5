@@ -1,6 +1,6 @@
 #include "EXTERN.h"
 #include "perl.h"
-#include "ios/ios/ios_interpreter.h"
+#include "ios/core/ios_interpreter.h"
 
 #if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
 

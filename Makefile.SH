@@ -542,7 +542,7 @@ h1 = EXTERN.h INTERN.h XSUB.h av.h $(CONFIGH) cop.h cv.h dosish.h
 h2 = embed.h form.h gv.h handy.h hv.h hv_func.h keywords.h mg.h op.h opcode.h
 h3 = pad.h patchlevel.h perl.h perlapi.h perly.h pp.h proto.h regcomp.h
 h4 = regexp.h scope.h sv.h unixish.h util.h iperlsys.h thread.h
-h5 = utf8.h warnings.h mydtrace.h op_reg_common.h l1_char_class_tab.h ios/ios/ios_interpreter.h ios/ios/ios_pseudofork.h
+h5 = utf8.h warnings.h mydtrace.h op_reg_common.h l1_char_class_tab.h ios/core/ios_interpreter.h ios/core/ios_pseudofork.h
 h6 = charclass_invlists.h
 h = $(h1) $(h2) $(h3) $(h4) $(h5) $(h6)
 
@@ -763,11 +763,11 @@ $spitshell >>$Makefile <<'!NO!SUBS!'
 cygwin.c: cygwin/cygwin.c
 	$(LNS) cygwin/cygwin.c
 
-ios_pseudofork.c: ios/ios/ios_pseudofork.c
-	$(LNS) ios/ios/ios_pseudofork.c
+ios_pseudofork.c: ios/core/ios_pseudofork.c
+	$(LNS) ios/core/ios_pseudofork.c
 
-ios_interpreter.c: ios/ios/ios_interpreter.c
-	$(LNS) ios/ios/ios_interpreter.c
+ios_interpreter.c: ios/core/ios_interpreter.c
+	$(LNS) ios/core/ios_interpreter.c
 
 globals$(OBJ_EXT): $(generated_headers)
 

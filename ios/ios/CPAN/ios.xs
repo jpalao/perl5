@@ -3,7 +3,7 @@
 #import <ios/NativeMethods.h>
 #import <ios/ios_make.h>
 
-#include "ios/ios/ios_interpreter.h"
+#include "ios/core/ios_interpreter.h"
 
 #ifdef GNUSTEP
 #include <objc/objc.h>

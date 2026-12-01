@@ -239,6 +239,7 @@
 				AA50E4620C876684004DA7BD /* Private-Include */,
 				AA50E45B0C87664F004DA7BD /* Include */,
 				AA50E40D0C875DD2004DA7BD /* Framework */,
+				F20000000000000000000001 /* Core */,
 			);
 			name = ios;
 			sourceTree = "<group>";
@@ -248,14 +249,22 @@
 			children = (
 				AA50E3A90C875DB7004DA7BD /* AppMain.m */,
 				AA50E3AC0C875DB7004DA7BD /* PerlCtrl.m */,
-				AA50E3D31D4D561C006DF121 /* ios_interpreter.c */,
-				AA50E3D41D4D561C006DF121 /* ios_interpreter.h */,
 				AA50E3C70C875DB7004DA7BD /* NativeMethods.m */,
 				AA50E3D20C875DB7004DA7BD /* ios.m */,
 				AA50E3D00C875DB7004DA7BD /* ios_platform_check.c */,
 				AA50E3CC0C875DB7004DA7BD /* perlxsi.c */,
 			);
 			name = Framework;
+			sourceTree = "<group>";
+		};
+		F20000000000000000000001 /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				AA50E3D31D4D561C006DF121 /* ios_interpreter.c */,
+				AA50E3D41D4D561C006DF121 /* ios_interpreter.h */,
+			);
+			name = Core;
+			path = ../core;
 			sourceTree = "<group>";
 		};
 		AA50E4130C875E1D004DA7BD /* Libraries */ = {

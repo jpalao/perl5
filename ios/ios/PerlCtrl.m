@@ -9,7 +9,7 @@
 #import "AppMain.h"
 
 #import "PerlCtrl.h"
-#include "ios_interpreter.h"
+#include "../core/ios_interpreter.h"
 
 #include <errno.h>
 #include <fcntl.h>

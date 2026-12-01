@@ -7,7 +7,7 @@
 
 #import "PerlCtrl.h"
 #import "NativeMethods.h"
-#include "ios_interpreter.h"
+#include "../core/ios_interpreter.h"
 
 #include <stdio.h>
 #include <signal.h>
