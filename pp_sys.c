@@ -4302,7 +4302,8 @@ PP(pp_wait)
           PERL_ASYNC_CHECK();
         }
     }
-#  if defined(USE_ITHREADS) && defined(PERL_IMPLICIT_SYS)
+#  if (defined(USE_ITHREADS) && defined(PERL_IMPLICIT_SYS)) \
+      || (defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK))
     /* 0 and -1 are both error returns (the former applies to WNOHANG case) */
     STATUS_NATIVE_CHILD_SET((childpid && childpid != -1) ? argflags : -1);
 #  else
@@ -4327,10 +4328,6 @@ PP(pp_waitpid)
     result = amigaos_waitpid(aTHX_ optype, pid, &argflags);
     STATUS_NATIVE_CHILD_SET((result >= 0) ? argflags : -1);
     result = result == 0 ? pid : -1;
-#elif defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
-    int argflags = 0;
-    result = wait4pid(pid, &argflags, optype);
-    STATUS_NATIVE_CHILD_SET((result >= 0) ? argflags : -1);
 #else
     int argflags;
 
@@ -4342,13 +4339,14 @@ PP(pp_waitpid)
           PERL_ASYNC_CHECK();
         }
     }
-#  if defined(USE_ITHREADS) && defined(PERL_IMPLICIT_SYS)
+#  if (defined(USE_ITHREADS) && defined(PERL_IMPLICIT_SYS)) \
+      || (defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK))
     /* 0 and -1 are both error returns (the former applies to WNOHANG case) */
     STATUS_NATIVE_CHILD_SET((result && result != -1) ? argflags : -1);
 #  else
     STATUS_NATIVE_CHILD_SET((result > 0) ? argflags : -1);
 #  endif
-# endif /* __amigaos4__ || PERL_IOS && USE_ITHREADS && HAS_PSEUDOFORK */
+# endif /* __amigaos4__ */
     SETi(result);
     RETURN;
 #else
