@@ -2747,7 +2747,7 @@ nothing in the core.
              * understands process groups, but the kill() wrapper doesn't */
 #if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
             if (!killgp && proc < 0) {
-                kill_result = Perl_ios_pseudofork_kill(aTHX_ proc, val);
+                kill_result = Perl_ios_interpreter_kill(aTHX_ proc, val);
             }
             else
 #endif
@@ -2756,7 +2756,7 @@ nothing in the core.
 #else
 # if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
             if (!killgp && proc < 0) {
-                kill_result = Perl_ios_pseudofork_kill(aTHX_ proc, val);
+                kill_result = Perl_ios_interpreter_kill(aTHX_ proc, val);
             }
             else
 # endif

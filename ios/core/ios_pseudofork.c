@@ -665,38 +665,6 @@ Perl_ios_pseudofork_get_exit_status(I32 *statusp)
     return FALSE;
 }
 
-int
-Perl_ios_pseudofork_kill(pTHX_ Pid_t pid, int sig)
-{
-    Perl_ios_interpreter *identity;
-    Perl_ios_interpreter *current;
-    pthread_t thread;
-    int result;
-
-    identity = Perl_ios_interpreter_lookup_retain(pid);
-    if (identity == NULL
-        || Perl_ios_interpreter_is_complete(identity)
-        || !Perl_ios_interpreter_get_thread(identity, &thread)) {
-        Perl_ios_interpreter_release(identity);
-        errno = ESRCH;
-        return -1;
-    }
-
-    current = Perl_ios_interpreter_current();
-    if (sig == 0)
-        result = 0;
-    else if (identity == current)
-        result = pthread_kill(pthread_self(), sig);
-    else
-        result = pthread_kill(thread, sig);
-    Perl_ios_interpreter_release(identity);
-    if (result != 0) {
-        errno = result;
-        return -1;
-    }
-    return 0;
-}
-
 void
 Perl_ios_pseudofork_join_all(pTHX_ PerlInterpreter *parent)
 {

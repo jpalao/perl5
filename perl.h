@@ -4031,7 +4031,7 @@ out there, Solaris being the most prominent.
 void Perl_ios_pseudofork_join_all(pTHX_ PerlInterpreter *);
 void Perl_ios_pseudofork_record_exit_status(I32);
 int Perl_ios_pseudofork_get_exit_status(I32 *);
-int Perl_ios_pseudofork_kill(pTHX_ Pid_t, int);
+int Perl_ios_interpreter_kill(pTHX_ Pid_t, int);
 int Perl_ios_pseudofork_termination_requested(void);
 void Perl_ios_pseudofork_dispatch_parent_events(pTHX);
 #    define PERL_WAIT_FOR_CHILDREN \
