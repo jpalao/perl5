@@ -10,7 +10,6 @@
 #include "../core/ios_interpreter.h"
 
 #include <stdio.h>
-#include <signal.h>
 
 // The BYTEORDER macro is also #defined by perl, and Perl's use
 // of it should be fully expanded by now.
@@ -18,17 +17,6 @@
 
 static dispatch_once_t onceToken = 0;
 static dispatch_queue_t stdioQueue = nil;
-
-static void
-CBUnblockPerlRoutedSignals(void)
-{
-    sigset_t set;
-
-    sigemptyset(&set);
-    sigaddset(&set, SIGUSR1);
-    sigaddset(&set, SIGUSR2);
-    (void)pthread_sigmask(SIG_UNBLOCK, &set, NULL);
-}
 
 static BOOL debuggerEnabledForSwitches(NSArray *switches)
 {
@@ -456,7 +444,6 @@ int CBRunPerlSystem(void *context, const char *selectedProgram, int argc, char *
                 Perl_ios_interpreter_current();
             Perl_ios_interpreter_set_current(parentIdentity);
             @try {
-                CBUnblockPerlRoutedSignals();
                 NSError *perlError = nil;
                 [[PerlCtrl alloc]
                     initWithFileName:fileName
@@ -561,7 +548,6 @@ void* CBRunPerl (char * json)
                     Perl_ios_interpreter_current();
                 Perl_ios_interpreter_set_current(parentIdentity);
                 @try {
-                    CBUnblockPerlRoutedSignals();
                     NSString * filePath = [cbRunPerlDict objectForKey:@"filePath"];
                     NSString * absPwd = [cbRunPerlDict objectForKey:@"absPwd"];
                     BOOL fileExists = [[NSFileManager defaultManager] fileExistsAtPath:filePath];

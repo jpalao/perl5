@@ -28,6 +28,24 @@ static Pid_t ios_interpreter_next_pid = 2;
 static Perl_ios_interpreter *ios_interpreters;
 static __thread Perl_ios_interpreter *ios_interpreter_current;
 
+static void
+ios_interpreter_unblock_signals(void)
+{
+    sigset_t set;
+
+    sigemptyset(&set);
+    sigaddset(&set, SIGHUP);
+    sigaddset(&set, SIGINT);
+    sigaddset(&set, SIGQUIT);
+    sigaddset(&set, SIGALRM);
+    sigaddset(&set, SIGTERM);
+    sigaddset(&set, SIGTSTP);
+    sigaddset(&set, SIGVTALRM);
+    sigaddset(&set, SIGUSR1);
+    sigaddset(&set, SIGUSR2);
+    (void)pthread_sigmask(SIG_UNBLOCK, &set, NULL);
+}
+
 static Pid_t
 ios_interpreter_allocate_pid_locked(void)
 {
@@ -184,6 +202,8 @@ void
 Perl_ios_interpreter_set_current(Perl_ios_interpreter *identity)
 {
     ios_interpreter_current = identity;
+    if (identity != NULL)
+        ios_interpreter_unblock_signals();
 }
 
 void
