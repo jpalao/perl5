@@ -88,6 +88,57 @@ for my $signal_call (@targeted_signal_calls) {
        "$label reaches the child Perl handler once");
 }
 
+for my $signal (qw(HUP INT QUIT TERM TSTP ALRM VTALRM USR2)) {
+    pipe my $reader, my $writer
+        or BAIL_OUT("pipe unavailable: $!");
+
+    my $handled = 0;
+    local $SIG{$signal} = sub { ++$handled };
+    $pid = fork();
+    if (!defined $pid) {
+        BAIL_OUT("fork unavailable: $!");
+    }
+    elsif ($pid == 0) {
+        close $reader;
+        syswrite($writer, "ready\n");
+        sleep 1;
+        syswrite($writer, "handled=$handled\n");
+        close $writer;
+        exit 0;
+    }
+
+    close $writer;
+    my $ready = <$reader> // '';
+    my $send_result = kill $signal, $pid;
+    my $report = <$reader> // '';
+    close $reader;
+    my $waited = waitpid($pid, 0);
+    my ($child_handled) = $report =~ /handled=(\d+)/;
+
+    is($ready, "ready\n", "SIG$signal child reports ready");
+    is($send_result, 1, "SIG$signal reports one pseudo-child signaled");
+    is($waited, $pid, "SIG$signal child is reaped");
+    is($child_handled, 1, "SIG$signal reaches the child Perl handler once");
+}
+
+{
+    my $alarmed = 0;
+    local $SIG{ALRM} = sub { ++$alarmed };
+    alarm 1;
+    my $deadline = time + 3;
+    1 while !$alarmed && time < $deadline;
+    alarm 0;
+    my $delivered_while_unblocked = $alarmed;
+    if (!$alarmed) {
+        my $alarm_set = POSIX::SigSet->new(POSIX::SIGALRM());
+        POSIX::sigprocmask(POSIX::SIG_UNBLOCK(), $alarm_set);
+        my $dispatch_deadline = time + 1;
+        1 while !$alarmed && time < $dispatch_deadline;
+    }
+    is($delivered_while_unblocked, 1,
+       'process alarm reaches the active root Perl interpreter');
+}
+
 my $parent_raise_result = POSIX::raise('SIGUSR1');
 ok($parent_raise_result, 'POSIX::raise succeeds');
 ok($handler_count >= 0,

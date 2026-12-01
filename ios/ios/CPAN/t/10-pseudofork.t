@@ -34,6 +34,15 @@ else {
 
 $pid = fork();
 if ($pid == 0) {
+    exit 19;
+}
+else {
+    is(wait(), $pid, 'wait returns the pseudo-child PID');
+    is($? >> 8, 19, 'wait preserves the pseudo-child status');
+}
+
+$pid = fork();
+if ($pid == 0) {
     sleep 1;
     exit 23;
 }
