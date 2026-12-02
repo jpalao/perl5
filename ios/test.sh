@@ -22,6 +22,10 @@ elif [ -e "$SCRIPT_DIR/setup_test.sh" ];
     then source "$SCRIPT_DIR/setup_test.sh";
 fi
 
+if [ -z "${IDEVICEDEBUG:-}" ]; then
+    IDEVICEDEBUG="$(command -v idevicedebug || true)"
+fi
+
 : "${MACOS_PERL_PATH:=$(command -v perl)}"
 if [ -z "$MACOS_PERL_PATH" ] || [ ! -x "$MACOS_PERL_PATH" ]; then
     echo >&2 "MACOS_PERL_PATH must name an executable host Perl 5"
@@ -540,12 +544,25 @@ launch_harness_with_idevicedebug() {
 
     # ios-deploy --noinstall always starts debugserver, even without --debug,
     # and therefore requires DeviceSupport Symbols that Xcode lacks for iOS 12.
-    command -v idevicedebug >/dev/null 2>&1 || {
+    if [ -z "$IDEVICEDEBUG" ] || [ ! -x "$IDEVICEDEBUG" ]; then
         echo >&2 "idevicedebug is required to launch the harness on this device"
         return 1
-    }
-    echo "Launching $HARNESS_APP_ID with idevicedebug on $IOS_DEVICE_UUID"
-    idevicedebug -u "$IOS_DEVICE_UUID" --pass-signals run "$HARNESS_APP_ID"
+    fi
+    echo "Launching $HARNESS_APP_ID with $IDEVICEDEBUG on $IOS_DEVICE_UUID"
+    "$IDEVICEDEBUG" \
+        -u "$IOS_DEVICE_UUID" \
+        --pass-signal SIGHUP \
+        --pass-signal SIGINT \
+        --pass-signal SIGQUIT \
+        --pass-signal SIGTERM \
+        --pass-signal SIGTSTP \
+        --pass-signal SIGCONT \
+        --pass-signal SIGABRT \
+        --pass-signal SIGALRM \
+        --pass-signal SIGVTALRM \
+        --pass-signal SIGUSR1 \
+        --pass-signal SIGUSR2 \
+        run "$HARNESS_APP_ID"
     status=$?
     if [ "$status" -eq 0 ]; then
         echo "idevicedebug session exited successfully"
@@ -568,7 +585,7 @@ try_launch_harness() {
                     return 0
                 fi
             fi
-            if command -v idevicedebug >/dev/null 2>&1; then
+            if [ -n "$IDEVICEDEBUG" ] && [ -x "$IDEVICEDEBUG" ]; then
                 echo "devicectl launch failed; retrying with idevicedebug"
                 if launch_harness_with_idevicedebug; then
                     return 0
