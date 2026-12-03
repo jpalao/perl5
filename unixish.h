@@ -111,7 +111,11 @@
 #ifndef SIGILL
 #    define SIGILL 6         /* blech */
 #endif
-#define ABORT() kill(PerlProc_getpid(),SIGABRT);
+#ifdef PERL_IOS
+#  define ABORT() kill(getpid(),SIGABRT);
+#else
+#  define ABORT() kill(PerlProc_getpid(),SIGABRT);
+#endif
 
 /*
  * fwrite1() should be a routine with the same calling sequence as fwrite(),
