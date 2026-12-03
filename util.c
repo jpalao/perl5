@@ -3160,8 +3160,13 @@ Perl_rsignal_state(pTHX_ int signo)
     PL_sig_trapped = 0;
     oldsig = PerlProc_signal(signo, sig_trap);
     PerlProc_signal(signo, oldsig);
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+    if (PL_sig_trapped)
+        Perl_ios_interpreter_kill(aTHX_ PerlProc_getpid(), signo);
+#else
     if (PL_sig_trapped)
         PerlProc_kill(PerlProc_getpid(), signo);
+#endif
     return oldsig;
 }
 
