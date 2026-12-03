@@ -329,6 +329,20 @@ Perl_ios_interpreter_parent(const Perl_ios_interpreter *identity)
 }
 
 void
+Perl_ios_interpreter_set_inherited_pid(Pid_t pid)
+{
+    ios_interpreter_inherited_pid = pid;
+    ios_interpreter_inherited_pid_set = TRUE;
+}
+
+void
+Perl_ios_interpreter_clear_inherited_pid(void)
+{
+    ios_interpreter_inherited_pid = (Pid_t)0;
+    ios_interpreter_inherited_pid_set = FALSE;
+}
+
+void
 Perl_ios_interpreter_set_inherited_parent_pid(Pid_t parent_pid)
 {
     ios_interpreter_inherited_parent_pid = parent_pid;

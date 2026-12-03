@@ -75,6 +75,12 @@ Perl_ios_interpreter *
 Perl_ios_interpreter_parent(const Perl_ios_interpreter *identity);
 
 void
+Perl_ios_interpreter_set_inherited_pid(Pid_t pid);
+
+void
+Perl_ios_interpreter_clear_inherited_pid(void);
+
+void
 Perl_ios_interpreter_set_inherited_parent_pid(Pid_t parent_pid);
 
 void
