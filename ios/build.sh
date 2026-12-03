@@ -100,6 +100,11 @@ PERL_VERSION="$PERL_REVISION.$PERL_MAJOR_VERSION.$PERL_MINOR_VERSION"
 : "${PERL_BUILD_DIR:=$WORKDIR/perl-$PERL_VERSION}"
 export PERL_BUILD_DIR
 
+# Cross-test files must not be shared between builds. Configure expands this
+# path into Cross/to-cp, so each run gets an isolated staging tree.
+CROSS_TARGET_DIR=`mktemp -d "${TMPDIR:-/tmp}/perl-ios-cross.XXXXXX"` || exit 1
+trap 'rm -Rf "$CROSS_TARGET_DIR"' EXIT
+
 if [ "$SIMULATOR_BUILD" -eq 1 ]; then
   HOST_ARCH=$(uname -m)
   case "$HOST_ARCH" in
@@ -271,6 +276,7 @@ build_perl() {
     -Dtargethost=physical-device \
     -Dtargetrun=darwin-ios \
     -Dtargetarch="${PERL_ARCH}-darwin" \
+    -Dtargetdir="$CROSS_TARGET_DIR" \
     -Dios_sdk="$IOS_PLATFORM" \
     -Dcc=/usr/bin/clang \
     -Dccflags="$BUILD_FLAGS" \
@@ -313,6 +319,7 @@ build_perl() {
   fi
 
   make test_prep
+  check_exit_code
   #make test would fail
 
   make install
