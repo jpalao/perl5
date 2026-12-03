@@ -7634,9 +7634,9 @@ C<strtoul>.
  */
 
 #ifndef PERL_MICRO
-#	ifndef PERL_ASYNC_CHECK
-#       if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
-#           define PERL_ASYNC_CHECK() \
+#      ifndef PERL_ASYNC_CHECK
+#              if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+#                      define PERL_ASYNC_CHECK() \
                 do { \
                     if (UNLIKELY(Perl_ios_interpreter_termination_requested())) { \
                         PL_exit_flags |= PERL_EXIT_EXPECTED; \
@@ -7646,11 +7646,11 @@ C<strtoul>.
                     if (UNLIKELY(PL_sig_pending)) \
                         PL_signalhook(aTHX); \
                 } while (0)
-#       else
-#           define PERL_ASYNC_CHECK() \
+#              else
+#                      define PERL_ASYNC_CHECK() \
                 if (UNLIKELY(PL_sig_pending)) PL_signalhook(aTHX)
-#       endif
-#	endif
+#              endif
+#      endif
 #endif
 
 #ifndef PERL_ASYNC_CHECK
