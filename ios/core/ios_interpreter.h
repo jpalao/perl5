@@ -62,6 +62,12 @@ Perl_ios_interpreter_pid(const Perl_ios_interpreter *identity);
 Pid_t
 Perl_ios_interpreter_getpid(void);
 
+Pid_t
+Perl_ios_interpreter_native_pid(void);
+
+Pid_t
+Perl_ios_interpreter_native_ppid(void);
+
 int
 Perl_ios_interpreter_kill(pTHX_ Pid_t pid, int sig);
 

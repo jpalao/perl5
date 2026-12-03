@@ -4695,7 +4695,7 @@ PP(pp_getpgrp)
 #ifdef BSD_GETPGRP
     pgrp = (I32)BSD_GETPGRP(pid);
 #else
-    if (pid != 0 && pid != PerlProc_getpid())
+    if (pid != 0 && pid != PerlProc_native_pid())
         DIE(aTHX_ "POSIX getpgrp can't take an argument");
     pgrp = getpgrp();
 #endif
@@ -4724,8 +4724,8 @@ PP(pp_setpgrp)
 #ifdef BSD_SETPGRP
     SETi( BSD_SETPGRP(pid, pgrp) >= 0 );
 #else
-    if ((pgrp != 0 && pgrp != PerlProc_getpid())
-        || (pid != 0 && pid != PerlProc_getpid()))
+    if ((pgrp != 0 && pgrp != PerlProc_native_pid())
+        || (pid != 0 && pid != PerlProc_native_pid()))
     {
         DIE(aTHX_ "setpgrp can't take arguments");
     }

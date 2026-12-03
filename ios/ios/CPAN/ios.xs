@@ -62,7 +62,7 @@ logical_pid()
 IV
 native_pid()
     CODE:
-        RETVAL = (IV)getpid();
+        RETVAL = (IV)Perl_ios_interpreter_native_pid();
     OUTPUT:
         RETVAL
 

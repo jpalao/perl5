@@ -93,7 +93,7 @@ Perl_vdeb(pTHX_ const char *pat, va_list *args)
 
     if (DEBUG_v_TEST)
         PerlIO_printf(Perl_debug_log, "(%ld:%s:%ld)\t",
-                      (long)PerlProc_getpid(), display_file, line);
+                      (long)PerlProc_native_pid(), display_file, line);
     else
         PerlIO_printf(Perl_debug_log, "(%s:%ld)\t", display_file, line);
     (void) PerlIO_vprintf(Perl_debug_log, pat, *args);

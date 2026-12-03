@@ -1014,10 +1014,15 @@ $::tempfile_regexp = 'tmp_[A-Z]+_[A-Z]+';
 # Avoid ++, avoid ranges, avoid split //
 my $tempfile_count = 0;
 my $max_file_chars = 3;
+my $tempfile_pid = $$;
+if ($^O =~ /darwin-ios/) {
+    require ios;
+    $tempfile_pid = ios::native_pid();
+}
 sub tempfile {
     # if you change the format returned by tempfile() you MUST change
     # the $::tempfile_regex define above.
-    my $try_prefix = (-d "t" ? "t/" : "")."tmp_"._num_to_alpha($$);
+    my $try_prefix = (-d "t" ? "t/" : "")."tmp_"._num_to_alpha($tempfile_pid);
     while (1) {
         my $alpha = _num_to_alpha($tempfile_count,$max_file_chars);
         last unless defined $alpha;

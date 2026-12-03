@@ -251,6 +251,18 @@ Perl_ios_interpreter_getpid(void)
     return (Pid_t)getpid();
 }
 
+Pid_t
+Perl_ios_interpreter_native_pid(void)
+{
+    return (Pid_t)getpid();
+}
+
+Pid_t
+Perl_ios_interpreter_native_ppid(void)
+{
+    return (Pid_t)getppid();
+}
+
 int
 Perl_ios_interpreter_kill(pTHX_ Pid_t pid, int sig)
 {
