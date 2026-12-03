@@ -3,7 +3,8 @@
 BEGIN {
     chdir 't' if -d 't';
     require './test.pl';
-    skip_all('iOS signal delivery is not functional') if $^O =~ /darwin-ios/;
+    skip_all('iOS: process-global alarm not routable')
+        if $^O =~ /darwin-ios/;
     set_up_inc('../lib');
 }
 

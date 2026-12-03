@@ -1950,7 +1950,7 @@ EOP
             }
         }
         SKIP: {
-            skip "iOS: alarm and kill are unavailable for timeout tests", 1
+            skip "iOS: process-global alarm has no logical interpreter affinity", 1
               if $^O =~ /darwin-ios/;
             my $is_cygwin = $^O eq "cygwin";
             local $::TODO = "this flaps on github cygwin vm, but not on cygwin iron #18129"

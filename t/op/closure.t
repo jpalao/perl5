@@ -14,7 +14,8 @@ BEGIN {
 
 use Config;
 
-plan skip_all => 'iOS: no fork, no pipe' if $^O =~ /darwin-ios/;
+plan skip_all => 'iOS: generated closure cases require native child execution'
+    if $^O =~ /darwin-ios/;
 
 my $i = 1;
 sub foo { $i = shift if @_; $i }

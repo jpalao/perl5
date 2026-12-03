@@ -9,7 +9,8 @@
 BEGIN {
     chdir 't' if -d 't';
     require './test.pl';
-    skip_all('iOS: pipe not supported') if $^O =~ /darwin-ios/;
+    skip_all('iOS: process-global alarm not routable')
+        if $^O =~ /darwin-ios/;
     set_up_inc('../lib');
     skip_all_without_dynamic_extension('Fcntl');
 }
