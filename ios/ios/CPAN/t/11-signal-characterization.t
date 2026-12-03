@@ -89,6 +89,10 @@ for my $signal_call (@targeted_signal_calls) {
 }
 
 for my $signal (qw(HUP INT QUIT TERM TSTP ALRM VTALRM USR2)) {
+    SKIP: {
+    skip 'iOS has no job-control terminal for SIGTSTP delivery', 4
+        if $^O =~ /darwin-ios/ && $signal eq 'TSTP';
+
     pipe my $reader, my $writer
         or BAIL_OUT("pipe unavailable: $!");
 
@@ -119,6 +123,7 @@ for my $signal (qw(HUP INT QUIT TERM TSTP ALRM VTALRM USR2)) {
     is($send_result, 1, "SIG$signal reports one pseudo-child signaled");
     is($waited, $pid, "SIG$signal child is reaped");
     is($child_handled, 1, "SIG$signal reaches the child Perl handler once");
+    }
 }
 
 SKIP: {
