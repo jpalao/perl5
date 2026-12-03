@@ -17,6 +17,8 @@ my $root_logical_pid = ios::logical_pid();
 
 ok($root_pid > 0 && $root_logical_pid < 0,
    'ordinary embedded interpreter has native and logical PIDs');
+ok(ios::native_pid() > 0,
+   'native_pid exposes the application process ID explicitly');
 
 my $plain_raise_result = POSIX::raise('SIGUSR1');
 ok($plain_raise_result, 'POSIX::raise succeeds without pseudofork');

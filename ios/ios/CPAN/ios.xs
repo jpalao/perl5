@@ -63,6 +63,13 @@ logical_pid()
         RETVAL
 
 IV
+native_pid()
+    CODE:
+        RETVAL = (IV)getpid();
+    OUTPUT:
+        RETVAL
+
+IV
 terminate(logical_pid)
     IV logical_pid
     CODE:
