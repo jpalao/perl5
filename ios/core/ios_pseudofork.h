@@ -52,9 +52,6 @@ Perl_ios_pseudofork_child_reap(
     pTHX_ Perl_ios_pseudofork_child *child);
 
 Pid_t
-Perl_ios_pseudofork_getpid(void);
-
-Pid_t
 Perl_ios_pseudofork_fork(pTHX);
 
 Pid_t

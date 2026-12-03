@@ -530,17 +530,6 @@ Perl_ios_pseudofork_child_reap(
     ios_pseudofork_child_release(child);
 }
 
-Pid_t
-Perl_ios_pseudofork_getpid(void)
-{
-    Perl_ios_interpreter *identity = Perl_ios_interpreter_current();
-
-    return identity != NULL
-        && Perl_ios_interpreter_get_kind(identity)
-            == PERL_IOS_INTERPRETER_PSEUDOFORK
-        ? Perl_ios_interpreter_pid(identity) : (Pid_t)getpid();
-}
-
 int
 Perl_ios_pseudofork_set_current_pid(Pid_t pid)
 {
@@ -601,7 +590,7 @@ Perl_ios_pseudofork_record_exit_status(I32 status)
     Pid_t pid;
 
     child = ios_pseudofork_current_child;
-    pid = Perl_ios_pseudofork_getpid();
+    pid = Perl_ios_interpreter_getpid();
     pthread_mutex_lock(&ios_pseudofork_mutex);
     if (child == NULL) {
         child = ios_pseudofork_children;
@@ -624,7 +613,7 @@ Perl_ios_pseudofork_get_exit_status(I32 *statusp)
     Pid_t pid;
 
     child = ios_pseudofork_current_child;
-    pid = Perl_ios_pseudofork_getpid();
+    pid = Perl_ios_interpreter_getpid();
     pthread_mutex_lock(&ios_pseudofork_mutex);
     if (child == NULL) {
         child = ios_pseudofork_children;
