@@ -41,7 +41,9 @@ ios_interpreter_unblock_signals(void)
     sigaddset(&set, SIGHUP);
     sigaddset(&set, SIGINT);
     sigaddset(&set, SIGQUIT);
+    sigaddset(&set, SIGABRT);
     sigaddset(&set, SIGALRM);
+    sigaddset(&set, SIGCONT);
     sigaddset(&set, SIGTERM);
     sigaddset(&set, SIGTSTP);
     sigaddset(&set, SIGVTALRM);
