@@ -277,11 +277,8 @@ Perl_ios_interpreter_kill(pTHX_ Pid_t pid, int sig)
         return -1;
     }
 
-    current = Perl_ios_interpreter_current();
     if (sig == 0)
         result = 0;
-    else if (identity == current)
-        result = pthread_kill(pthread_self(), sig);
     else
         result = pthread_kill(thread, sig);
     Perl_ios_interpreter_release(identity);
