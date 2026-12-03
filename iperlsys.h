@@ -1129,9 +1129,9 @@ struct IPerlProcInfo
 #  define PerlProc_signal(n, h) signal((n), (h))
 #  if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
 Pid_t Perl_ios_pseudofork_fork(pTHX);
-Pid_t Perl_ios_pseudofork_getpid(void);
+Pid_t Perl_ios_interpreter_getpid(void);
 #    define PerlProc_fork()       Perl_ios_pseudofork_fork(aTHX)
-#    define PerlProc_getpid()   Perl_ios_pseudofork_getpid()
+#    define PerlProc_getpid()     Perl_ios_interpreter_getpid()
 #  else
 #    define PerlProc_fork()       my_fork()
 #    define PerlProc_getpid()   getpid()

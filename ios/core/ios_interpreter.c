@@ -27,6 +27,8 @@ static pthread_mutex_t ios_interpreter_mutex = PTHREAD_MUTEX_INITIALIZER;
 static Pid_t ios_interpreter_next_pid = 2;
 static Perl_ios_interpreter *ios_interpreters;
 static __thread Perl_ios_interpreter *ios_interpreter_current;
+static __thread Pid_t ios_interpreter_inherited_pid;
+static __thread int ios_interpreter_inherited_pid_set;
 static __thread Pid_t ios_interpreter_inherited_parent_pid;
 static __thread int ios_interpreter_inherited_parent_pid_set;
 
@@ -235,13 +237,34 @@ Perl_ios_interpreter_pid(const Perl_ios_interpreter *identity)
     return identity == NULL ? (Pid_t)0 : identity->pid;
 }
 
+Pid_t
+Perl_ios_interpreter_getpid(void)
+{
+    Perl_ios_interpreter *identity = Perl_ios_interpreter_current();
+
+    if (identity != NULL)
+        return identity->pid;
+    if (ios_interpreter_inherited_pid_set)
+        return ios_interpreter_inherited_pid;
+    return (Pid_t)getpid();
+}
+
 int
 Perl_ios_interpreter_kill(pTHX_ Pid_t pid, int sig)
 {
     Perl_ios_interpreter *identity;
-    Perl_ios_interpreter *current;
+    Perl_ios_interpreter *current = Perl_ios_interpreter_current();
     pthread_t thread;
     int result;
+
+    if (current != NULL && current->pid == pid) {
+        result = sig == 0 ? 0 : pthread_kill(pthread_self(), sig);
+        if (result != 0) {
+            errno = result;
+            return -1;
+        }
+        return 0;
+    }
 
     identity = Perl_ios_interpreter_lookup_retain(pid);
     if (identity == NULL
