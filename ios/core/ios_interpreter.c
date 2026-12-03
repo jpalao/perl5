@@ -296,6 +296,8 @@ int
 Perl_ios_interpreter_request_termination(Pid_t pid)
 {
     Perl_ios_interpreter *identity;
+    pthread_t thread;
+    int result;
 
     identity = Perl_ios_interpreter_lookup_retain(pid);
     if (identity == NULL) {
@@ -310,9 +312,15 @@ Perl_ios_interpreter_request_termination(Pid_t pid)
         errno = ESRCH;
         return -1;
     }
+    thread = identity->thread;
     identity->termination_requested = TRUE;
     pthread_mutex_unlock(&ios_interpreter_mutex);
+    result = pthread_kill(thread, SIGCONT);
     Perl_ios_interpreter_release(identity);
+    if (result != 0) {
+        errno = result;
+        return -1;
+    }
     return 0;
 }
 
