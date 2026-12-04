@@ -292,7 +292,7 @@ $$ = $pid; # Tests below use $$
     elsif($^O =~ /android/) {
         chomp($wd = `sh -c 'pwd'`);
     }
-    elsif($Is_Cygwin || $is_abs) {
+    elsif($Is_Cygwin || ($is_abs && !$Is_Ios)) {
        # Cygwin turns the symlink into the real file
        chomp($wd = `pwd`);
        $wd =~ s#/t$##;
