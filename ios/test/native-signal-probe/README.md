@@ -136,6 +136,17 @@ installed Xcode version. Record the device model, iOS version, SDK, signing
 identity, and complete nine-line output alongside the run. A simulator result
 does not substitute for physical-device validation.
 
+The complete matrix has been validated on the iPad mini 3 running iOS 12.5.8
+using `ios-deploy 1.11.4`, Xcode 15.2 DeviceSupport symbols, and interactive
+LLDB. When LLDB stops on the first intentional `SIGUSR1`, run:
+
+```lldb
+process handle SIGUSR1 -s false -n false -p true
+continue
+```
+
+The probe then printed all nine successful cases and exited with status zero.
+
 ## Interactive LLDB on the iOS 12 device
 
 For the iPad mini 3 running iOS 12.5.8, the proven interactive launcher is
