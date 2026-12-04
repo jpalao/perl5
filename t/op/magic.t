@@ -358,9 +358,10 @@ print "\$^X is $^X, \$0 is $0\n";
 EOF
     ok close(SCRIPT) or diag $!;
     ok chmod(0755, $script) or diag $!;
-    {
-        # iOS cannot execute the generated script as an OS executable.
-        $_ = ($Is_VMS || $Is_Ios) ? `$perl $script` : `$script`;
+    SKIP: {
+        # iOS cannot execute a generated script through the embedded runner.
+        skip("no generated-script execution on iOS", 2) if $Is_Ios;
+        $_ = $Is_VMS ? `$perl $script` : `$script`;
         s/\.exe//i if $Is_Cygwin or $Is_os2;
         s{is perl}{is $perl}; # for systems where $^X is only a basename
         s{\\}{/}g;
