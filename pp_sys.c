@@ -4323,7 +4323,7 @@ PP(pp_waitpid)
     const int optype = POPi;
     const Pid_t pid = TOPi;
     Pid_t result;
-#if defined(__amigaos4__)
+#ifdef __amigaos4__
     int argflags = 0;
     result = amigaos_waitpid(aTHX_ optype, pid, &argflags);
     STATUS_NATIVE_CHILD_SET((result >= 0) ? argflags : -1);
