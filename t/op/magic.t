@@ -374,14 +374,14 @@ EOF
 	      is $_, $s1;
          }
         }
-    }
-    $_ = `$perl $script`;
-    s/\.exe//i if $Is_os2 or $Is_Cygwin;
-    s{\\}{/}g;
-    if ($Is_MSWin32 || $Is_os2) {
-	is uc $_, uc $s1;
-    } else {
-	is $_, $s1;
+        $_ = `$perl $script`;
+        s/\.exe//i if $Is_os2 or $Is_Cygwin;
+        s{\\}{/}g;
+        if ($Is_MSWin32 || $Is_os2) {
+	    is uc $_, uc $s1;
+        } else {
+	    is $_, $s1;
+        }
     }
     ok unlink($script) or diag $!;
     # CHECK
