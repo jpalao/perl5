@@ -1062,7 +1062,6 @@ EXPECT
 Format FRED redefined at - line 5.
 ########
 # op.c
-# SKIP ? $^O =~ /darwin-ios/
 use warnings 'exec' ;
 exec "$^X -e 1" ; 
 my $a
@@ -1071,7 +1070,6 @@ Statement unlikely to be reached at - line 4.
 	(Maybe you meant system() when you said exec()?)
 ########
 # op.c, no warning if exec isn't a statement.
-# SKIP ? $^O =~ /darwin-ios/
 use warnings 'exec' ;
 $a || exec "$^X -e 1" ;
 my $a
@@ -1106,7 +1104,6 @@ OPTION fatal
 Can't use 'defined(%hash)' (Maybe you should just omit the defined()?) at - line 2.
 ########
 # op.c
-# SKIP ? $^O =~ /darwin-ios/
 no warnings 'exec' ;
 exec "$^X -e 1" ; 
 my $a
@@ -1776,7 +1773,7 @@ EXPECT
 Constant subroutine main::ᚠርƊ redefined at - line 5.
 ########
 # OPTION regex
-# SKIP ? $^O =~ /darwin-ios/
+# SKIP ? ($^O =~ /darwin-ios/) && 'iOS: unsupported DynaLoader warning path'
 sub DynaLoader::dl_error {};
 use warnings;
 # We're testing that the warnings report the same line number:
