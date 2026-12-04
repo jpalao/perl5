@@ -53,14 +53,10 @@ open(STDERR,">&DUPERR") or die "Could not open: $!";
 
 if ($^O eq 'MSWin32') { print `type $tempfile` }
 elsif ($^O eq 'VMS')   { system "type $tempfile.;" } # TYPE defaults to .LIS when there is no extension
-elsif ($^O =~ /darwin-ios/) { ios::cat($tempfile) }
+elsif ($^O =~ /darwin-ios/) { require ios; ios::cat($tempfile) }
 else { system "cat $tempfile" }
 
 print STDOUT "ok 8\n";
-
-if ($^O =~ /darwin-ios/) {
-    for my $i (9..12) { print "ok $i # SKIP iOS: numeric fd duplication is unsupported\n"; }
-} else {
 
 open(F,">&",1) or die "Cannot dup to numeric 1: $!";
 print F "ok 9\n";
@@ -83,8 +79,6 @@ if ($Config{useperlio}) {
     print F "ok 12\n";
     close(F);
 }
-
-} # darwin-ios
 
 # To get STDOUT back.
 open(F, ">&DUPOUT") or die "Cannot dup stdout back: $!";
