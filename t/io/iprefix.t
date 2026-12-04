@@ -4,6 +4,7 @@ chdir 't' if -d 't';
 require './test.pl';
 
 $^I = 'bak.*';
+require ios if ($^O =~ /darwin-ios/);
 
 # Modified from the original inplace.t to test adding prefixes
 
@@ -14,20 +15,13 @@ my @tfiles_bak = map "bak.$_", @tfiles;
 
 END { unlink_all(@tfiles_bak); }
 
-sub create_input_file {
-    my ($file, $prog) = @_;
-    if ($^O eq 'darwin-ios') {
-        my $result = runperl(prog => $prog);
-        open my $fh, '>', $file or die "Cannot open >$file: $!";
-        print $fh $result or die "Cannot write >$file: $!";
-        close $fh or die "Cannot close >$file: $!";
-    } else {
-        runperl(prog => $prog, args => ['>', $file]);
-    }
-}
-
 for my $file (@tfiles) {
-    create_input_file($file, 'print qq(foo\n);');
+    if ($^O =~ /darwin-ios/) {
+        ios::runperl_to_file($file, 'print qq(foo\n);');
+    } else {
+        runperl( prog => 'print qq(foo\n);',
+                 args => ['>', $file] );
+    }
 }
 
 @ARGV = @tfiles;

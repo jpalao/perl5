@@ -4,6 +4,7 @@ chdir 't' if -d 't';
 require './test.pl';
 
 $^I = $^O eq 'VMS' ? '_bak' : '.bak';
+require ios if ($^O =~ /darwin-ios/);
 
 plan( tests => 8 );
 
@@ -12,20 +13,13 @@ my @tfiles_bak = map "$_$^I", @tfiles;
 
 END { unlink_all(@tfiles_bak); }
 
-sub create_input_file {
-    my ($file, $prog) = @_;
-    if ($^O eq 'darwin-ios') {
-        my $result = runperl(prog => $prog);
-        open my $fh, '>', $file or die "Cannot open >$file: $!";
-        print $fh $result or die "Cannot write >$file: $!";
-        close $fh or die "Cannot close >$file: $!";
-    } else {
-        runperl(prog => $prog, args => ['>', $file]);
-    }
-}
-
 for my $file (@tfiles) {
-    create_input_file($file, 'print qq(foo\n);');
+    if ($^O =~ /darwin-ios/) {
+        ios::runperl_to_file($file, 'print qq(foo\n);');
+    } else {
+        runperl( prog => 'print qq(foo\n);',
+                 args => ['>', $file] );
+    }
 }
 
 @ARGV = @tfiles;
@@ -49,7 +43,12 @@ our @ifiles = ( tempfile(), tempfile(), tempfile() );
 
 {
     for my $file (@ifiles) {
-        create_input_file($file, 'print qq(bar\n);');
+        if ($^O =~ /darwin-ios/) {
+            ios::runperl_to_file($file, 'print qq(bar\n);');
+        } else {
+            runperl( prog => 'print qq(bar\n);',
+                     args => [ '>', $file ] );
+        }
     }
 
     local $^I = '';
@@ -73,7 +72,12 @@ our @ifiles = ( tempfile(), tempfile(), tempfile() );
 # test * equivalence RT #70802
 {
     for my $file (@ifiles) {
-        create_input_file($file, 'print qq(bar\n);');
+        if ($^O =~ /darwin-ios/) {
+            ios::runperl_to_file($file, 'print qq(bar\n);');
+        } else {
+            runperl( prog => 'print qq(bar\n);',
+                     args => [ '>', $file ] );
+        }
     }
 
     local $^I = '*';

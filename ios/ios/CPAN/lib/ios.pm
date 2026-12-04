@@ -372,6 +372,14 @@ sub runperl {
     return defined $result->[1] ? $result->[1] : '';
 }
 
+sub runperl_to_file {
+    my ($file, $prog) = @_;
+    my $result = runperl(prog => $prog);
+    open my $fh, '>', $file or die "Cannot open >$file: $!";
+    print $fh $result or die "Cannot write >$file: $!";
+    close $fh or die "Cannot close >$file: $!";
+}
+
 sub _normalize_capture_result {
     my ($capture_result, $error) = @_;
     return $capture_result
