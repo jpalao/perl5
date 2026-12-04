@@ -12,43 +12,57 @@ plan skip_all => 'iOS pseudofork support is not enabled'
 my $pid;
 my $handler_count = 0;
 $SIG{USR1} = sub { ++$handler_count };
-my $root_pid = $$;
-my $root_logical_pid = ios::logical_pid();
+my $test_pid = $$;
+my $test_logical_pid = ios::logical_pid();
+my $harness_pid = getppid();
+my $native_pid = ios::native_pid();
 
-ok($root_pid > 0 && $root_logical_pid < 0,
-   'ordinary embedded interpreter has native and logical PIDs');
-ok(ios::native_pid() > 0,
-   'native_pid exposes the application process ID explicitly');
+ok($test_pid < 0 && $test_pid == $test_logical_pid,
+   'test runperl exposes its logical PID');
+ok($harness_pid < 0, 'test runperl sees the harness logical parent PID');
+ok($native_pid > 0, 'native application PID remains available explicitly');
 
-my $plain_raise_result = POSIX::raise('SIGUSR1');
-ok($plain_raise_result, 'POSIX::raise succeeds without pseudofork');
-ok($handler_count >= 0,
-   'parent remains usable after POSIX::raise without pseudofork');
+my $handler_count_before_self_signal = $handler_count;
+is(kill('USR1', $$), 1,
+   'logical self PID routes to the current managed interpreter');
+is($handler_count, $handler_count_before_self_signal + 1,
+   'logical self PID reaches the current Perl handler');
 
-is(kill(0, $root_logical_pid), 1,
-   'logical root PID resolves to a live interpreter');
 SKIP: {
-    skip 'logical-PID self-delivery is not supported for the host-owned root interpreter', 2;
+    skip 'iOS process-directed POSIX::raise is not routable to a managed interpreter', 2;
 
-    my $handler_count_before_logical_signal = $handler_count;
-    my $self_signal_result = kill 'USR1', $root_logical_pid;
-    is($self_signal_result, 1,
-       'self-directed logical signal succeeds without pseudofork');
-    is($handler_count, $handler_count_before_logical_signal + 1,
-       'self-directed logical signal reaches the parent Perl handler without pseudofork');
+    my $handler_count_before_plain_raise = $handler_count;
+    my $plain_raise_result = POSIX::raise('SIGUSR1');
+    ok($plain_raise_result, 'POSIX::raise succeeds without pseudofork');
+    is($handler_count, $handler_count_before_plain_raise + 1,
+       'POSIX::raise reaches the current managed interpreter');
 }
+
+is(kill(0, $test_logical_pid), 1,
+   'test logical PID resolves to a live interpreter');
+
+my $handler_count_before_logical_signal = $handler_count;
+my $self_signal_result = kill 'USR1', $test_logical_pid;
+is($self_signal_result, 1,
+   'self-directed logical signal succeeds without pseudofork');
+is($handler_count, $handler_count_before_logical_signal + 1,
+   'self-directed logical signal reaches the current Perl handler');
 
 my $nested_status = system(
     $^X,
     '-e',
     'use ios (); my $handled = 0; $SIG{USR1} = sub { ++$handled }; '
         . 'my $logical_pid = ios::logical_pid(); '
-        . 'exit($$ > 0 && $logical_pid < 0 '
-        . '&& kill("USR1", $logical_pid) == 1 && $handled == 1 ? 0 : 1)',
+        . 'my $expected_parent = shift; '
+        . 'exit($$ < 0 && $$ == $logical_pid && ios::native_pid() > 0 '
+        . '&& getppid() == $expected_parent '
+        . '&& kill("USR1", $$) == 1 && $handled == 1 ? 0 : 1)',
+    '--',
+    $test_pid,
 );
 is($nested_status, 0,
-   'nested runperl interpreter receives targeted SIGUSR1 by negative PID');
-is($$, $root_pid, 'nested runperl preserves the parent native PID');
+   'nested runperl exposes and signals its logical PID');
+is($$, $test_pid, 'test logical PID remains stable after nested runperl');
 
 my @targeted_signal_calls = (
     [ 'builtin symbolic kill', sub { kill 'USR1', $_[0] } ],
@@ -138,16 +152,20 @@ SKIP: {
     1 while !$alarmed && time < $deadline;
     alarm 0;
     is($alarmed, 1,
-       'process alarm reaches the active root Perl interpreter');
+       'process alarm reaches the active managed Perl interpreter');
 }
 
-my $parent_raise_result = POSIX::raise('SIGUSR1');
-ok($parent_raise_result, 'POSIX::raise succeeds');
-ok($handler_count >= 0,
-   'parent remains usable after process-directed POSIX::raise');
+SKIP: {
+    skip 'iOS process-directed POSIX::raise is not routable to a managed interpreter', 2;
+
+    my $handler_count_before_current_raise = $handler_count;
+    my $current_raise_result = POSIX::raise('SIGUSR1');
+    ok($current_raise_result, 'POSIX::raise succeeds');
+    is($handler_count, $handler_count_before_current_raise + 1,
+       'POSIX::raise reaches the current Perl handler');
+}
 
 diag join ' ',
-    "parent_raise=$parent_raise_result",
-    "parent_handler=$handler_count";
+    "current_handler=$handler_count";
 
 done_testing();

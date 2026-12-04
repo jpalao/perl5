@@ -258,7 +258,11 @@ is $@, "foo\n";
 
 ok !*@{HASH}, 'no %@';
 
-cmp_ok($$, '>', 0);
+if ($^O =~ /darwin-ios/) {
+    cmp_ok($$, '<', 0);
+} else {
+    cmp_ok($$, '>', 0);
+}
 my $pid = $$;
 eval { $$ = 42 };
 is $$, 42, '$$ can be modified';

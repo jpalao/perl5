@@ -1,7 +1,7 @@
 # AutoLoader.t runs before this test, so it seems safe to assume that it will
 # work.
 
-my($incdir, $lib);
+my($incdir, $lib, $unique_pid);
 BEGIN {
     chdir 't' if -d 't';
     if ($^O eq 'dos') {
@@ -9,10 +9,16 @@ BEGIN {
 	    exit 0;
     }
     if ($^O eq 'MacOS') {
-	$incdir = ":auto-$$";
+	$unique_pid = $$;
+	$incdir = ":auto-$unique_pid";
         $lib = '-I::lib:';
     } else {
-	$incdir = "auto-$$";
+	$unique_pid = $$;
+	if ($^O =~ /darwin-ios/) {
+	    require ios;
+	    $unique_pid = ios::native_pid();
+	}
+	$incdir = "auto-$unique_pid";
 	$lib = '"-I../lib"'; # ok on unix, nt, The extra \" are for VMS
     }
     unshift @INC, $incdir;
@@ -105,7 +111,7 @@ if ($Is_VMS_mode) {
 }
 
 foreach (@tests) {
-  my $module = 'A' . $i . '_' . $$ . 'splittest';
+  my $module = 'A' . $i . '_' . $unique_pid . 'splittest';
   my $file = File::Spec->catfile($incdir,"$module.pm");
   s/\*INC\*/$incdir/gm;
   s/\*DIR\*/$dir/gm;

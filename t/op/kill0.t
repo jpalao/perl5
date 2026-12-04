@@ -15,6 +15,10 @@ BEGIN {
 use strict;
 use Config;
 
+BEGIN {
+    require ios if $^O =~ /darwin-ios/;
+}
+
 plan tests => 9;
 
 ok( kill(0, $$), 'kill(0, $pid) returns true if $pid exists' );
@@ -47,7 +51,8 @@ for my $case ( @bad_pids ) {
 # Verify that killing a magic variable containing a number doesn't
 # trigger the above
 {
-  my $x = $$ . " ";
+  my $pid = $^O =~ /darwin-ios/ ? ios::native_pid() : $$;
+  my $x = $pid . " ";
   $x =~ /(\d+)/;
   ok(eval { kill 0, $1 }, "can kill a number string in a magic variable");
 }
