@@ -102,7 +102,7 @@ SKIP: {
     # finish the test.
     # For others (darwin & freebsd), let the test fail without crashing.
     # the test passes at least from freebsd 8.1
-    my $todo = $^O eq 'netbsd' && $Config{osvers}=~/^1\.6/ || $Is_iOS;
+    my $todo = $^O eq 'netbsd' && $Config{osvers}=~/^1\.6/;
     my $why_todo = "# TODO $^O $Config{osvers} seems to lose blocked signals";
     if (!$todo) {
       kill 'HUP', $$;
@@ -414,17 +414,10 @@ my $fd1 = open("Makefile.PL", O_RDONLY, 0);
 like($fd1, qr/\A\d+\z/, 'O_RDONLY with open');
 cmp_ok($fd1, '>', $testfd);
 my $fd2 = dup($fd1);
-SKIP: {
-    if ($Is_iOS) {
-        POSIX::close($fd1);
-        POSIX::close($testfd);
-        skip 'iOS: fd check not reliable', 4;
-    }
-    like($fd2, qr/\A\d+\z/, 'dup');
-    cmp_ok($fd2, '>', $fd1);
-    is(POSIX::close($fd1), '0 but true', 'close');
-    is(POSIX::close($testfd), '0 but true', 'close');
-}
+like($fd2, qr/\A\d+\z/, 'dup');
+cmp_ok($fd2, '>', $fd1);
+is(POSIX::close($fd1), '0 but true', 'close');
+is(POSIX::close($testfd), '0 but true', 'close');
 $! = 0;
 undef $buffer;
 is(read($fd1, $buffer, 4), undef, 'read on closed file handle fails');
