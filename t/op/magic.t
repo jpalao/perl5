@@ -360,7 +360,7 @@ EOF
     ok chmod(0755, $script) or diag $!;
     SKIP: {
         # iOS cannot execute a generated script through the embedded runner.
-        skip("no generated-script execution on iOS", 2) if $Is_Ios;
+        skip("no generated shebang-script execution on iOS", 2) if $Is_Ios;
         $_ = $Is_VMS ? `$perl $script` : `$script`;
         s/\.exe//i if $Is_Cygwin or $Is_os2;
         s{is perl}{is $perl}; # for systems where $^X is only a basename
