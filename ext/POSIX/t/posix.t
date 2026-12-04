@@ -67,8 +67,7 @@ TODO:
 my $test = next_test();
 write(1,"ok $test\nnot ok $test\n", 5);
 
-SKIP: {
-    skip "iOS: pipe not supported", 2 if $Is_iOS;
+{
     @fds = POSIX::pipe();
     cmp_ok($fds[0], '>', $testfd, 'POSIX::pipe');
 
@@ -83,6 +82,8 @@ SKIP: {
 
 SKIP: {
     skip("no sigaction support on win32", 6) if $Is_W32;
+    skip("iOS: host-owned root logical self-delivery is unsupported", 6)
+        if $Is_iOS;
 
     my $sigset = new POSIX::SigSet 1, 3;
     $sigset->delset(1);
@@ -427,8 +428,7 @@ read($fd2, $buffer, 4) if $fd2 > 2;
 is($buffer, "# Ex", 'read');
 # The descriptor $testfd was using is now free, and is lower than that which
 # $fd1 was using. Hence if dup2() behaves as dup(), we'll know :-)
-SKIP: {
-    skip 'iOS: fd check not reliable', 4 if $^O =~ /darwin-ios/;
+{
     $testfd = dup2($fd2, $fd1);
     is($testfd, $fd1, 'dup2');
     undef $buffer;
