@@ -141,7 +141,12 @@ print "not " unless stat(1 ? TEST : 0) eq stat("TEST");
 print "ok ", ++$test, " - stat(const ? word : ....)\n";
 
 # or truncate
-my $n = "for_fold_dot_t$$";
+my $test_pid = $$;
+if ($^O =~ /darwin-ios/) {
+    require ios;
+    $test_pid = ios::native_pid();
+}
+my $n = "for_fold_dot_t$test_pid";
 open F, ">$n" or die "open: $!";
 print F "bralh blah blah \n";
 close F or die "close $!";
