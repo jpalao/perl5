@@ -542,7 +542,9 @@ CODE
 
   SKIP:
     {
-        skip "Need fork", 3 if !$Config{d_fork};
+        skip "Need fork", 3
+            if !$Config{d_fork}
+                && !($^O =~ /darwin-ios/ && $Config{d_pseudofork});
         open my $fh, ">", $work
           or die "Cannot open $work: $!";
         # we want only a single line for this test, otherwise
