@@ -15,7 +15,7 @@ plan tests => 188;
 sub ok_cloexec {
     SKIP: {
 	skip "no fcntl", 1 unless $Config{d_fcntl};
-	skip 'iOS: open flavor not supported', 1 if $^O =~ /darwin-ios/;
+	skip 'iOS: nested exec is unsupported', 1 if $^O =~ /darwin-ios/;
 	my $fd = fileno($_[0]);
 	fresh_perl_is(qq(
 	    print open(F, "+<&=$fd") ? 1 : 0, "\\n";
