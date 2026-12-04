@@ -267,8 +267,18 @@ int
 Perl_ios_interpreter_kill(pTHX_ Pid_t pid, int sig)
 {
     Perl_ios_interpreter *identity;
+    Perl_ios_interpreter *current = Perl_ios_interpreter_current();
     pthread_t thread;
     int result;
+
+    if (current != NULL && current->pid == pid) {
+        result = sig == 0 ? 0 : pthread_kill(pthread_self(), sig);
+        if (result != 0) {
+            errno = result;
+            return -1;
+        }
+        return 0;
+    }
 
     identity = Perl_ios_interpreter_lookup_retain(pid);
     if (identity == NULL
