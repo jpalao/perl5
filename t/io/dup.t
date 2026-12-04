@@ -58,6 +58,9 @@ else { system "cat $tempfile" }
 
 print STDOUT "ok 8\n";
 
+SKIP: {
+    skip("iOS: numeric fd duplication is unsupported", 4)
+        if $^O =~ /darwin-ios/;
 open(F,">&",1) or die "Cannot dup to numeric 1: $!";
 print F "ok 9\n";
 close(F);
@@ -78,6 +81,7 @@ if ($Config{useperlio}) {
     open(F, ">&DUPOUT") or die "Cannot dup stdout back: $!";
     print F "ok 12\n";
     close(F);
+}
 }
 
 # To get STDOUT back.
