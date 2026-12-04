@@ -25,7 +25,7 @@ my $d_fork = defined $Config{d_fork} ? $Config{d_fork} eq 'define' ? 1 : 0 : 0;
 skip_all('fflush(NULL) or equivalent not available')
     unless $useperlio || $fflushNULL || $fflushall;
 
-plan(tests => 7);
+plan(tests => $^O =~ /darwin-ios/ ? 6 : 7);
 
 my $runperl = $^X =~ m/\s/ ? qq{"$^X"} : $^X;
 $runperl .= qq{ "-I../lib"};
@@ -60,8 +60,9 @@ close PROG or die "close $ffprog: $!";;
 $| = 0; # we want buffered output
 
 # Test flush on fork/exec
-SKIP: {
-    skip('no fork', 1) unless $d_fork;
+if (!$d_fork) {
+    print "ok 1 # skipped: no fork\n";
+} else {
     my $f = tempfile();
     open OUT, "> $f" or die "open $f: $!";
     print OUT "Pe";
@@ -82,7 +83,7 @@ SKIP: {
 	die "fork: $!";
     }
 
-    ok(file_eq($f, "Perl"));
+    print file_eq($f, "Perl") ? "ok 1\n" : "not ok 1\n";
 }
 
 # Test flush on system/qx/pipe open
@@ -101,30 +102,29 @@ my %subs = (
                 close PIPE;
             },
             );
-for my $op (qw(system qx popen)) {
-    SKIP: {
-        skip('piped open is not supported by the iOS test runner', 1)
-            if $^O =~ /darwin-ios/ && $op eq 'popen';
-        my $code    = $subs{$op};
-        my $f       = tempfile();
-        my $command = qq{$runperl $ffprog "$f" "rl"};
-        open OUT, "> $f" or die "open $f: $!";
-        print OUT "Pe";
-        close OUT or die "close $f: $!";;
-        print "# $command\n";
-        $code->($command);
-        ok(file_eq($f, "Perl"));
-    }
+my @ops = $^O =~ /darwin-ios/ ? qw(system qx) : qw(system qx popen);
+my $t = 2;
+for (@ops) {
+    my $code    = $subs{$_};
+    my $f       = tempfile();
+    my $command = qq{$runperl $ffprog "$f" "rl"};
+    open OUT, "> $f" or die "open $f: $!";
+    print OUT "Pe";
+    close OUT or die "close $f: $!";;
+    print "# $command\n";
+    $code->($command);
+    print file_eq($f, "Perl") ? "ok $t\n" : "not ok $t\n";
+    ++$t;
 }
 
+curr_test($t);
 SKIP: {
     skip('piped open is not supported by the iOS test runner', 3)
         if $^O =~ /darwin-ios/;
-    my $t = curr_test();
     my $cmd = _create_runperl(
-			      switches => ['-l'],
-			      prog =>
-			      sprintf('print qq[ok $_] for (%d..%d)', $t, $t+2));
+                         switches => ['-l'],
+                         prog =>
+                         sprintf('print qq[ok $_] for (%d..%d)', $t, $t+2));
     print "# cmd = '$cmd'\n";
     open my $CMD, "$cmd |" or die "Can't open pipe to '$cmd': $!";
     while (<$CMD>) {
