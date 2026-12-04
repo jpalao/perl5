@@ -3034,9 +3034,10 @@ Perl_rsignal(pTHX_ int signo, Sighandler_t handler)
     struct sigaction act, oact;
 
 #ifdef USE_ITHREADS
-    /* Only the parent changes dispositions; iOS shares Perl's trampoline. */
+    /* only "parent" interpreter can diddle signals */
     if (PL_curinterp != aTHX
 #ifdef PERL_IOS
+        /* iOS shares Perl's signal trampoline across interpreters. */
         && handler != PL_csighandlerp
 #endif
     )
@@ -3128,9 +3129,10 @@ Sighandler_t
 Perl_rsignal(pTHX_ int signo, Sighandler_t handler)
 {
 #if defined(USE_ITHREADS) && !defined(WIN32)
-    /* Only the parent changes dispositions; iOS shares Perl's trampoline. */
+    /* only "parent" interpreter can diddle signals */
     if (PL_curinterp != aTHX
 #ifdef PERL_IOS
+        /* iOS shares Perl's signal trampoline across interpreters. */
         && handler != PL_csighandlerp
 #endif
     )
