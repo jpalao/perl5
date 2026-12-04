@@ -358,8 +358,8 @@ EOF
     ok close(SCRIPT) or diag $!;
     ok chmod(0755, $script) or diag $!;
     SKIP: {
-        # The runner is not named perl, so the #! line would re-exec it
-        skip("no #! script execution on iOS", 2) if $Is_Ios;
+        # Direct execution depends on the host honoring the generated #!
+        skip("no direct #! script execution on iOS", 1) if $Is_Ios;
         $_ = $Is_VMS ? `$perl $script` : `$script`;
         s/\.exe//i if $Is_Cygwin or $Is_os2;
         s{is perl}{is $perl}; # for systems where $^X is only a basename
@@ -373,14 +373,14 @@ EOF
 	      is $_, $s1;
          }
         }
-        $_ = `$perl $script`;
-        s/\.exe//i if $Is_os2 or $Is_Cygwin;
-        s{\\}{/}g;
-        if ($Is_MSWin32 || $Is_os2) {
-	    is uc $_, uc $s1;
-        } else {
-	    is $_, $s1;
-        }
+    }
+    $_ = `$perl $script`;
+    s/\.exe//i if $Is_os2 or $Is_Cygwin;
+    s{\\}{/}g;
+    if ($Is_MSWin32 || $Is_os2) {
+	is uc $_, uc $s1;
+    } else {
+	is $_, $s1;
     }
     ok unlink($script) or diag $!;
     # CHECK
