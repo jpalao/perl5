@@ -57,6 +57,7 @@ $Is_Ios      = $^O eq 'darwin-ios';
 
 $PERL =
    ($Is_VMS     ? $^X      :
+    $Is_Ios     ? $^X      :
     $Is_MSWin32 ? '.\perl' :
                   './perl');
 
@@ -561,6 +562,7 @@ SKIP:
 }
 
 SKIP: {
+    skip('iOS loads Errno before this test', 2) if $Is_Ios;
     skip_if_miniperl("miniperl can't rely on loading %Errno", 2);
    no warnings 'void';
 
