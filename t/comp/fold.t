@@ -142,8 +142,8 @@ print "ok ", ++$test, " - stat(const ? word : ....)\n";
 
 # or truncate
 my $test_pid = $$;
+# ios_harness loads ios; this early bootstrap test must not use require.
 if ($^O =~ /darwin-ios/) {
-    require ios;
     $test_pid = ios::native_pid();
 }
 my $n = "for_fold_dot_t$test_pid";
