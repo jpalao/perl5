@@ -390,9 +390,11 @@ like runperl(
   eval 'sub cvgv2 {42}'; # uses the stub already present
   is foo, 42, 'defining state sub body via package sub declaration';
 }
-SKIP: {
-  skip 'iOS: debugger DB::sub not compatible', 2 if $^O =~ /darwin-ios/;
+{
   local $ENV{PERL5DB} = 'sub DB::DB{}';
+  TODO: {
+  local $TODO = 'iOS: debugger DB::sub cannot resolve DB::Obj::_init'
+      if $^O =~ /darwin-ios/;
   is(
     runperl(
      switches => [ '-d' ],
@@ -412,6 +414,7 @@ SKIP: {
     "4\n2\n",
     'state subs and DB::sub under -d'
   );
+  }
   is(
     runperl(
      switches => [ '-d' ],
@@ -797,9 +800,11 @@ like runperl(
 # We would have crashed by now if it weren’t fixed.
 pass "pad taking ownership once more of packagified my-sub";
 
-SKIP: {
-  skip 'iOS: debugger DB::sub incompatibility', 1 if $^O =~ /darwin-ios/;
+{
   local $ENV{PERL5DB} = 'sub DB::DB{}';
+  TODO: {
+  local $TODO = 'iOS: debugger DB::sub cannot resolve DB::Obj::_init'
+      if $^O =~ /darwin-ios/;
   is(
     runperl(
      switches => [ '-d' ],
@@ -819,6 +824,7 @@ SKIP: {
     "4\n2\n",
     'my subs and DB::sub under -d'
   );
+  }
 }
 # This used to fail an assertion, but only as a standalone script
 is runperl(switches => ['-lXMfeature=:all'],
