@@ -2,8 +2,10 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 enum {
     MAIN_THREAD,
@@ -239,6 +241,11 @@ main(void)
         if (signal_case->status != 0 || signal_case->handler_delta != 1) {
             ++failed_cases;
         }
+    }
+
+    fflush(stdout);
+    if (getenv("NATIVE_SIGNAL_PROBE_HOLD") != NULL) {
+        sleep(5);
     }
 
     return failed_cases == 0 ? 0 : 5;
