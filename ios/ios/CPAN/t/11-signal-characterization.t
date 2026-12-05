@@ -3,11 +3,39 @@
 use strict;
 use warnings;
 use Config;
-use POSIX ();
+use POSIX qw(WNOHANG);
 use Test::More;
 
 plan skip_all => 'iOS pseudofork support is not enabled'
     unless $^O =~ /darwin-ios/ && $Config::Config{d_pseudofork};
+
+my $child_timeout = 10;
+
+sub read_line_with_timeout {
+    my ($reader, $label) = @_;
+    my $readable = '';
+    my $fd = fileno($reader);
+    BAIL_OUT("$label has no readable file descriptor") unless defined $fd;
+    vec($readable, $fd, 1) = 1;
+    BAIL_OUT("$label timed out waiting for child output")
+        unless select($readable, undef, undef, $child_timeout) > 0;
+    return <$reader> // '';
+}
+
+sub waitpid_with_timeout {
+    my ($pid, $label) = @_;
+    my $deadline = time + $child_timeout;
+    my $waited;
+    while (($waited = waitpid($pid, WNOHANG)) == 0 && time < $deadline) {
+        select(undef, undef, undef, 0.1);
+    }
+    if ($waited == 0) {
+        kill 'TERM', $pid;
+        waitpid($pid, 0);
+        BAIL_OUT("$label timed out waiting for child reaping");
+    }
+    return $waited;
+}
 
 my $pid;
 my $handler_count = 0;
@@ -90,11 +118,11 @@ for my $signal_call (@targeted_signal_calls) {
     }
 
     close $writer;
-    my $ready = <$reader> // '';
+    my $ready = read_line_with_timeout($reader, "$label ready report");
     my $send_result = $send_signal->($pid);
-    my $report = <$reader> // '';
+    my $report = read_line_with_timeout($reader, "$label handler report");
     close $reader;
-    my $waited = waitpid($pid, 0);
+    my $waited = waitpid_with_timeout($pid, "$label child");
     my ($child_handler) = $report =~ /child_handler=(\d+)/;
 
     ok($ready eq "ready\n", "$label child reports ready");
@@ -128,11 +156,11 @@ for my $signal (qw(HUP INT QUIT TERM TSTP ALRM VTALRM USR2)) {
     }
 
     close $writer;
-    my $ready = <$reader> // '';
+    my $ready = read_line_with_timeout($reader, "SIG$signal ready report");
     my $send_result = kill $signal, $pid;
-    my $report = <$reader> // '';
+    my $report = read_line_with_timeout($reader, "SIG$signal handler report");
     close $reader;
-    my $waited = waitpid($pid, 0);
+    my $waited = waitpid_with_timeout($pid, "SIG$signal child");
     my ($child_handled) = $report =~ /handled=(\d+)/;
 
     is($ready, "ready\n", "SIG$signal child reports ready");
