@@ -208,8 +208,10 @@ void
 Perl_ios_interpreter_set_current(Perl_ios_interpreter *identity)
 {
     ios_interpreter_current = identity;
-    if (identity != NULL)
+    if (identity != NULL) {
+        Perl_ios_interpreter_set_thread(identity, pthread_self());
         ios_interpreter_unblock_signals();
+    }
 }
 
 void
@@ -272,7 +274,14 @@ Perl_ios_interpreter_kill(pTHX_ Pid_t pid, int sig)
     int result;
 
     if (current != NULL && current->pid == pid) {
-        result = sig == 0 ? 0 : pthread_kill(pthread_self(), sig);
+        if (sig == 0) {
+            result = 0;
+        } else if (Perl_ios_interpreter_get_thread(current, &thread)) {
+            result = pthread_kill(thread, sig);
+        } else {
+            errno = ESRCH;
+            return -1;
+        }
         if (result != 0) {
             errno = result;
             return -1;
