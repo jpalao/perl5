@@ -25,7 +25,7 @@ my $d_fork = defined $Config{d_fork} ? $Config{d_fork} eq 'define' ? 1 : 0 : 0;
 skip_all('fflush(NULL) or equivalent not available')
     unless $useperlio || $fflushNULL || $fflushall;
 
-plan(tests => 7);
+plan(tests => $^O =~ /darwin-ios/ ? 6 : 7);
 
 my $runperl = $^X =~ m/\s/ ? qq{"$^X"} : $^X;
 $runperl .= qq{ "-I../lib"};
@@ -102,8 +102,9 @@ my %subs = (
                 close PIPE;
             },
             );
+my @ops = $^O =~ /darwin-ios/ ? qw(system qx) : qw(system qx popen);
 my $t = 2;
-for (qw(system qx popen)) {
+for (@ops) {
     my $code    = $subs{$_};
     my $f       = tempfile();
     my $command = qq{$runperl $ffprog "$f" "rl"};
@@ -116,16 +117,20 @@ for (qw(system qx popen)) {
     ++$t;
 }
 
-my $cmd = _create_runperl(
-			  switches => ['-l'],
-			  prog =>
-			  sprintf('print qq[ok $_] for (%d..%d)', $t, $t+2));
-print "# cmd = '$cmd'\n";
-open my $CMD, "$cmd |" or die "Can't open pipe to '$cmd': $!";
-while (<$CMD>) {
-    system("$runperl -e 0");
-    print;
-}
-close $CMD;
-$t += 3;
 curr_test($t);
+SKIP: {
+    skip('piped open is not supported by the iOS test runner', 3)
+        if $^O =~ /darwin-ios/;
+    my $cmd = _create_runperl(
+                         switches => ['-l'],
+                         prog =>
+                         sprintf('print qq[ok $_] for (%d..%d)', $t, $t+2));
+    print "# cmd = '$cmd'\n";
+    open my $CMD, "$cmd |" or die "Can't open pipe to '$cmd': $!";
+    while (<$CMD>) {
+        system("$runperl -e 0");
+        print;
+    }
+    close $CMD;
+    curr_test($t + 3);
+}

@@ -166,7 +166,7 @@ SWTEST
     close $f or die "Could not close: $!";
     $r = runperl(
 	progfile    => $filename,
-	args	    => [ '-x=foo -y' ],
+	args	    => $^O =~ /darwin-ios/ ? [ '-x=foo', '-y' ] : [ '-x=foo -y' ],
     );
     is( $r, 'foo1', '-s on the shebang line' );
 }
@@ -497,6 +497,8 @@ __EOF__
         my ($osvers) = ($Config{osvers} =~ /^(\d+(?:\.\d+)?)/);
         skip "NetBSD 6 libc defines at functions, but they're incomplete", 3
           if $^O eq "netbsd" && $osvers < 7;
+	 skip "iOS: in-place editing cannot reopen the sandbox path after chdir", 3
+	   if $^O =~ /darwin-ios/;
         my $code = <<'CODE';
 @ARGV = ("tmpinplace/foo");
 $^I = "";
@@ -540,7 +542,9 @@ CODE
 
   SKIP:
     {
-        skip "Need fork", 3 if !$Config{d_fork};
+        skip "Need fork", 3
+            if !$Config{d_fork}
+                && !($^O =~ /darwin-ios/ && $Config{d_pseudofork});
         open my $fh, ">", $work
           or die "Cannot open $work: $!";
         # we want only a single line for this test, otherwise
