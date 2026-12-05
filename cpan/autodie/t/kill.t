@@ -9,10 +9,6 @@ if ($^O eq 'MSWin32') {
     plan skip_all => "Can't send signals to own process on recent versions of Windows.";
 }
 
-if ($^O =~ /darwin-ios/) {
-    plan skip_all => 'iOS host-owned process-directed signal delivery is unsupported.';
-}
-
 if (not CORE::kill(0,$$)) {
     plan skip_all => "Can't send signals to own process on this system.";
 }
