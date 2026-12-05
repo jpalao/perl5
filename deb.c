@@ -28,11 +28,10 @@
 void
 Perl_deb_nocontext(const char *pat, ...)
 {
-    PERL_ARGS_ASSERT_DEB_NOCONTEXT;
-
 #ifdef DEBUGGING
-    dTHXa(NULL);
+    dTHX;
     va_list args;
+    PERL_ARGS_ASSERT_DEB_NOCONTEXT;
     va_start(args, pat);
     vdeb(pat, &args);
     va_end(args);
@@ -45,18 +44,17 @@ Perl_deb_nocontext(const char *pat, ...)
 /*
 =for apidoc      deb
 =for apidoc_item deb_nocontext
-=for apidoc_item vdeb
 
-When perl is compiled with C<-DDEBUGGING>, these each print to STDERR the
+When perl is compiled with C<-DDEBUGGING>, this prints to STDERR the
 information given by the arguments, prefaced by the name of the file containing
-the Perl script causing the call, and the line number within that file.
+the script causing the call, and the line number within that file.
 
 If the C<v> (verbose) debugging option is in effect, the process id is also
 printed.
 
-__PLAIN_vs_NOCONTEXT_wording__(deb)
-
-C<vdeb> is the same as C<deb> except C<args> is a pointer to a C<va_list>.
+The two forms differ only in that C<deb_nocontext> does not take a thread
+context (C<aTHX>) parameter, so is used in situations where the caller doesn't
+already have the thread context.
 
 =cut
 */
@@ -64,37 +62,47 @@ C<vdeb> is the same as C<deb> except C<args> is a pointer to a C<va_list>.
 void
 Perl_deb(pTHX_ const char *pat, ...)
 {
-    PERL_ARGS_ASSERT_DEB;
-
     va_list args;
+    PERL_ARGS_ASSERT_DEB;
     va_start(args, pat);
 #ifdef DEBUGGING
     vdeb(pat, &args);
+#else
+    PERL_UNUSED_CONTEXT;
 #endif /* DEBUGGING */
     va_end(args);
 }
 
+/*
+=for apidoc vdeb
+
+This is like C<L</deb>>, but C<args> are an encapsulated argument list.
+
+=cut
+*/
+
 void
 Perl_vdeb(pTHX_ const char *pat, va_list *args)
 {
-    PERL_ARGS_ASSERT_VDEB;
-    GET_aTHX_if_NULL;
-
 #ifdef DEBUGGING
     const char* const file = PL_curcop ? OutCopFILE(PL_curcop) : "<null>";
     const char* const display_file = file ? file : "<free>";
-    line_t line = PL_curcop ? CopLINE(PL_curcop) : NOLINE;
-    if (line == NOLINE)
-        line = 0;
+    const long line = PL_curcop ? (long)CopLINE(PL_curcop) : 0;
+
+    PERL_ARGS_ASSERT_VDEB;
 
     if (DEBUG_v_TEST)
-        PerlIO_printf(Perl_debug_log, "(%ld:%s:%" LINE_Tf ")\t",
+        PerlIO_printf(Perl_debug_log, "(%ld:%s:%ld)\t",
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+                      (long)PerlProc_native_pid(), display_file, line);
+#else
                       (long)PerlProc_getpid(), display_file, line);
+#endif
     else
-        PerlIO_printf(Perl_debug_log, "(%s:%" LINE_Tf ")\t",
-                      display_file, line);
+        PerlIO_printf(Perl_debug_log, "(%s:%ld)\t", display_file, line);
     (void) PerlIO_vprintf(Perl_debug_log, pat, *args);
 #else
+    PERL_UNUSED_CONTEXT;
     PERL_UNUSED_ARG(pat);
     PERL_UNUSED_ARG(args);
 #endif /* DEBUGGING */
@@ -103,8 +111,6 @@ Perl_vdeb(pTHX_ const char *pat, va_list *args)
 I32
 Perl_debstackptrs(pTHX)     /* Currently unused in cpan and core */
 {
-    PERL_ARGS_ASSERT_DEBSTACKPTRS;
-
 #ifdef DEBUGGING
     PerlIO_printf(Perl_debug_log,
                   "%8" UVxf " %8" UVxf " %8" IVdf " %8" IVdf " %8" IVdf "\n",
@@ -116,6 +122,8 @@ Perl_debstackptrs(pTHX)     /* Currently unused in cpan and core */
                   PTR2UV(PL_mainstack), PTR2UV(AvARRAY(PL_curstack)),
                   PTR2UV(PL_mainstack), PTR2UV(AvFILLp(PL_curstack)),
                   PTR2UV(AvMAX(PL_curstack)));
+#else
+    PERL_UNUSED_CONTEXT;
 #endif /* DEBUGGING */
     return 0;
 }
@@ -126,22 +134,19 @@ Perl_debstackptrs(pTHX)     /* Currently unused in cpan and core */
  * and display the marks whose offsets are contained in addresses
  * PL_markstack[mark_min+1 .. mark_max] and whose values are in the range
  * of the stack values being displayed
- * On PERL_RC_STACK builds, nonrc_base indicates the lowest
- * non-reference-counted stack element (or 0 if none or not such a build).
- * Display a vertical bar at this position.
  *
  * Only displays top 30 max
  */
 
-static void
-S_deb_stack_n(pTHX_ SV** stack_base, SSize_t stack_min, SSize_t stack_max,
-        SSize_t mark_min, SSize_t mark_max, SSize_t nonrc_base)
+STATIC void
+S_deb_stack_n(pTHX_ SV** stack_base, I32 stack_min, I32 stack_max,
+        I32 mark_min, I32 mark_max)
 {
-    PERL_ARGS_ASSERT_DEB_STACK_N;
-
 #ifdef DEBUGGING
-    SSize_t i = stack_max - 30;
-    const Stack_off_t *markscan = PL_markstack + mark_min;
+    I32 i = stack_max - 30;
+    const I32 *markscan = PL_markstack + mark_min;
+
+    PERL_ARGS_ASSERT_DEB_STACK_N;
 
     if (i < stack_min)
         i = stack_min;
@@ -167,21 +172,17 @@ S_deb_stack_n(pTHX_ SV** stack_base, SSize_t stack_min, SSize_t stack_max,
         }
         if (i > stack_max)
             break;
-
         PerlIO_printf(Perl_debug_log, "%-4s  ", SvPEEK(stack_base[i]));
-
-        if (nonrc_base && nonrc_base == i + 1)
-            PerlIO_printf(Perl_debug_log, "|  ");
     }
     while (1);
     PerlIO_printf(Perl_debug_log, "\n");
 #else
+    PERL_UNUSED_CONTEXT;
     PERL_UNUSED_ARG(stack_base);
     PERL_UNUSED_ARG(stack_min);
     PERL_UNUSED_ARG(stack_max);
     PERL_UNUSED_ARG(mark_min);
     PERL_UNUSED_ARG(mark_max);
-    PERL_UNUSED_ARG(nonrc_base);
 #endif /* DEBUGGING */
 }
 
@@ -197,24 +198,16 @@ Dump the current stack
 I32
 Perl_debstack(pTHX)
 {
-    PERL_ARGS_ASSERT_DEBSTACK;
-
 #ifndef SKIP_DEBUGGING
     if (CopSTASH_eq(PL_curcop, PL_debstash) && !DEBUG_J_TEST_)
         return 0;
 
     PerlIO_printf(Perl_debug_log, "    =>  ");
-    S_deb_stack_n(aTHX_ PL_stack_base,
+    deb_stack_n(PL_stack_base,
                 0,
                 PL_stack_sp - PL_stack_base,
                 PL_curstackinfo->si_markoff,
-                PL_markstack_ptr - PL_markstack,
-#  ifdef PERL_RC_STACK
-                PL_curstackinfo->si_stack_nonrc_base
-#  else
-                0
-#  endif
-    );
+                PL_markstack_ptr - PL_markstack);
 
 
 #endif /* SKIP_DEBUGGING */
@@ -235,10 +228,7 @@ static const char * const si_names[] = {
     "WARNHOOK",
     "DIEHOOK",
     "REQUIRE",
-    "MULTICALL",
-    "REGCOMP",
-    "SMARTMATCH",
-    "CONSTRUCTOR"
+    "MULTICALL"
 };
 #endif
 
@@ -248,8 +238,6 @@ static const char * const si_names[] = {
 void
 Perl_deb_stack_all(pTHX)
 {
-    PERL_ARGS_ASSERT_DEB_STACK_ALL;
-
 #ifdef DEBUGGING
     I32 si_ix;
     const PERL_SI *si;
@@ -267,16 +255,8 @@ Perl_deb_stack_all(pTHX)
             si_name_ix < C_ARRAY_LENGTH(si_names) ?
             si_names[si_name_ix] : "????";
         I32 ix;
-        PerlIO_printf(Perl_debug_log, "STACK %" IVdf ": %s%s\n",
-                                                (IV)si_ix, si_name,
-#  ifdef PERL_RC_STACK
-            AvREAL(si->si_stack)
-                ? (si->si_stack_nonrc_base ? " (partial real)" : " (real)")
-                : ""
-#  else
-                ""
-#  endif
-        );
+        PerlIO_printf(Perl_debug_log, "STACK %" IVdf ": %s\n",
+                                                (IV)si_ix, si_name);
 
         for (ix=0; ix<=si->si_cxix; ix++) {
 
@@ -341,10 +321,7 @@ Perl_deb_stack_all(pTHX)
                     }
                     if (CxTYPE(&(si_n->si_cxstack[i])) == CXt_SUBST)
                         continue;
-                    if (si_n->si_cxix >= 0)
-                        cx_n = &(si_n->si_cxstack[i]);
-                    else
-                        cx_n = NULL;
+                    cx_n = &(si_n->si_cxstack[i]);
                     break;
                 }
 
@@ -356,14 +333,8 @@ Perl_deb_stack_all(pTHX)
                     mark_max = PL_markstack_ptr - PL_markstack;
                 }
 
-                S_deb_stack_n(aTHX_ AvARRAY(si->si_stack),
-                        stack_min, stack_max, mark_min, mark_max,
-#  ifdef PERL_RC_STACK
-                        si->si_stack_nonrc_base
-#  else
-                        0
-#  endif
-                );
+                deb_stack_n(AvARRAY(si->si_stack),
+                        stack_min, stack_max, mark_min, mark_max);
 
                 if (CxTYPE(cx) == CXt_EVAL || CxTYPE(cx) == CXt_SUB
                         || CxTYPE(cx) == CXt_FORMAT)
@@ -387,6 +358,8 @@ Perl_deb_stack_all(pTHX)
     } /* next stackinfo */
 
     PerlIO_printf(Perl_debug_log, "\n");
+#else
+    PERL_UNUSED_CONTEXT;
 #endif /* DEBUGGING */
 }
 

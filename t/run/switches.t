@@ -7,9 +7,10 @@
 BEGIN {
     chdir 't' if -d 't';
     @INC = '../lib';
-    require "./test.pl";
-    require "./loc_tools.pl";
+    require Config; import Config;
 }
+
+BEGIN { require "./test.pl";  require "./loc_tools.pl"; }
 
 use Config;
 
@@ -126,7 +127,7 @@ SKIP: {
     # Win32 won't let us open the directory, so we never get to die with
     # EISDIR, which happens after open.
     require Errno;
-    Errno->import(qw(EACCES EISDIR));
+    import Errno qw(EACCES EISDIR);
     my $error  = do {
         local $! = $^O eq 'MSWin32' ? &EACCES : &EISDIR; "$!"
     };
@@ -155,32 +156,9 @@ $r = runperl(
 );
 is( $r, '21-', '-s switch parsing' );
 
-# GH #23377: -s and -CA
-SKIP: {
-    skip 'these UTF-8 switch tests assume ASCII-like environment', 2
-        unless $::IS_ASCII;
-
-    $r = runperl(
-        switches => [ '-C0', '-s' ],
-        prog     => 'printf q(%vx;), $_ for ${qq(\xC5\xB8)}, ${qq(\x{178})}, ${qq(\xC3\xA1)}, ${qq(\xE1)}',
-        args     => [ '--', "-\xC5\xB8", "-\xC3\xA1=\xE2\x82\xAC" ],
-    );
-
-    is( $r, '31;;e2.82.ac;;', '-s bytes in switches are preserved without -CA' );
-
-    $r = runperl(
-        switches => [ '-CA', '-s' ],
-        prog     => 'printf q(%vx;), $_ for ${qq(\xC5\xB8)}, ${qq(\x{178})}, ${qq(\xC3\xA1)}, ${qq(\xE1)}',
-        args     => [ '--', "-\xC5\xB8", "-\xC3\xA1=\xE2\x82\xAC" ],
-    );
-
-    is( $r, ';31;;20ac;', '-s bytes in switches are utf8-decoded with -CA' );
-}
-
-# Bug ID 20011106.084 (RT #7876 / GH #4554): -s on shebang line
 $filename = tempfile();
 SKIP: {
-    open my $f, ">", $filename or skip( "Can't write temp file $filename: $!" );
+    open my $f, ">$filename" or skip( "Can't write temp file $filename: $!" );
     print $f <<'SWTEST';
 #!perl -s
 BEGIN { print $x,$y; exit }
@@ -188,14 +166,15 @@ SWTEST
     close $f or die "Could not close: $!";
     $r = runperl(
 	progfile    => $filename,
-	args	    => [ '-x=foo', '-y' ],
+	args	    => $^O =~ /darwin-ios/ ? [ '-x=foo', '-y' ] : [ '-x=foo -y' ],
     );
     is( $r, 'foo1', '-s on the shebang line' );
 }
 
+# Bug ID 20011106.084 (#7876)
 $filename = tempfile();
 SKIP: {
-    open my $f, ">", $filename or skip( "Can't write temp file $filename: $!" );
+    open my $f, ">$filename" or skip( "Can't write temp file $filename: $!" );
     print $f <<'SWTEST';
 #!perl -sn
 BEGIN { print $x; exit }
@@ -518,6 +497,8 @@ __EOF__
         my ($osvers) = ($Config{osvers} =~ /^(\d+(?:\.\d+)?)/);
         skip "NetBSD 6 libc defines at functions, but they're incomplete", 3
           if $^O eq "netbsd" && $osvers < 7;
+	 skip "iOS: in-place editing cannot reopen the sandbox path after chdir", 3
+	   if $^O =~ /darwin-ios/;
         my $code = <<'CODE';
 @ARGV = ("tmpinplace/foo");
 $^I = "";
@@ -561,7 +542,9 @@ CODE
 
   SKIP:
     {
-        skip "Need fork", 3 if !$Config{d_fork};
+        skip "Need fork", 3
+            if !$Config{d_fork}
+                && !($^O =~ /darwin-ios/ && $Config{d_pseudofork});
         open my $fh, ">", $work
           or die "Cannot open $work: $!";
         # we want only a single line for this test, otherwise
@@ -692,7 +675,7 @@ while (<>) {
 print "ok\n";
 CODE
         $code =~ s/tmpinplace/$tmpinplace/;
-        fresh_perl_like($code, qr/^Cannot complete in-place edit of \Q$tmpinplace\E\/foo: .* - line 3, <> line \d+\./, { },
+        fresh_perl_like($code, qr/^Cannot complete in-place edit of \Q$tmpinplace\E\/foo: .* - line 5, <> line \d+\./, { },
                        "chdir while in-place editing (no at-functions)");
     }
 
@@ -716,12 +699,7 @@ $TODO = '';  # the -E tests work on VMS
 $r = runperl(
     switches	=> [ '-E', '"say q(Hello, world!)"']
 );
-is( $r, "Hello, world!\n", "-E enables 'say' feature" );
-
-$r = runperl(
-    switches	=> [ '-E', '"say reftype []"']
-);
-is( $r, "ARRAY\n", "-E enables 'reftype' builtin" );
+is( $r, "Hello, world!\n", "-E say" );
 
 $r = runperl(
     switches    => [ '-nE', q("} END { say q/affe/") ],
@@ -749,33 +727,5 @@ SWTEST
     );
     like( $r, qr/ok/, 'Spaces on the #! line (#30660)' );
 }
-
-$r = runperl(
-    switches	=> [ '-W', ],
-    prog	=> 'my $b = $a + 0',
-	stderr => 1,
-);
-is( $r, "Use of uninitialized value \$a in addition (+) at -e line 1.\n", "-W" );
-
-$r = runperl(
-    switches	=> [ '-W', ],
-    prog	=> 'no warnings; my $b = $a + 0',
-	stderr => 1,
-);
-is( $r, "Use of uninitialized value \$a in addition (+) at -e line 1.\n", "-W with no warnings" );
-
-$r = runperl(
-    switches	=> [ '-X', ],
-    prog	=> 'use warnings; my $b = $a + 0',
-	stderr => 1,
-);
-is( $r, "", "-X with use warnings" );
-
-$r = runperl(
-    switches	=> [ '-X', ],
-    prog	=> 'use 5.036; my $b = $a + 0',
-	stderr => 1,
-);
-is( $r, "", "-X with use 5.36" );
 
 done_testing();

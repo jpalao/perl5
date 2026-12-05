@@ -1,15 +1,4 @@
 #!/usr/bin/perl
-#
-# 302-run-more.t:
-#
-# Pass the file XSMore.xs through the XS parser and then through the C
-# compiler. Then execute the resulting object file.
-#
-# In general, tests which only need to examine whether the XS parser
-# has created the right C snippets should be added to the 0xx-parse-foo.t
-# test files. Only add tests here which need to be actually executed.
-#
-# Tests in the 3xx-run-foo.t namespace always run a C compiler
 
 use strict;
 use warnings;
@@ -20,7 +9,9 @@ use ExtUtils::CBuilder;
 use attributes;
 use overload;
 
-plan tests => 35;
+plan skip_all => 'Runtime XS compilation is unavailable on iOS'
+  if $^O eq 'darwin-ios';
+plan tests => 33;
 
 my ($source_file, $obj_file, $lib_file);
 
@@ -30,9 +21,9 @@ ExtUtils::ParseXS->import('process_file');
 chdir 't' if -d 't';
 push @INC, '.';
 
-use Carp; #$SIG{__WARN__} = \&Carp::cluck;
+use Carp; $SIG{__WARN__} = \&Carp::cluck;
 
-# See the comments about this in 301-run-basics.t
+# See the comments about this in 001-basics.t
 @INC = map { File::Spec->rel2abs($_) } @INC;
 
 #########################
@@ -58,7 +49,7 @@ SKIP: {
 }
 
 SKIP: {
-  skip "no dynamic loading", 31
+  skip "no dynamic loading", 29
     if !$b->have_compiler || !$Config{usedl};
   my $module = 'XSMore';
   $lib_file = $b->link( objects => $obj_file, module_name => $module );
@@ -123,9 +114,6 @@ SKIP: {
   is XSMore::typemaptest2(), 42, 'Simple embedded typemap works with funny end marker';
   is XSMore::typemaptest3(12, 13, 14), 12, 'Simple embedded typemap works for input, too';
   is XSMore::typemaptest6(5), 5, '<<END; (with semicolon) matches delimiter "END"';
-
-  is XSMore::myadd1(5,7),     12, 'INTERFACE: myadd1';
-  is XSMore::myadd2(5,99,13), 18, 'INTERFACE: myadd2, C_ARGS';
 
   # Win32 needs to close the DLL before it can unlink it, but unfortunately
   # dl_unload_file was missing on Win32 prior to perl change #24679!

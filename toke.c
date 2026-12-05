@@ -88,6 +88,7 @@ Individual members of C<PL_parser> have their own documentation.
 #  define PL_nexttype		(PL_parser->nexttype)
 #  define PL_nextval		(PL_parser->nextval)
 
+
 #define SvEVALED(sv) \
     (SvTYPE(sv) >= SVt_PVNV \
     && ((XPVIV*)SvANY(sv))->xiv_u.xivu_eval_seen)
@@ -101,19 +102,11 @@ static const char ident_var_zero_multi_digit[] = "Numeric variables with more th
 #define XFAKEEOF   0x40
 #define XFAKEBRACK 0x80
 
-#define FROM_DOLLAR             1
-#define FROM_SNAIL              2
-#define FROM_PERCENT            3
-#define FROM_IDENT              4
-#define FROM_INTERDEPENDMAYBE   5
-
 #ifdef USE_UTF8_SCRIPTS
 #   define UTF cBOOL(!IN_BYTES)
 #else
 #   define UTF cBOOL((PL_linestr && DO_UTF8(PL_linestr)) || ( !(PL_parser->lex_flags & LEX_IGNORE_UTF8_HINTS) && (PL_hints & HINT_UTF8)))
 #endif
-#define ONLY_ASCII (PL_hints & HINT_ASCII_ENCODING)
-#define ALLOW_NON_ASCII (! ONLY_ASCII)
 
 /* The maximum number of characters preceding the unrecognized one to display */
 #define UNRECOGNIZED_PRECEDE_COUNT 10
@@ -121,15 +114,6 @@ static const char ident_var_zero_multi_digit[] = "Numeric variables with more th
 /* In variables named $^X, these are the legal values for X.
  * 1999-02-27 mjd-perl-patch@plover.com */
 #define isCONTROLVAR(x) (isUPPER(x) || memCHRs("[\\]^_?", (x)))
-
-/* Non-identifier plugin infix operators are allowed any printing character
- * except spaces, digits, or identifier chars
- */
-#define isPLUGINFIX(c) (c && !isSPACE(c) && !isDIGIT(c) && !isALPHA(c))
-/* Plugin infix operators may not begin with a quote symbol */
-#define isPLUGINFIX_FIRST(c) (isPLUGINFIX(c) && c != '"' && c != '\'')
-
-#define PLUGINFIX_IS_ENABLED  UNLIKELY(PL_infix_plugin != &Perl_infix_plugin_standard)
 
 #define SPACE_OR_TAB(c) isBLANK_A(c)
 
@@ -172,16 +156,6 @@ static const char ident_var_zero_multi_digit[] = "Numeric variables with more th
    a safe value here.
 */
 #define YYL_RETRY (-1)
-
-/* Bits in the flags parameter of various functions */
-#define CHECK_KEYWORD               (1 << 0)
-#define ALLOW_PACKAGE               (1 << 1)
-#define CHECK_DOLLAR                (1 << 2)
-#define IDFIRST_ONLY                (1 << 3)
-#define STOP_AT_FIRST_NON_DIGIT     (1 << 4)
-#define CHECK_ONLY                  (1 << 5)
-#define CHECK_UNARY                 (1 << 6)
-#define IDCONT_first_OK             (1 << 7)
 
 #ifdef DEBUGGING
 static const char* const lex_state_names[] = {
@@ -252,9 +226,8 @@ static const char* const lex_state_names[] = {
 #define PRETERMBLOCK(retval) return (PL_expect = XTERMBLOCK,PL_bufptr = s, REPORT(retval))
 #define PREREF(retval) return (PL_expect = XREF,PL_bufptr = s, REPORT(retval))
 #define TERM(retval) return (CLINE, PL_expect = XOPERATOR, PL_bufptr = s, REPORT(retval))
-#define PHASERBLOCK(f) return (pl_yylval.ival=f, PL_expect = XBLOCK, PL_bufptr = s, REPORT((int)PHASER))
 #define POSTDEREF(f) return (PL_bufptr = s, S_postderef(aTHX_ REPORT(f),s[1]))
-#define LOOPX(f) return (PL_bufptr = force_word(s, BAREWORD, CHECK_KEYWORD), \
+#define LOOPX(f) return (PL_bufptr = force_word(s,BAREWORD,TRUE,FALSE), \
                          pl_yylval.ival=f, \
                          PL_expect = PL_nexttoke ? XOPERATOR : XTERM, \
                          REPORT((int)LOOPEX))
@@ -437,124 +410,106 @@ static struct debug_tokens {
     const char *name;
 } const debug_tokens[] =
 {
-    DEBUG_TOKEN (OPNUM, ADDOP),
-    DEBUG_TOKEN (NONE,  ANDAND),
-    DEBUG_TOKEN (NONE,  ANDOP),
-    DEBUG_TOKEN (NONE,  ARROW),
-    DEBUG_TOKEN (OPNUM, ASSIGNOP),
-    DEBUG_TOKEN (OPVAL, ATTRLIST),
-    DEBUG_TOKEN (OPNUM, BITANDOP),
-    DEBUG_TOKEN (OPNUM, BITOROP),
-    DEBUG_TOKEN (OPNUM, BLKLSTOP),
-    DEBUG_TOKEN (OPNUM, CHEQOP),
-    DEBUG_TOKEN (OPNUM, CHRELOP),
-    DEBUG_TOKEN (NONE,  COLONATTR),
-    DEBUG_TOKEN (NONE,  DOLSHARP),
-    DEBUG_TOKEN (NONE,  DORDOR),
-    DEBUG_TOKEN (IVAL,  DOTDOT),
-    DEBUG_TOKEN (NONE,  FORMLBRACK),
-    DEBUG_TOKEN (NONE,  FORMRBRACK),
-    DEBUG_TOKEN (OPNUM, FUNC),
-    DEBUG_TOKEN (OPNUM, FUNC0),
-    DEBUG_TOKEN (OPVAL, FUNC0OP),
-    DEBUG_TOKEN (OPVAL, FUNC0SUB),
-    DEBUG_TOKEN (OPNUM, FUNC1),
-    DEBUG_TOKEN (NONE,  HASHBRACK),
-    DEBUG_TOKEN (IVAL,  KW_CATCH),
-    DEBUG_TOKEN (IVAL,  KW_CLASS),
-    DEBUG_TOKEN (IVAL,  KW_CONTINUE),
-    DEBUG_TOKEN (IVAL,  KW_DEFAULT),
-    DEBUG_TOKEN (IVAL,  KW_DO),
-    DEBUG_TOKEN (IVAL,  KW_ELSE),
-    DEBUG_TOKEN (IVAL,  KW_ELSIF),
-    DEBUG_TOKEN (IVAL,  KW_FIELD),
-    DEBUG_TOKEN (IVAL,  KW_GIVEN),
-    DEBUG_TOKEN (IVAL,  KW_FOR),
-    DEBUG_TOKEN (IVAL,  KW_FORMAT),
-    DEBUG_TOKEN (IVAL,  KW_IF),
-    DEBUG_TOKEN (IVAL,  KW_LOCAL),
-    DEBUG_TOKEN (IVAL,  KW_METHOD_anon),
-    DEBUG_TOKEN (IVAL,  KW_METHOD_named),
-    DEBUG_TOKEN (IVAL,  KW_MY),
-    DEBUG_TOKEN (IVAL,  KW_PACKAGE),
-    DEBUG_TOKEN (IVAL,  KW_REQUIRE),
-    DEBUG_TOKEN (IVAL,  KW_SUB_anon),
-    DEBUG_TOKEN (IVAL,  KW_SUB_anon_sig),
-    DEBUG_TOKEN (IVAL,  KW_SUB_named),
-    DEBUG_TOKEN (IVAL,  KW_SUB_named_sig),
-    DEBUG_TOKEN (IVAL,  KW_TRY),
-    DEBUG_TOKEN (IVAL,  KW_USE_or_NO),
-    DEBUG_TOKEN (IVAL,  KW_UNLESS),
-    DEBUG_TOKEN (IVAL,  KW_UNTIL),
-    DEBUG_TOKEN (IVAL,  KW_WHEN),
-    DEBUG_TOKEN (IVAL,  KW_WHILE),
-    DEBUG_TOKEN (OPVAL, LABEL),
-    DEBUG_TOKEN (OPNUM, LOOPEX),
-    DEBUG_TOKEN (OPNUM, LSTOP),
-    DEBUG_TOKEN (OPVAL, LSTOPSUB),
-    DEBUG_TOKEN (OPNUM, MATCHOP),
-    DEBUG_TOKEN (OPVAL, METHCALL),
-    DEBUG_TOKEN (OPVAL, METHCALL0),
-    DEBUG_TOKEN (OPNUM, MULOP),
-    DEBUG_TOKEN (OPNUM, NCEQOP),
-    DEBUG_TOKEN (OPNUM, NCRELOP),
-    DEBUG_TOKEN (NONE,  NOAMP),
-    DEBUG_TOKEN (NONE,  NOTOP),
-    DEBUG_TOKEN (IVAL,  OROP),
-    DEBUG_TOKEN (IVAL,  OROR),
-    DEBUG_TOKEN (IVAL,  PERLY_AMPERSAND),
-    DEBUG_TOKEN (IVAL,  PERLY_BRACE_CLOSE),
-    DEBUG_TOKEN (IVAL,  PERLY_BRACE_OPEN),
-    DEBUG_TOKEN (IVAL,  PERLY_BRACKET_CLOSE),
-    DEBUG_TOKEN (IVAL,  PERLY_BRACKET_OPEN),
-    DEBUG_TOKEN (IVAL,  PERLY_COLON),
-    DEBUG_TOKEN (IVAL,  PERLY_COMMA),
-    DEBUG_TOKEN (IVAL,  PERLY_DOT),
-    DEBUG_TOKEN (IVAL,  PERLY_EQUAL_SIGN),
-    DEBUG_TOKEN (IVAL,  PERLY_EXCLAMATION_MARK),
-    DEBUG_TOKEN (IVAL,  PERLY_MINUS),
-    DEBUG_TOKEN (IVAL,  PERLY_PAREN_OPEN),
-    DEBUG_TOKEN (IVAL,  PERLY_PERCENT_SIGN),
-    DEBUG_TOKEN (IVAL,  PERLY_PLUS),
-    DEBUG_TOKEN (IVAL,  PERLY_QUESTION_MARK),
-    DEBUG_TOKEN (IVAL,  PERLY_SEMICOLON),
-    DEBUG_TOKEN (IVAL,  PERLY_SLASH),
-    DEBUG_TOKEN (IVAL,  PERLY_SNAIL),
-    DEBUG_TOKEN (IVAL,  PERLY_STAR),
-    DEBUG_TOKEN (IVAL,  PERLY_TILDE),
-    DEBUG_TOKEN (OPVAL, PLUGEXPR),
-    DEBUG_TOKEN (OPVAL, PLUGSTMT),
-    DEBUG_TOKEN (PVAL,  PLUGIN_ADD_OP),
-    DEBUG_TOKEN (PVAL,  PLUGIN_ASSIGN_OP),
-    DEBUG_TOKEN (PVAL,  PLUGIN_HIGH_OP),
-    DEBUG_TOKEN (PVAL,  PLUGIN_LOGICAL_AND_OP),
-    DEBUG_TOKEN (PVAL,  PLUGIN_LOGICAL_OR_OP),
-    DEBUG_TOKEN (PVAL,  PLUGIN_LOGICAL_AND_LOW_OP),
-    DEBUG_TOKEN (PVAL,  PLUGIN_LOGICAL_OR_LOW_OP),
-    DEBUG_TOKEN (PVAL,  PLUGIN_LOW_OP),
-    DEBUG_TOKEN (PVAL,  PLUGIN_MUL_OP),
-    DEBUG_TOKEN (PVAL,  PLUGIN_POW_OP),
-    DEBUG_TOKEN (PVAL,  PLUGIN_REL_OP),
-    DEBUG_TOKEN (OPVAL, PMFUNC),
-    DEBUG_TOKEN (NONE,  POSTJOIN),
-    DEBUG_TOKEN (NONE,  POSTDEC),
-    DEBUG_TOKEN (NONE,  POSTINC),
-    DEBUG_TOKEN (OPNUM, POWOP),
-    DEBUG_TOKEN (NONE,  PREDEC),
-    DEBUG_TOKEN (NONE,  PREINC),
-    DEBUG_TOKEN (OPVAL, PRIVATEREF),
-    DEBUG_TOKEN (OPVAL, PROTOTYPE),
-    DEBUG_TOKEN (OPVAL, QWLIST),
-    DEBUG_TOKEN (NONE,  REFGEN),
-    DEBUG_TOKEN (OPNUM, SHIFTOP),
-    DEBUG_TOKEN (NONE,  SUBLEXEND),
-    DEBUG_TOKEN (NONE,  SUBLEXSTART),
-    DEBUG_TOKEN (OPVAL, THING),
-    DEBUG_TOKEN (NONE,  UMINUS),
-    DEBUG_TOKEN (OPNUM, UNIOP),
-    DEBUG_TOKEN (OPVAL, UNIOPSUB),
-    DEBUG_TOKEN (OPVAL, BAREWORD),
-    DEBUG_TOKEN (IVAL,  YADAYADA),
+    { ADDOP,		TOKENTYPE_OPNUM,	"ADDOP" },
+    { ANDAND,		TOKENTYPE_NONE,		"ANDAND" },
+    { ANDOP,		TOKENTYPE_NONE,		"ANDOP" },
+    { ARROW,		TOKENTYPE_NONE,		"ARROW" },
+    { ASSIGNOP,		TOKENTYPE_OPNUM,	"ASSIGNOP" },
+    { BITANDOP,		TOKENTYPE_OPNUM,	"BITANDOP" },
+    { BITOROP,		TOKENTYPE_OPNUM,	"BITOROP" },
+    { CHEQOP,		TOKENTYPE_OPNUM,	"CHEQOP" },
+    { CHRELOP,		TOKENTYPE_OPNUM,	"CHRELOP" },
+    { COLONATTR,	TOKENTYPE_NONE,		"COLONATTR" },
+    { DOLSHARP,		TOKENTYPE_NONE,		"DOLSHARP" },
+    { DORDOR,		TOKENTYPE_NONE,		"DORDOR" },
+    { DOTDOT,		TOKENTYPE_IVAL,		"DOTDOT" },
+    { FORMLBRACK,	TOKENTYPE_NONE,		"FORMLBRACK" },
+    { FORMRBRACK,	TOKENTYPE_NONE,		"FORMRBRACK" },
+    { FUNC,		TOKENTYPE_OPNUM,	"FUNC" },
+    { FUNC0,		TOKENTYPE_OPNUM,	"FUNC0" },
+    { FUNC0OP,		TOKENTYPE_OPVAL,	"FUNC0OP" },
+    { FUNC0SUB,		TOKENTYPE_OPVAL,	"FUNC0SUB" },
+    { FUNC1,		TOKENTYPE_OPNUM,	"FUNC1" },
+    { HASHBRACK,	TOKENTYPE_NONE,		"HASHBRACK" },
+    DEBUG_TOKEN (IVAL, KW_CATCH),
+    DEBUG_TOKEN (IVAL, KW_CONTINUE),
+    DEBUG_TOKEN (IVAL, KW_DEFAULT),
+    DEBUG_TOKEN (IVAL, KW_DO),
+    DEBUG_TOKEN (IVAL, KW_ELSE),
+    DEBUG_TOKEN (IVAL, KW_ELSIF),
+    DEBUG_TOKEN (IVAL, KW_GIVEN),
+    DEBUG_TOKEN (IVAL, KW_FOR),
+    DEBUG_TOKEN (IVAL, KW_FORMAT),
+    DEBUG_TOKEN (IVAL, KW_IF),
+    DEBUG_TOKEN (IVAL, KW_LOCAL),
+    DEBUG_TOKEN (IVAL, KW_MY),
+    DEBUG_TOKEN (IVAL, KW_PACKAGE),
+    DEBUG_TOKEN (IVAL, KW_REQUIRE),
+    DEBUG_TOKEN (IVAL, KW_SUB_anon),
+    DEBUG_TOKEN (IVAL, KW_SUB_anon_sig),
+    DEBUG_TOKEN (IVAL, KW_SUB_named),
+    DEBUG_TOKEN (IVAL, KW_SUB_named_sig),
+    DEBUG_TOKEN (IVAL, KW_TRY),
+    DEBUG_TOKEN (IVAL, KW_USE_or_NO),
+    DEBUG_TOKEN (IVAL, KW_UNLESS),
+    DEBUG_TOKEN (IVAL, KW_UNTIL),
+    DEBUG_TOKEN (IVAL, KW_WHEN),
+    DEBUG_TOKEN (IVAL, KW_WHILE),
+    { LABEL,		TOKENTYPE_OPVAL,	"LABEL" },
+    { LOOPEX,		TOKENTYPE_OPNUM,	"LOOPEX" },
+    { LSTOP,		TOKENTYPE_OPNUM,	"LSTOP" },
+    { LSTOPSUB,		TOKENTYPE_OPVAL,	"LSTOPSUB" },
+    { MATCHOP,		TOKENTYPE_OPNUM,	"MATCHOP" },
+    { METHCALL,		TOKENTYPE_OPVAL,	"METHCALL" },
+    { METHCALL0,	TOKENTYPE_OPVAL,	"METHCALL0" },
+    { MULOP,		TOKENTYPE_OPNUM,	"MULOP" },
+    { NCEQOP,		TOKENTYPE_OPNUM,	"NCEQOP" },
+    { NCRELOP,		TOKENTYPE_OPNUM,	"NCRELOP" },
+    { NOAMP,		TOKENTYPE_NONE,		"NOAMP" },
+    { NOTOP,		TOKENTYPE_NONE,		"NOTOP" },
+    { OROP,		TOKENTYPE_IVAL,		"OROP" },
+    { OROR,		TOKENTYPE_NONE,		"OROR" },
+    DEBUG_TOKEN (IVAL, PERLY_AMPERSAND),
+    DEBUG_TOKEN (IVAL, PERLY_BRACE_CLOSE),
+    DEBUG_TOKEN (IVAL, PERLY_BRACE_OPEN),
+    DEBUG_TOKEN (IVAL, PERLY_BRACKET_CLOSE),
+    DEBUG_TOKEN (IVAL, PERLY_BRACKET_OPEN),
+    DEBUG_TOKEN (IVAL, PERLY_COLON),
+    DEBUG_TOKEN (IVAL, PERLY_COMMA),
+    DEBUG_TOKEN (IVAL, PERLY_DOT),
+    DEBUG_TOKEN (IVAL, PERLY_EQUAL_SIGN),
+    DEBUG_TOKEN (IVAL, PERLY_EXCLAMATION_MARK),
+    DEBUG_TOKEN (IVAL, PERLY_MINUS),
+    DEBUG_TOKEN (IVAL, PERLY_PAREN_OPEN),
+    DEBUG_TOKEN (IVAL, PERLY_PERCENT_SIGN),
+    DEBUG_TOKEN (IVAL, PERLY_PLUS),
+    DEBUG_TOKEN (IVAL, PERLY_QUESTION_MARK),
+    DEBUG_TOKEN (IVAL, PERLY_SEMICOLON),
+    DEBUG_TOKEN (IVAL, PERLY_SLASH),
+    DEBUG_TOKEN (IVAL, PERLY_SNAIL),
+    DEBUG_TOKEN (IVAL, PERLY_STAR),
+    DEBUG_TOKEN (IVAL, PERLY_TILDE),
+    { PLUGEXPR,		TOKENTYPE_OPVAL,	"PLUGEXPR" },
+    { PLUGSTMT,		TOKENTYPE_OPVAL,	"PLUGSTMT" },
+    { PMFUNC,		TOKENTYPE_OPVAL,	"PMFUNC" },
+    { POSTJOIN,		TOKENTYPE_NONE,		"POSTJOIN" },
+    { POSTDEC,		TOKENTYPE_NONE,		"POSTDEC" },
+    { POSTINC,		TOKENTYPE_NONE,		"POSTINC" },
+    { POWOP,		TOKENTYPE_OPNUM,	"POWOP" },
+    { PREDEC,		TOKENTYPE_NONE,		"PREDEC" },
+    { PREINC,		TOKENTYPE_NONE,		"PREINC" },
+    { PRIVATEREF,	TOKENTYPE_OPVAL,	"PRIVATEREF" },
+    { QWLIST,		TOKENTYPE_OPVAL,	"QWLIST" },
+    { REFGEN,		TOKENTYPE_NONE,		"REFGEN" },
+    { SHIFTOP,		TOKENTYPE_OPNUM,	"SHIFTOP" },
+    { SUBLEXEND,	TOKENTYPE_NONE,		"SUBLEXEND" },
+    { SUBLEXSTART,	TOKENTYPE_NONE,		"SUBLEXSTART" },
+    { THING,		TOKENTYPE_OPVAL,	"THING" },
+    { UMINUS,		TOKENTYPE_NONE,		"UMINUS" },
+    { UNIOP,		TOKENTYPE_OPNUM,	"UNIOP" },
+    { UNIOPSUB,		TOKENTYPE_OPVAL,	"UNIOPSUB" },
+    { BAREWORD,		TOKENTYPE_OPVAL,	"BAREWORD" },
+    { YADAYADA,		TOKENTYPE_IVAL,		"YADAYADA" },
     { 0,		TOKENTYPE_NONE,		NULL }
 };
 
@@ -562,7 +517,7 @@ static struct debug_tokens {
 
 /* dump the returned token in rv, plus any optional arg in pl_yylval */
 
-static int
+STATIC int
 S_tokereport(pTHX_ I32 rv, const YYSTYPE* lvalp)
 {
     PERL_ARGS_ASSERT_TOKEREPORT;
@@ -581,36 +536,36 @@ S_tokereport(pTHX_ I32 rv, const YYSTYPE* lvalp)
             }
         }
         if (name)
-            sv_catpv(report, name);
+            Perl_sv_catpv(aTHX_ report, name);
         else if (isGRAPH(rv))
         {
-            sv_catpvf(report, "'%c'", (char)rv);
+            Perl_sv_catpvf(aTHX_ report, "'%c'", (char)rv);
             if ((char)rv == 'p')
                 sv_catpvs(report, " (pending identifier)");
         }
         else if (!rv)
             sv_catpvs(report, "EOF");
         else
-            sv_catpvf(report, "?? %" IVdf, (IV)rv);
+            Perl_sv_catpvf(aTHX_ report, "?? %" IVdf, (IV)rv);
         switch (type) {
         case TOKENTYPE_NONE:
             break;
         case TOKENTYPE_IVAL:
-            sv_catpvf(report, "(ival=%" IVdf ")", (IV)lvalp->ival);
+            Perl_sv_catpvf(aTHX_ report, "(ival=%" IVdf ")", (IV)lvalp->ival);
             break;
         case TOKENTYPE_OPNUM:
-            sv_catpvf(report, "(ival=op_%s)",
+            Perl_sv_catpvf(aTHX_ report, "(ival=op_%s)",
                                     PL_op_name[lvalp->ival]);
             break;
         case TOKENTYPE_PVAL:
-            sv_catpvf(report, "(pval=%p)", lvalp->pval);
+            Perl_sv_catpvf(aTHX_ report, "(pval=\"%s\")", lvalp->pval);
             break;
         case TOKENTYPE_OPVAL:
             if (lvalp->opval) {
-                sv_catpvf(report, "(opval=op_%s)",
+                Perl_sv_catpvf(aTHX_ report, "(opval=op_%s)",
                                     PL_op_name[lvalp->opval->op_type]);
                 if (lvalp->opval->op_type == OP_CONST) {
-                    sv_catpvf(report, " %s",
+                    Perl_sv_catpvf(aTHX_ report, " %s",
                         SvPEEK(cSVOPx_sv(lvalp->opval)));
                 }
 
@@ -627,12 +582,12 @@ S_tokereport(pTHX_ I32 rv, const YYSTYPE* lvalp)
 
 /* print the buffer with suitable escapes */
 
-static void
+STATIC void
 S_printbuf(pTHX_ const char *const fmt, const char *const s)
 {
-    PERL_ARGS_ASSERT_PRINTBUF;
-
     SV* const tmp = newSVpvs("");
+
+    PERL_ARGS_ASSERT_PRINTBUF;
 
     GCC_DIAG_IGNORE_STMT(-Wformat-nonliteral); /* fmt checked by caller */
     PerlIO_printf(Perl_debug_log, fmt, pv_display(tmp, s, strlen(s), 0, 60));
@@ -649,11 +604,9 @@ S_printbuf(pTHX_ const char *const fmt, const char *const s)
  * parsed and turns it into an ASSIGNOP if it finds one.
  */
 
-static int
+STATIC int
 S_ao(pTHX_ int toketype)
 {
-    PERL_ARGS_ASSERT_AO;
-
     if (*PL_bufptr == '=') {
         PL_bufptr++;
 
@@ -669,7 +622,7 @@ S_ao(pTHX_ int toketype)
 }
 
 /*
- * S_warn_expect_operator
+ * S_no_op
  * When Perl expects an operator and finds something else, no_op
  * prints the warning.  It always prints "<something> found where
  * operator expected.  It prints "Missing semicolon on previous line?"
@@ -684,80 +637,46 @@ S_ao(pTHX_ int toketype)
  * and s after the next token or partial token.
  */
 
-#define POP_OLDBUFPTR TRUE
-
-static void
-S_warn_expect_operator(pTHX_ const char *const what, char *s, I32 pop_oldbufptr)
+STATIC void
+S_no_op(pTHX_ const char *const what, char *s)
 {
-    PERL_ARGS_ASSERT_WARN_EXPECT_OPERATOR;
-
-    if (PL_expect != XOPERATOR)
-        return;
-
-    if (pop_oldbufptr && PL_bufptr > s) {
-        s = PL_bufptr - 1;
-        PL_bufptr = PL_oldbufptr;
-    }
-
     char * const oldbp = PL_bufptr;
     const bool is_first = (PL_oldbufptr == PL_linestart);
-    SV *message = sv_2mortal( newSVpvf(
-                   PERL_DIAG_WARN_SYNTAX("%s found where operator expected"),
-                   what
-                  ) );
+
+    PERL_ARGS_ASSERT_NO_OP;
 
     if (!s)
         s = oldbp;
     else
         PL_bufptr = s;
-
+    yywarn(Perl_form(aTHX_ "%s found where operator expected", what), UTF ? SVf_UTF8 : 0);
     if (ckWARN_d(WARN_SYNTAX)) {
-        bool has_more = FALSE;
-        if (is_first) {
-            has_more = TRUE;
-            sv_catpvs(message,
-                    " (Missing semicolon on previous line?)");
-        }
-        else if (PL_oldoldbufptr) {
-            /* yyerror (via yywarn) would do this itself, so we should too */
-            const char *t = PL_oldoldbufptr;
-            while (t < PL_bufptr && isSPACE(*t)) {
-                 t++;
+        if (is_first)
+            Perl_warner(aTHX_ packWARN(WARN_SYNTAX),
+                    "\t(Missing semicolon on previous line?)\n");
+        else if (PL_oldoldbufptr && isIDFIRST_lazy_if_safe(PL_oldoldbufptr,
+                                                           PL_bufend,
+                                                           UTF))
+        {
+            const char *t;
+            for (t = PL_oldoldbufptr;
+                 (isWORDCHAR_lazy_if_safe(t, PL_bufend, UTF) || *t == ':');
+                 t += UTF ? UTF8SKIP(t) : 1)
+            {
+                NOOP;
             }
-
-            /* see if we can identify the cause of the warning */
-            Size_t advance;
-            if ((advance = isIDFIRST_lazy_if_safe(t, PL_bufend, UTF))) {
-                const char *t_start = t;
-                do {
-                    t += advance;
-                }
-                while (   (advance = (*t == ':'))
-                       || (advance = isWORDCHAR_lazy_if_safe((U8 *) t,
-                                                             (U8 *) PL_bufend,
-                                                             UTF)));
-
-                if (t < PL_bufptr && isSPACE(*t)) {
-                    has_more = TRUE;
-                    sv_catpvf( message,
-                            " (Do you need to predeclare \"%" UTF8f "\"?)",
-                          UTF8fARG(UTF, t - t_start, t_start));
-                }
-            }
+            if (t < PL_bufptr && isSPACE(*t))
+                Perl_warner(aTHX_ packWARN(WARN_SYNTAX),
+                        "\t(Do you need to predeclare %" UTF8f "?)\n",
+                      UTF8fARG(UTF, t - PL_oldoldbufptr, PL_oldoldbufptr));
         }
-        if (!has_more) {
-            const char *t= oldbp;
+        else {
             assert(s >= oldbp);
-            while (t < s && isSPACE(*t)) {
-                t++;
-            }
-
-            sv_catpvf(message,
-                    " (Missing operator before \"%" UTF8f "\"?)",
-                     UTF8fARG(UTF, s - t, t));
+            Perl_warner(aTHX_ packWARN(WARN_SYNTAX),
+                    "\t(Missing operator before %" UTF8f "?)\n",
+                     UTF8fARG(UTF, s - oldbp, oldbp));
         }
     }
-    yywarn(SvPV_nolen(message), UTF ? SVf_UTF8 : 0);
     PL_bufptr = oldbp;
 }
 
@@ -770,11 +689,9 @@ S_warn_expect_operator(pTHX_ const char *const what, char *s, I32 pop_oldbufptr)
  * This is fatal.
  */
 
-static void
+STATIC void
 S_missingterm(pTHX_ char *s, STRLEN len)
 {
-    PERL_ARGS_ASSERT_MISSINGTERM;
-
     char tmpbuf[UTF8_MAXBYTES + 1];
     char q;
     bool uni = FALSE;
@@ -800,69 +717,59 @@ S_missingterm(pTHX_ char *s, STRLEN len)
             len = 1;
         }
         else {
-            char *end = (char *) uv_to_utf8((U8 *)tmpbuf, PL_multi_close);
+            char *end = (char *)uvchr_to_utf8((U8 *)tmpbuf, PL_multi_close);
             *end = '\0';
             len = end - tmpbuf;
             uni = TRUE;
         }
         s = tmpbuf;
     }
-
     q = memchr(s, '"', len) ? '\'' : '"';
-    croak("Can't find string terminator %c%" UTF8f "%c"
+    Perl_croak(aTHX_ "Can't find string terminator %c%" UTF8f "%c"
                      " anywhere before EOF", q, UTF8fARG(uni, len, s), q);
-}
-
-static char *
-S_scan_terminated(pTHX_ char *s, I32 ival)
-{
-    s = scan_str(s,FALSE,FALSE,FALSE,NULL);
-    if (!s)
-        missingterm(NULL, 0);
-
-    PL_parser->yylval.ival = ival;
-
-    return s;
 }
 
 #include "feature.h"
 
+/*
+ * experimental text filters for win32 carriage-returns, utf16-to-utf8 and
+ * utf16-to-utf8-reversed.
+ */
+
+#ifdef PERL_CR_FILTER
 static void
-S_yyerror_non_ascii_message(pTHX_ const U8 * const s)
+strip_return(SV *sv)
 {
-    PERL_ARGS_ASSERT_YYERROR_NON_ASCII_MESSAGE;
+    const char *s = SvPVX_const(sv);
+    const char * const e = s + SvCUR(sv);
 
-    yyerror_pv(form("Use of non-ASCII character 0x%02X"
-                               " illegal when 'use source::encoding"
-                               " \"ascii\"' is in effect", *s), 0);
-}
+    PERL_ARGS_ASSERT_STRIP_RETURN;
 
-#ifndef EBCDIC  /* On ASCII platforms, invariants are identical to ASCII; can
-                   use faster method */
-#  define is_ascii_string_loc(s, len, ep)                               \
-                                is_utf8_invariant_string_loc(s, len, ep)
-#else
-static bool
-S_is_ascii_string_loc(const U8 * const s0, STRLEN len, const U8 ** ep)
-{
-    const U8 * s = s0;
-    const U8 * send = s0 + len;
-
-    while (s < send) {
-        if (isASCII(*s)) {
-            s++;
-            continue;
+    /* outer loop optimized to do nothing if there are no CR-LFs */
+    while (s < e) {
+        if (*s++ == '\r' && *s == '\n') {
+            /* hit a CR-LF, need to copy the rest */
+            char *d = s - 1;
+            *d++ = *s++;
+            while (s < e) {
+                if (*s == '\r' && s[1] == '\n')
+                    s++;
+                *d++ = *s++;
+            }
+            SvCUR(sv) -= s - d;
+            return;
         }
-
-        *ep = s;
-        return FALSE;
     }
-
-    return TRUE;
 }
 
-#  define is_ascii_string_loc(s, len, ep)                              \
-                                    S_is_ascii_string_loc(s, len, ep)
+STATIC I32
+S_cr_textfilter(pTHX_ int idx, SV *sv, int maxlen)
+{
+    const I32 count = FILTER_READ(idx+1, sv, maxlen);
+    if (count > 0 && !maxlen)
+        strip_return(sv);
+    return count;
+}
 #endif
 
 /*
@@ -901,13 +808,11 @@ used by perl internally, so extensions should always pass zero.
 void
 Perl_lex_start(pTHX_ SV *line, PerlIO *rsfp, U32 flags)
 {
-    PERL_ARGS_ASSERT_LEX_START;
-
     const char *s = NULL;
     yy_parser *parser, *oparser;
 
     if (flags && flags & ~LEX_START_FLAGS)
-        croak("Lexing code internal error (%s)", "lex_start");
+        Perl_croak(aTHX_ "Lexing code internal error (%s)", "lex_start");
 
     /* create and initialise a parser */
 
@@ -931,15 +836,15 @@ Perl_lex_start(pTHX_ SV *line, PerlIO *rsfp, U32 flags)
     parser->lex_state = LEX_NORMAL;
     parser->expect = XSTATE;
     parser->rsfp = rsfp;
-    parser->recheck_charset_validity = TRUE;
+    parser->recheck_utf8_validity = TRUE;
     parser->rsfp_filters =
       !(flags & LEX_START_SAME_FILTER) || !oparser
         ? NULL
-        : AvREFCNT_inc(
+        : MUTABLE_AV(SvREFCNT_inc(
             oparser->rsfp_filters
              ? oparser->rsfp_filters
              : (oparser->rsfp_filters = newAV())
-          );
+          ));
 
     Newx(parser->lex_brackstack, 120, char);
     Newx(parser->lex_casestack, 12, char);
@@ -947,7 +852,7 @@ Perl_lex_start(pTHX_ SV *line, PerlIO *rsfp, U32 flags)
     Newxz(parser->lex_shared, 1, LEXSHARED);
 
     if (line) {
-        Size_t len;
+        STRLEN len;
         const U8* first_bad_char_loc;
 
         s = SvPV_const(line, len);
@@ -957,18 +862,11 @@ Perl_lex_start(pTHX_ SV *line, PerlIO *rsfp, U32 flags)
                                              SvCUR(line),
                                              &first_bad_char_loc)))
         {
-            force_out_malformed_utf8_message_(first_bad_char_loc,
+            _force_out_malformed_utf8_message(first_bad_char_loc,
                                               (U8 *) s + SvCUR(line),
                                               0,
-                                              MALFORMED_UTF8_DIE);
+                                              1 /* 1 means die */ );
             NOT_REACHED; /* NOTREACHED */
-        }
-        else if (ONLY_ASCII && UNLIKELY(! is_ascii_string_loc(
-                                                        (const U8 *) s,
-                                                        SvCUR(line),
-                                                        &first_bad_char_loc)))
-        {
-            yyerror_non_ascii_message(first_bad_char_loc);
         }
 
         parser->linestr = flags & LEX_START_COPIED
@@ -1025,9 +923,8 @@ Perl_parser_free(pTHX_  const yy_parser *parser)
 void
 Perl_parser_free_nexttoke_ops(pTHX_  yy_parser *parser, OPSLAB *slab)
 {
-    PERL_ARGS_ASSERT_PARSER_FREE_NEXTTOKE_OPS;
-
     I32 nexttoke = parser->nexttoke;
+    PERL_ARGS_ASSERT_PARSER_FREE_NEXTTOKE_OPS;
     while (nexttoke--) {
         if (S_is_opval_token(parser->nexttype[nexttoke] & 0xffff)
          && parser->nextval[nexttoke].opval
@@ -1041,7 +938,7 @@ Perl_parser_free_nexttoke_ops(pTHX_  yy_parser *parser, OPSLAB *slab)
 
 
 /*
-=for apidoc AmnxUN|SV *|PL_parser->linestr
+=for apidoc AmnxUN|SV *|PL_parser-E<gt>linestr
 
 Buffer scalar containing the chunk currently under consideration of the
 text currently being lexed.  This is always a plain string scalar (for
@@ -1068,7 +965,7 @@ lexing position is pointed to by L</PL_parser-E<gt>bufptr>.  Direct use
 of these pointers is usually preferable to examination of the scalar
 through normal scalar means.
 
-=for apidoc AmnxUN|char *|PL_parser->bufend
+=for apidoc AmnxUN|char *|PL_parser-E<gt>bufend
 
 Direct pointer to the end of the chunk of text currently being lexed, the
 end of the lexer buffer.  This is equal to C<SvPVX(PL_parser-E<gt>linestr)
@@ -1076,7 +973,7 @@ end of the lexer buffer.  This is equal to C<SvPVX(PL_parser-E<gt>linestr)
 always located at the end of the buffer, and does not count as part of
 the buffer's contents.
 
-=for apidoc AmnxUN|char *|PL_parser->bufptr
+=for apidoc AmnxUN|char *|PL_parser-E<gt>bufptr
 
 Points to the current position of lexing inside the lexer buffer.
 Characters around this point may be freely examined, within
@@ -1094,7 +991,7 @@ Interpretation of the buffer's octets can be abstracted out by
 using the slightly higher-level functions L</lex_peek_unichar> and
 L</lex_read_unichar>.
 
-=for apidoc AmnxUN|char *|PL_parser->linestart
+=for apidoc AmnxUN|char *|PL_parser-E<gt>linestart
 
 Points to the start of the current line inside the lexer buffer.
 This is useful for indicating at which column an error occurred, and
@@ -1132,8 +1029,6 @@ instead of implementing the logic yourself.
 bool
 Perl_lex_bufutf8(pTHX)
 {
-    PERL_ARGS_ASSERT_LEX_BUFUTF8;
-
     return UTF;
 }
 
@@ -1157,8 +1052,6 @@ into the buffer.
 char *
 Perl_lex_grow_linestr(pTHX_ STRLEN len)
 {
-    PERL_ARGS_ASSERT_LEX_GROW_LINESTR;
-
     SV *linestr;
     char *buf;
     STRLEN bufend_pos, bufptr_pos, oldbufptr_pos, oldoldbufptr_pos;
@@ -1203,14 +1096,9 @@ Perl_lex_grow_linestr(pTHX_ STRLEN len)
 }
 
 /*
-=for apidoc      lex_stuff_pv
-=for apidoc_item lex_stuff_pvn
-=for apidoc_item lex_stuff_pvs
-=for apidoc_item lex_stuff_sv
-=for apidoc_flag LEX_STUFF_UTF8
+=for apidoc lex_stuff_pvn
 
-These each insert characters into the lexer buffer
-(L</PL_parser-E<gt>linestr>),
+Insert characters into the lexer buffer (L</PL_parser-E<gt>linestr>),
 immediately after the current lexing point (L</PL_parser-E<gt>bufptr>),
 reallocating the buffer if necessary.  This means that lexing code that
 runs later will see the characters as if they had appeared in the input.
@@ -1218,23 +1106,15 @@ It is not recommended to do this as part of normal parsing, and most
 uses of this facility run the risk of the inserted characters being
 interpreted in an unintended manner.
 
-In C<lex_stuff_pvs>, the string to be inserted is a literal C string, enclosed
-in double quotes.
+The string to be inserted is represented by C<len> octets starting
+at C<pv>.  These octets are interpreted as either UTF-8 or Latin-1,
+according to whether the C<LEX_STUFF_UTF8> flag is set in C<flags>.
+The characters are recoded for the lexer buffer, according to how the
+buffer is currently being interpreted (L</lex_bufutf8>).  If a string
+to be inserted is available as a Perl scalar, the L</lex_stuff_sv>
+function is more convenient.
 
-In C<lex_stuff_pv> and C<lex_stuff_pvn>, the string to be inserted is
-represented by the octets starting at C<pv>.  In C<lex_stuff_pv>, the first NUL
-octet terminates the string.  In C<lex_stuff_pvn>, C<len> octets will be used,
-hence the string may contain embedded NUL characters.
-
-In all three cases, these octets are interpreted as either UTF-8 or Latin-1,
-according to whether or not the C<LEX_STUFF_UTF8> flag is set in C<flags>.
-
-In C<lex_stuff_sv>, the string to be inserted is the string value of C<sv>.
-C<flags> must be 0.  The string is interpreted as either UTF-8 or Latin-1,
-according to whether or not C<sv> has its UTF-8 flag set.
-
-In all three forms, the characters are recoded for the lexer buffer, according
-to how the buffer is currently being interpreted (L</lex_bufutf8>).
+=for apidoc Amnh||LEX_STUFF_UTF8
 
 =cut
 */
@@ -1242,11 +1122,10 @@ to how the buffer is currently being interpreted (L</lex_bufutf8>).
 void
 Perl_lex_stuff_pvn(pTHX_ const char *pv, STRLEN len, U32 flags)
 {
-    PERL_ARGS_ASSERT_LEX_STUFF_PVN;
-
     char *bufptr;
+    PERL_ARGS_ASSERT_LEX_STUFF_PVN;
     if (flags & ~(LEX_STUFF_UTF8))
-        croak("Lexing code internal error (%s)", "lex_stuff_pvn");
+        Perl_croak(aTHX_ "Lexing code internal error (%s)", "lex_stuff_pvn");
     if (UTF) {
         if (flags & LEX_STUFF_UTF8) {
             goto plain_copy;
@@ -1273,7 +1152,7 @@ Perl_lex_stuff_pvn(pTHX_ const char *pv, STRLEN len, U32 flags)
             for (p = pv; p != e; p++) {
                 U8 c = (U8)*p;
                 if (UTF8_IS_ABOVE_LATIN1(c)) {
-                    croak("Lexing code attempted to stuff "
+                    Perl_croak(aTHX_ "Lexing code attempted to stuff "
                                 "non-Latin-1 character into Latin-1 input");
                 } else if (UTF8_IS_NEXT_CHAR_DOWNGRADEABLE(p, e)) {
                     p++;
@@ -1312,6 +1191,28 @@ Perl_lex_stuff_pvn(pTHX_ const char *pv, STRLEN len, U32 flags)
     }
 }
 
+/*
+=for apidoc lex_stuff_pv
+
+Insert characters into the lexer buffer (L</PL_parser-E<gt>linestr>),
+immediately after the current lexing point (L</PL_parser-E<gt>bufptr>),
+reallocating the buffer if necessary.  This means that lexing code that
+runs later will see the characters as if they had appeared in the input.
+It is not recommended to do this as part of normal parsing, and most
+uses of this facility run the risk of the inserted characters being
+interpreted in an unintended manner.
+
+The string to be inserted is represented by octets starting at C<pv>
+and continuing to the first nul.  These octets are interpreted as either
+UTF-8 or Latin-1, according to whether the C<LEX_STUFF_UTF8> flag is set
+in C<flags>.  The characters are recoded for the lexer buffer, according
+to how the buffer is currently being interpreted (L</lex_bufutf8>).
+If it is not convenient to nul-terminate a string to be inserted, the
+L</lex_stuff_pvn> function is more appropriate.
+
+=cut
+*/
+
 void
 Perl_lex_stuff_pv(pTHX_ const char *pv, U32 flags)
 {
@@ -1319,15 +1220,34 @@ Perl_lex_stuff_pv(pTHX_ const char *pv, U32 flags)
     lex_stuff_pvn(pv, strlen(pv), flags);
 }
 
+/*
+=for apidoc lex_stuff_sv
+
+Insert characters into the lexer buffer (L</PL_parser-E<gt>linestr>),
+immediately after the current lexing point (L</PL_parser-E<gt>bufptr>),
+reallocating the buffer if necessary.  This means that lexing code that
+runs later will see the characters as if they had appeared in the input.
+It is not recommended to do this as part of normal parsing, and most
+uses of this facility run the risk of the inserted characters being
+interpreted in an unintended manner.
+
+The string to be inserted is the string value of C<sv>.  The characters
+are recoded for the lexer buffer, according to how the buffer is currently
+being interpreted (L</lex_bufutf8>).  If a string to be inserted is
+not already a Perl scalar, the L</lex_stuff_pvn> function avoids the
+need to construct a scalar.
+
+=cut
+*/
+
 void
 Perl_lex_stuff_sv(pTHX_ SV *sv, U32 flags)
 {
-    PERL_ARGS_ASSERT_LEX_STUFF_SV;
-
     char *pv;
     STRLEN len;
+    PERL_ARGS_ASSERT_LEX_STUFF_SV;
     if (flags)
-        croak("Lexing code internal error (%s)", "lex_stuff_sv");
+        Perl_croak(aTHX_ "Lexing code internal error (%s)", "lex_stuff_sv");
     pv = SvPV(sv, len);
     lex_stuff_pvn(pv, len, flags | (SvUTF8(sv) ? LEX_STUFF_UTF8 : 0));
 }
@@ -1349,18 +1269,17 @@ L</lex_read_to>.
 void
 Perl_lex_unstuff(pTHX_ char *ptr)
 {
-    PERL_ARGS_ASSERT_LEX_UNSTUFF;
-
     char *buf, *bufend;
     STRLEN unstuff_len;
+    PERL_ARGS_ASSERT_LEX_UNSTUFF;
     buf = PL_parser->bufptr;
     if (ptr < buf)
-        croak("Lexing code internal error (%s)", "lex_unstuff");
+        Perl_croak(aTHX_ "Lexing code internal error (%s)", "lex_unstuff");
     if (ptr == buf)
         return;
     bufend = PL_parser->bufend;
     if (ptr > bufend)
-        croak("Lexing code internal error (%s)", "lex_unstuff");
+        Perl_croak(aTHX_ "Lexing code internal error (%s)", "lex_unstuff");
     unstuff_len = ptr - buf;
     Move(ptr, buf, bufend+1-ptr, char);
     SvCUR_set(PL_parser->linestr, SvCUR(PL_parser->linestr) - unstuff_len);
@@ -1385,12 +1304,11 @@ L</lex_read_unichar>.
 void
 Perl_lex_read_to(pTHX_ char *ptr)
 {
-    PERL_ARGS_ASSERT_LEX_READ_TO;
-
     char *s;
+    PERL_ARGS_ASSERT_LEX_READ_TO;
     s = PL_parser->bufptr;
     if (ptr < s || ptr > PL_parser->bufend)
-        croak("Lexing code internal error (%s)", "lex_read_to");
+        Perl_croak(aTHX_ "Lexing code internal error (%s)", "lex_read_to");
     for (; s != ptr; s++)
         if (*s == '\n') {
             COPLINE_INC_WITH_HERELINES;
@@ -1422,17 +1340,16 @@ multi-line tokens growing the buffer without bound.
 void
 Perl_lex_discard_to(pTHX_ char *ptr)
 {
-    PERL_ARGS_ASSERT_LEX_DISCARD_TO;
-
     char *buf;
     STRLEN discard_len;
+    PERL_ARGS_ASSERT_LEX_DISCARD_TO;
     buf = SvPVX(PL_parser->linestr);
     if (ptr < buf)
-        croak("Lexing code internal error (%s)", "lex_discard_to");
+        Perl_croak(aTHX_ "Lexing code internal error (%s)", "lex_discard_to");
     if (ptr == buf)
         return;
     if (ptr > PL_parser->bufptr)
-        croak("Lexing code internal error (%s)", "lex_discard_to");
+        Perl_croak(aTHX_ "Lexing code internal error (%s)", "lex_discard_to");
     discard_len = ptr - buf;
     if (PL_parser->oldbufptr < ptr)
         PL_parser->oldbufptr = ptr;
@@ -1455,29 +1372,25 @@ Perl_lex_discard_to(pTHX_ char *ptr)
 }
 
 void
-Perl_notify_parser_that_encoding_changed(pTHX)
+Perl_notify_parser_that_changed_to_utf8(pTHX)
 {
-    PERL_ARGS_ASSERT_NOTIFY_PARSER_THAT_ENCODING_CHANGED;
-
-    /* Called when $^H is changed to indicate that HINT_UTF8 or
-     * HINT_ASCII_ENCODING has changed from off to on.  At compile time, this
-     * has the effect of entering a 'use utf8' or 'use source::encoding'
-     * section.  This means that any input was not previously checked for
-     * compliance (because it was off), but now we do need to check it, or our
+    /* Called when $^H is changed to indicate that HINT_UTF8 has changed from
+     * off to on.  At compile time, this has the effect of entering a 'use
+     * utf8' section.  This means that any input was not previously checked for
+     * UTF-8 (because it was off), but now we do need to check it, or our
      * assumptions about the input being sane could be wrong, and we could
      * segfault.  This routine just sets a flag so that the next time we look
-     * at the input we do the check.  If we aren't in the proper phase, there
-     * may not be a parser object, but if there is, setting the flag is
-     * harmless */
+     * at the input we do the well-formed UTF-8 check.  If we aren't in the
+     * proper phase, there may not be a parser object, but if there is, setting
+     * the flag is harmless */
 
     if (PL_parser) {
-        PL_parser->recheck_charset_validity = TRUE;
+        PL_parser->recheck_utf8_validity = TRUE;
     }
 }
 
 /*
-=for apidoc      lex_next_chunk
-=for apidoc_flag LEX_KEEP_PREVIOUS
+=for apidoc lex_next_chunk
 
 Reads in the next chunk of text to be lexed, appending it to
 L</PL_parser-E<gt>linestr>.  This should be called when lexing code has
@@ -1495,6 +1408,8 @@ consumed, then it will not be discarded regardless of the flag.
 Returns true if some new text was added to the buffer, or false if the
 buffer has reached the end of the input text.
 
+=for apidoc Amnh||LEX_KEEP_PREVIOUS
+
 =cut
 */
 
@@ -1504,8 +1419,6 @@ buffer has reached the end of the input text.
 bool
 Perl_lex_next_chunk(pTHX_ U32 flags)
 {
-    PERL_ARGS_ASSERT_LEX_NEXT_CHUNK;
-
     SV *linestr;
     char *buf;
     STRLEN old_bufend_pos, new_bufend_pos;
@@ -1515,7 +1428,7 @@ Perl_lex_next_chunk(pTHX_ U32 flags)
     bool got_some;
 
     if (flags & ~(LEX_KEEP_PREVIOUS|LEX_FAKE_EOF|LEX_NO_TERM))
-        croak("Lexing code internal error (%s)", "lex_next_chunk");
+        Perl_croak(aTHX_ "Lexing code internal error (%s)", "lex_next_chunk");
     if (!(flags & LEX_NO_TERM) && PL_lex_inwhat)
         return FALSE;
     linestr = PL_parser->linestr;
@@ -1579,26 +1492,19 @@ Perl_lex_next_chunk(pTHX_ U32 flags)
     PL_parser->bufend = buf + new_bufend_pos;
     PL_parser->bufptr = buf + bufptr_pos;
 
-    const U8* first_bad_char_loc;
     if (UTF) {
+        const U8* first_bad_char_loc;
         if (UNLIKELY(! is_utf8_string_loc(
                             (U8 *) PL_parser->bufptr,
-                            PL_parser->bufend - PL_parser->bufptr,
-                            &first_bad_char_loc)))
+                                   PL_parser->bufend - PL_parser->bufptr,
+                                   &first_bad_char_loc)))
         {
-            force_out_malformed_utf8_message_(first_bad_char_loc,
+            _force_out_malformed_utf8_message(first_bad_char_loc,
                                               (U8 *) PL_parser->bufend,
                                               0,
-                                              MALFORMED_UTF8_DIE);
+                                              1 /* 1 means die */ );
             NOT_REACHED; /* NOTREACHED */
         }
-    }
-    else if (ONLY_ASCII && UNLIKELY(! is_ascii_string_loc(
-                                        (U8 *) PL_parser->bufptr,
-                                        PL_parser->bufend - PL_parser->bufptr,
-                                        &first_bad_char_loc)))
-    {
-        yyerror_non_ascii_message(first_bad_char_loc);
     }
 
     PL_parser->oldbufptr = buf + oldbufptr_pos;
@@ -1647,17 +1553,15 @@ is encountered, an exception is generated.
 I32
 Perl_lex_peek_unichar(pTHX_ U32 flags)
 {
-    PERL_ARGS_ASSERT_LEX_PEEK_UNICHAR;
-
     char *s, *bufend;
     if (flags & ~(LEX_KEEP_PREVIOUS))
-        croak("Lexing code internal error (%s)", "lex_peek_unichar");
+        Perl_croak(aTHX_ "Lexing code internal error (%s)", "lex_peek_unichar");
     s = PL_parser->bufptr;
     bufend = PL_parser->bufend;
     if (UTF) {
         U8 head;
         I32 unichar;
-        STRLEN len;
+        STRLEN len, retlen;
         if (s == bufend) {
             if (!lex_next_chunk(flags))
                 return -1;
@@ -1676,8 +1580,14 @@ Perl_lex_peek_unichar(pTHX_ U32 flags)
                 bufend = PL_parser->bufend;
             }
         }
-
-        unichar = utf8_to_uv_or_die((U8*)s, (U8*) bufend, NULL);
+        unichar = utf8n_to_uvchr((U8*)s, bufend-s, &retlen, UTF8_CHECK_ONLY);
+        if (retlen == (STRLEN)-1) {
+            _force_out_malformed_utf8_message((U8 *) s,
+                                              (U8 *) bufend,
+                                              0,
+                                              1 /* 1 means die */ );
+            NOT_REACHED; /* NOTREACHED */
+        }
         return unichar;
     } else {
         if (s == bufend) {
@@ -1712,11 +1622,9 @@ is encountered, an exception is generated.
 I32
 Perl_lex_read_unichar(pTHX_ U32 flags)
 {
-    PERL_ARGS_ASSERT_LEX_READ_UNICHAR;
-
     I32 c;
     if (flags & ~(LEX_KEEP_PREVIOUS))
-        croak("Lexing code internal error (%s)", "lex_read_unichar");
+        Perl_croak(aTHX_ "Lexing code internal error (%s)", "lex_read_unichar");
     c = lex_peek_unichar(flags);
     if (c != -1) {
         if (c == '\n')
@@ -1752,13 +1660,11 @@ chunk will not be discarded.
 void
 Perl_lex_read_space(pTHX_ U32 flags)
 {
-    PERL_ARGS_ASSERT_LEX_READ_SPACE;
-
     char *s, *bufend;
     const bool can_incline = !(flags & LEX_NO_INCLINE);
     bool need_incline = 0;
     if (flags & ~(LEX_KEEP_PREVIOUS|LEX_NO_NEXT_CHUNK|LEX_NO_INCLINE))
-        croak("Lexing code internal error (%s)", "lex_read_space");
+        Perl_croak(aTHX_ "Lexing code internal error (%s)", "lex_read_space");
     s = PL_parser->bufptr;
     bufend = PL_parser->bufend;
     while (1) {
@@ -1827,8 +1733,6 @@ Note that C<NULL> is a valid C<proto> and will always return C<true>.
 bool
 Perl_validate_proto(pTHX_ SV *name, SV *proto, bool warn, bool curstash)
 {
-    PERL_ARGS_ASSERT_VALIDATE_PROTO;
-
     STRLEN len, origlen;
     char *p;
     bool bad_proto = FALSE;
@@ -1839,6 +1743,8 @@ Perl_validate_proto(pTHX_ SV *name, SV *proto, bool warn, bool curstash)
     bool must_be_last = FALSE;
     bool underscore = FALSE;
     bool bad_proto_after_underscore = FALSE;
+
+    PERL_ARGS_ASSERT_VALIDATE_PROTO;
 
     if (!proto)
         return TRUE;
@@ -1888,28 +1794,28 @@ Perl_validate_proto(pTHX_ SV *name, SV *proto, bool warn, bool curstash)
             : pv_pretty(tmpsv, p, origlen, 60, NULL, NULL, PERL_PV_ESCAPE_NONASCII);
 
         if (curstash && !memchr(SvPVX(name), ':', SvCUR(name))) {
-            SV *name2 = sv_mortalcopy_flags(PL_curstname, SV_GMAGIC|SV_NOSTEAL);
+            SV *name2 = sv_2mortal(newSVsv(PL_curstname));
             sv_catpvs(name2, "::");
             sv_catsv(name2, (SV *)name);
             name = name2;
         }
 
         if (proto_after_greedy_proto)
-            warner(packWARN(WARN_ILLEGALPROTO),
-                   "Prototype after '%c' for %" SVf " : %s",
-                   greedy_proto, SVfARG(name), p);
+            Perl_warner(aTHX_ packWARN(WARN_ILLEGALPROTO),
+                        "Prototype after '%c' for %" SVf " : %s",
+                        greedy_proto, SVfARG(name), p);
         if (in_brackets)
-            warner(packWARN(WARN_ILLEGALPROTO),
-                   "Missing ']' in prototype for %" SVf " : %s",
-                   SVfARG(name), p);
+            Perl_warner(aTHX_ packWARN(WARN_ILLEGALPROTO),
+                        "Missing ']' in prototype for %" SVf " : %s",
+                        SVfARG(name), p);
         if (bad_proto)
-            warner(packWARN(WARN_ILLEGALPROTO),
-                   "Illegal character in prototype for %" SVf " : %s",
-                   SVfARG(name), p);
+            Perl_warner(aTHX_ packWARN(WARN_ILLEGALPROTO),
+                        "Illegal character in prototype for %" SVf " : %s",
+                        SVfARG(name), p);
         if (bad_proto_after_underscore)
-            warner(packWARN(WARN_ILLEGALPROTO),
-                   "Illegal character after '_' in prototype for %" SVf " : %s",
-                   SVfARG(name), p);
+            Perl_warner(aTHX_ packWARN(WARN_ILLEGALPROTO),
+                        "Illegal character after '_' in prototype for %" SVf " : %s",
+                        SVfARG(name), p);
     }
 
     return (! (proto_after_greedy_proto || bad_proto) );
@@ -1925,16 +1831,18 @@ Perl_validate_proto(pTHX_ SV *name, SV *proto, bool warn, bool curstash)
  * If so, it sets the current line number and file to the values in the comment.
  */
 
-static void
+STATIC void
 S_incline(pTHX_ const char *s, const char *end)
 {
-    PERL_ARGS_ASSERT_INCLINE;
-
     const char *t;
     const char *n;
     const char *e;
     line_t line_num;
     UV uv;
+
+    PERL_ARGS_ASSERT_INCLINE;
+
+    assert(end >= s);
 
     COPLINE_INC_WITH_HERELINES;
     if (!PL_rsfp && !PL_parser->filtered && PL_lex_state == LEX_NORMAL
@@ -1948,7 +1856,7 @@ S_incline(pTHX_ const char *s, const char *end)
     while (SPACE_OR_TAB(*s))
         s++;
     if (memBEGINs(s, (STRLEN) (end - s), "line"))
-        s += STRLENs("line");
+        s += sizeof("line") - 1;
     else
         return;
     if (SPACE_OR_TAB(*s))
@@ -2001,7 +1909,7 @@ S_incline(pTHX_ const char *s, const char *end)
                 char *tmpbuf2;
                 GV *gv2;
 
-                if (tmplen2 + 2 <= C_ARRAY_LENGTH(smallbuf))
+                if (tmplen2 + 2 <= sizeof smallbuf)
                     tmpbuf2 = smallbuf;
                 else
                     Newx(tmpbuf2, tmplen2 + 2, char);
@@ -2021,8 +1929,8 @@ S_incline(pTHX_ const char *s, const char *end)
                        alias the saved lines that are in the array.
                        Otherwise alias the whole array. */
                     if (CopLINE(PL_curcop) == line_num) {
-                        GvHV(gv2) = HvREFCNT_inc(GvHV(cfgv));
-                        GvAV(gv2) = AvREFCNT_inc(GvAV(cfgv));
+                        GvHV(gv2) = MUTABLE_HV(SvREFCNT_inc(GvHV(cfgv)));
+                        GvAV(gv2) = MUTABLE_AV(SvREFCNT_inc(GvAV(cfgv)));
                     }
                     else if (GvAV(cfgv)) {
                         AV * const av = GvAV(cfgv);
@@ -2047,19 +1955,16 @@ S_incline(pTHX_ const char *s, const char *end)
     CopLINE_set(PL_curcop, line_num);
 }
 
-static void
+STATIC void
 S_update_debugger_info(pTHX_ SV *orig_sv, const char *const buf, STRLEN len)
 {
-    PERL_ARGS_ASSERT_UPDATE_DEBUGGER_INFO;
-
     AV *av = CopFILEAVx(PL_curcop);
     if (av) {
         SV * sv;
-        if (PL_parser->preambling == NOLINE)
-            sv = newSV_type(SVt_PVIV);
+        if (PL_parser->preambling == NOLINE) sv = newSV_type(SVt_PVMG);
         else {
             sv = *av_fetch(av, 0, 1);
-            SvUPGRADE(sv, SVt_PVIV);
+            SvUPGRADE(sv, SVt_PVMG);
         }
         if (!SvPOK(sv)) SvPVCLEAR(sv);
         if (orig_sv)
@@ -2112,7 +2017,7 @@ Perl_skipspace_flags(pTHX_ char *s, U32 flags)
 }
 
 /*
- * S_check_unary
+ * S_check_uni
  * Check the unary operators to ensure there's no ambiguity in how they're
  * used.  An ambiguous piece of code would be:
  *     rand + 5
@@ -2120,11 +2025,9 @@ Perl_skipspace_flags(pTHX_ char *s, U32 flags)
  * the +5 is its argument.
  */
 
-static void
-S_check_unary(pTHX)
+STATIC void
+S_check_uni(pTHX)
 {
-    PERL_ARGS_ASSERT_CHECK_UNARY;
-
     const char *s;
 
     if (PL_oldoldbufptr != PL_last_uni)
@@ -2132,16 +2035,14 @@ S_check_unary(pTHX)
     while (isSPACE(*PL_last_uni))
         PL_last_uni++;
     s = PL_last_uni;
-    Size_t advance;
-    while (   (advance = isWORDCHAR_lazy_if_safe(s, PL_bufend, UTF))
-           || (advance = (*s == '-')))
-        s += advance;
+    while (isWORDCHAR_lazy_if_safe(s, PL_bufend, UTF) || *s == '-')
+        s += UTF ? UTF8SKIP(s) : 1;
     if (s < PL_bufptr && memchr(s, '(', PL_bufptr - s))
         return;
 
-    ck_warner_d(packWARN(WARN_AMBIGUOUS),
-                "Warning: Use of \"%" UTF8f "\" without parentheses is ambiguous",
-                UTF8fARG(UTF, (int)(s - PL_last_uni), PL_last_uni));
+    Perl_ck_warner_d(aTHX_ packWARN(WARN_AMBIGUOUS),
+                     "Warning: Use of \"%" UTF8f "\" without parentheses is ambiguous",
+                     UTF8fARG(UTF, (int)(s - PL_last_uni), PL_last_uni));
 }
 
 /*
@@ -2149,15 +2050,7 @@ S_check_unary(pTHX)
  * with a subroutine, S_lop() for which LOP is just another name.
  */
 
-#define LOP(f,x) return lop(LSTOP,f,x,s)
-
-/*
- * BLKLOP : a macro to build a list operator. Similar to LOP but its first
- * argument must be a block, so it does not need the PL_expect value to be
- * specified.
- */
-
-#define BLKLOP(f) return lop(BLKLSTOP,f,XBLOCK,s)
+#define LOP(f,x) return lop(f,x,s)
 
 /*
  * S_lop
@@ -2170,8 +2063,8 @@ S_check_unary(pTHX)
  *  - else it's a list operator
  */
 
-static I32
-S_lop(pTHX_ enum yytokentype t, I32 f, U8 x, char *s)
+STATIC I32
+S_lop(pTHX_ I32 f, U8 x, char *s)
 {
     PERL_ARGS_ASSERT_LOP;
 
@@ -2192,7 +2085,7 @@ S_lop(pTHX_ enum yytokentype t, I32 f, U8 x, char *s)
         lstop:
         if (!PL_lex_allbrackets && PL_lex_fakeeof > LEX_FAKEEOF_LOWLOGIC)
             PL_lex_fakeeof = LEX_FAKEEOF_LOWLOGIC;
-        return REPORT(t);
+        return REPORT(LSTOP);
     }
 }
 
@@ -2205,11 +2098,9 @@ S_lop(pTHX_ enum yytokentype t, I32 f, U8 x, char *s)
  * the lexer handles the token correctly.
  */
 
-static void
+STATIC void
 S_force_next(pTHX_ I32 type)
 {
-    PERL_ARGS_ASSERT_FORCE_NEXT;
-
 #ifdef DEBUGGING
     if (DEBUG_T_TEST) {
         PerlIO_printf(Perl_debug_log, "### forced token:\n");
@@ -2264,8 +2155,6 @@ S_postderef(pTHX_ int const funny, char const next)
 void
 Perl_yyunlex(pTHX)
 {
-    PERL_ARGS_ASSERT_YYUNLEX;
-
     int yyc = PL_parser->yychar;
     if (yyc != YYEMPTY) {
         if (yyc) {
@@ -2284,7 +2173,7 @@ Perl_yyunlex(pTHX)
     }
 }
 
-static SV *
+STATIC SV *
 S_newSV_maybe_utf8(pTHX_ const char *const start, STRLEN len)
 {
     SV * const sv = newSVpvn_utf8(start, len,
@@ -2312,29 +2201,26 @@ S_newSV_maybe_utf8(pTHX_ const char *const start, STRLEN len)
  *       use, etc. do this)
  */
 
-static char *
-S_force_word(pTHX_ char *start, int token, U32 flags)
+STATIC char *
+S_force_word(pTHX_ char *start, int token, int check_keyword, int allow_pack)
 {
-    PERL_ARGS_ASSERT_FORCE_WORD;
-
     char *s;
     STRLEN len;
-    const bool check_keyword = flags & CHECK_KEYWORD;
-    const bool allow_pack    = flags & ALLOW_PACKAGE;
+
+    PERL_ARGS_ASSERT_FORCE_WORD;
 
     start = skipspace(start);
     s = start;
     if (   isIDFIRST_lazy_if_safe(s, PL_bufend, UTF)
         || (allow_pack && *s == ':' && s[1] == ':') )
     {
-        s = scan_word(s, PL_tokenbuf, C_ARRAY_LENGTH(PL_tokenbuf),
-                      allow_pack, &len);
+        s = scan_word(s, PL_tokenbuf, sizeof PL_tokenbuf, allow_pack, &len);
         if (check_keyword) {
           char *s2 = PL_tokenbuf;
           STRLEN len2 = len;
           if (allow_pack && memBEGINPs(s2, len, "CORE::")) {
-            s2 += STRLENs("CORE::");
-            len2 -= STRLENs("CORE::");
+            s2 += sizeof("CORE::") - 1;
+            len2 -= sizeof("CORE::") - 1;
           }
           if (keyword(s2, len2, 0))
             return start;
@@ -2365,7 +2251,7 @@ S_force_word(pTHX_ char *start, int token, U32 flags)
  * Creates the symbol if it didn't already exist (via gv_fetchpv()).
  */
 
-static void
+STATIC void
 S_force_ident(pTHX_ const char *s, int kind)
 {
     PERL_ARGS_ASSERT_FORCE_IDENT;
@@ -2396,8 +2282,6 @@ S_force_ident(pTHX_ const char *s, int kind)
 static void
 S_force_ident_maybe_lex(pTHX_ char pit)
 {
-    PERL_ARGS_ASSERT_FORCE_IDENT_MAYBE_LEX;
-
     NEXTVAL_NEXTTOKE.ival = pit;
     force_next('p');
 }
@@ -2405,22 +2289,22 @@ S_force_ident_maybe_lex(pTHX_ char pit)
 NV
 Perl_str_to_version(pTHX_ SV *sv)
 {
-    PERL_ARGS_ASSERT_STR_TO_VERSION;
-
     NV retval = 0.0;
     NV nshift = 1.0;
     STRLEN len;
-    const U8 *start = (const U8 *) SvPV_const(sv,len);
-    const U8 * const end = start + len;
+    const char *start = SvPV_const(sv,len);
+    const char * const end = start + len;
     const bool utf = cBOOL(SvUTF8(sv));
+
+    PERL_ARGS_ASSERT_STR_TO_VERSION;
 
     while (start < end) {
         STRLEN skip;
         UV n;
         if (utf)
-            n = utf8_to_uv_or_die(start, end, &skip);
+            n = utf8n_to_uvchr((U8*)start, len, &skip, 0);
         else {
-            n = *start;
+            n = *(U8*)start;
             skip = 1;
         }
         retval += ((NV)n)/nshift;
@@ -2438,13 +2322,13 @@ Perl_str_to_version(pTHX_ SV *sv)
  * must use an alternative parsing method).
  */
 
-static char *
+STATIC char *
 S_force_version(pTHX_ char *s, int guessing)
 {
-    PERL_ARGS_ASSERT_FORCE_VERSION;
-
     OP *version = NULL;
     char *d;
+
+    PERL_ARGS_ASSERT_FORCE_VERSION;
 
     s = skipspace(s);
 
@@ -2452,7 +2336,7 @@ S_force_version(pTHX_ char *s, int guessing)
     if (*d == 'v')
         d++;
     if (isDIGIT(*d)) {
-        while (isDIGIT_or_UNDERSCORE(*d) || *d == '.')
+        while (isDIGIT(*d) || *d == '_' || *d == '.')
             d++;
         if (*d == ';' || isSPACE(*d) || *d == '{' || *d == '}' || !*d) {
             SV *ver;
@@ -2482,13 +2366,13 @@ S_force_version(pTHX_ char *s, int guessing)
  * Forces the next token to be a version number using strict syntax rules.
  */
 
-static char *
+STATIC char *
 S_force_strict_version(pTHX_ char *s)
 {
-    PERL_ARGS_ASSERT_FORCE_STRICT_VERSION;
-
     OP *version = NULL;
     const char *errstr = NULL;
+
+    PERL_ARGS_ASSERT_FORCE_STRICT_VERSION;
 
     while (isSPACE(*s)) /* leading whitespace */
         s++;
@@ -2498,8 +2382,8 @@ S_force_strict_version(pTHX_ char *s)
         s = (char *)scan_version(s, ver, 0);
         version = newSVOP(OP_CONST, 0, ver);
     }
-    else if ((*s != ';' && *s != ':' && *s != '{' && *s != '}' )
-             && (s = skipspace(s), (*s != ';' && *s != ':' && *s != '{' && *s != '}' )))
+    else if ((*s != ';' && *s != '{' && *s != '}' )
+             && (s = skipspace(s), (*s != ';' && *s != '{' && *s != '}' )))
     {
         PL_bufptr = s;
         if (errstr)
@@ -2521,15 +2405,15 @@ S_force_strict_version(pTHX_ char *s)
  * unchanged, and a new SV containing the modified input is returned.
  */
 
-static SV *
+STATIC SV *
 S_tokeq(pTHX_ SV *sv)
 {
-    PERL_ARGS_ASSERT_TOKEQ;
-
     char *s;
     char *send;
     char *d;
     SV *pv = sv;
+
+    PERL_ARGS_ASSERT_TOKEQ;
 
     assert (SvPOK(sv));
     assert (SvLEN(sv));
@@ -2591,11 +2475,9 @@ S_tokeq(pTHX_ SV *sv)
  * call to S_sublex_push().
  */
 
-static I32
+STATIC I32
 S_sublex_start(pTHX)
 {
-    PERL_ARGS_ASSERT_SUBLEX_START;
-
     const I32 op_type = pl_yylval.ival;
 
     if (op_type == OP_NULL) {
@@ -2645,11 +2527,9 @@ S_sublex_start(pTHX)
  * Sets PL_lex_state to LEX_INTERPCONCAT.
  */
 
-static I32
+STATIC I32
 S_sublex_push(pTHX)
 {
-    PERL_ARGS_ASSERT_SUBLEX_PUSH;
-
     LEXSHARED *shared;
     const bool is_heredoc = PL_multi_close == '<';
     ENTER;
@@ -2750,11 +2630,9 @@ S_sublex_push(pTHX)
  * Restores lexer state after a S_sublex_push.
  */
 
-static I32
+STATIC I32
 S_sublex_done(pTHX)
 {
-    PERL_ARGS_ASSERT_SUBLEX_DONE;
-
     if (!PL_lex_starts++) {
         SV * const sv = newSVpvs("");
         if (SvUTF8(PL_linestr))
@@ -2827,8 +2705,6 @@ HV *
 Perl_load_charnames(pTHX_ SV * char_name, const char * context,
                           const STRLEN context_len, const char ** error_msg)
 {
-    PERL_ARGS_ASSERT_LOAD_CHARNAMES;
-
     /* Load the official _charnames module if not already there.  The
      * parameters are just to give info for any error messages generated:
      *  char_name   a name to look up which is the reason for loading this
@@ -2842,6 +2718,8 @@ Perl_load_charnames(pTHX_ SV * char_name, const char * context,
     HV * table;
     SV **cvp;
     SV * res;
+
+    PERL_ARGS_ASSERT_LOAD_CHARNAMES;
 
     /* This loop is executed 1 1/2 times.  On the first time through, if it
      * isn't already loaded, try loading it, and iterate just once to see if it
@@ -2858,7 +2736,7 @@ Perl_load_charnames(pTHX_ SV * char_name, const char * context,
         }
 
         if (i == 0) {
-            load_module(
+            Perl_load_module(aTHX_
                 0,
                 newSVpvs("_charnames"),
 
@@ -2881,16 +2759,16 @@ Perl_load_charnames(pTHX_ SV * char_name, const char * context,
     return NULL;
 }
 
-static SV*
+STATIC SV*
 S_get_and_check_backslash_N_name_wrapper(pTHX_ const char* s, const char* const e)
 {
-    PERL_ARGS_ASSERT_GET_AND_CHECK_BACKSLASH_N_NAME_WRAPPER;
-
     /* This justs wraps get_and_check_backslash_N_name() to output any error
      * message it returns. */
 
     const char * error_msg = NULL;
     SV * result;
+
+    PERL_ARGS_ASSERT_GET_AND_CHECK_BACKSLASH_N_NAME_WRAPPER;
 
     /* charnames doesn't work well if there have been errors found */
     if (PL_error_count > 0) {
@@ -2912,9 +2790,6 @@ Perl_get_and_check_backslash_N_name(pTHX_ const char* s,
                                           const bool is_utf8,
                                           const char ** error_msg)
 {
-    PERL_ARGS_ASSERT_GET_AND_CHECK_BACKSLASH_N_NAME;
-    assert(s > (char *) 3);
-
     /* <s> points to first character of interior of \N{}, <e> to one beyond the
      * interior, hence to the "}".  Finds what the name resolves to, returning
      * an SV* containing it; NULL if no valid one found.
@@ -2935,6 +2810,12 @@ Perl_get_and_check_backslash_N_name(pTHX_ const char* s,
     const char* context = s - 3;
     STRLEN context_len = e - context + 1; /* include all of \N{...} */
 
+
+    PERL_ARGS_ASSERT_GET_AND_CHECK_BACKSLASH_N_NAME;
+
+    assert(e >= s);
+    assert(s > (char *) 3);
+
     while (s < e && isBLANK(*s)) {
         s++;
     }
@@ -2948,7 +2829,7 @@ Perl_get_and_check_backslash_N_name(pTHX_ const char* s,
     if (!SvCUR(char_name)) {
         SvREFCNT_dec_NN(char_name);
         /* diag_listed_as: Unknown charname '%s' */
-        *error_msg = form("Unknown charname ''");
+        *error_msg = Perl_form(aTHX_ "Unknown charname ''");
         return NULL;
     }
 
@@ -2963,7 +2844,7 @@ Perl_get_and_check_backslash_N_name(pTHX_ const char* s,
     res = new_constant( NULL, 0, "charnames", char_name, NULL,
                         context, context_len, error_msg);
     if (*error_msg) {
-        *error_msg = form("Unknown charname '%s'", SvPVX(char_name));
+        *error_msg = Perl_form(aTHX_ "Unknown charname '%s'", SvPVX(char_name));
 
         SvREFCNT_dec(res);
         return NULL;
@@ -2985,7 +2866,7 @@ Perl_get_and_check_backslash_N_name(pTHX_ const char* s,
     /* Here, it isn't Perl's charname handler.  We can't rely on a
      * user-supplied handler to validate the input name.  For non-ut8 input,
      * look to see that the first character is legal.  Then loop through the
-     * rest checking that each is a charname continuation */
+     * rest checking that each is a continuation */
 
     /* This code makes the reasonable assumption that the only Latin1-range
      * characters that begin a character name alias are alphabetic, otherwise
@@ -3022,15 +2903,14 @@ Perl_get_and_check_backslash_N_name(pTHX_ const char* s,
             s += 2;
         }
         else {
-            Size_t advance;
-            if (! invlist_contains_cp_(PL_utf8_charname_begin,
-                                       utf8_to_uv_or_die((const U8 *) s,
-                                                         (const U8 *) e,
-                                                         &advance)))
+            if (! _invlist_contains_cp(PL_utf8_charname_begin,
+                                       utf8_to_uvchr_buf((U8 *) s,
+                                                         (U8 *) e,
+                                                         NULL)))
             {
                 goto bad_charname;
             }
-            s += advance;
+            s += UTF8SKIP(s);
         }
 
         while (s < e) {
@@ -3051,15 +2931,14 @@ Perl_get_and_check_backslash_N_name(pTHX_ const char* s,
                 s += 2;
             }
             else {
-                Size_t advance;
-                if (! invlist_contains_cp_(PL_utf8_charname_continue,
-                                           utf8_to_uv_or_die((const U8 *) s,
-                                                             (const U8 *) e,
-                                                             &advance)))
+                if (! _invlist_contains_cp(PL_utf8_charname_continue,
+                                           utf8_to_uvchr_buf((U8 *) s,
+                                                             (U8 *) e,
+                                                             NULL)))
                 {
                     goto bad_charname;
                 }
-                s += advance;
+                s += UTF8SKIP(s);
             }
         }
     }
@@ -3067,7 +2946,7 @@ Perl_get_and_check_backslash_N_name(pTHX_ const char* s,
         /* diag_listed_as: charnames alias definitions may not contain
                            trailing white-space; marked by <-- HERE in %s
          */
-        *error_msg = form(
+        *error_msg = Perl_form(aTHX_
             "charnames alias definitions may not contain trailing "
             "white-space; marked by <-- HERE in %.*s<-- HERE %.*s",
             (int)(s - context + 1), context,
@@ -3082,13 +2961,13 @@ Perl_get_and_check_backslash_N_name(pTHX_ const char* s,
         if (UNLIKELY(! is_utf8_string_loc((U8 *) str, len,
                                           &first_bad_char_loc)))
         {
-            force_out_malformed_utf8_message_(first_bad_char_loc,
+            _force_out_malformed_utf8_message(first_bad_char_loc,
                                               (U8 *) PL_parser->bufend,
                                               0,
-                                              MALFORMED_UTF8_WARN);
+                                              0 /* 0 means don't die */ );
             /* diag_listed_as: Malformed UTF-8 returned by \N{%s}
                                immediately after '%s' */
-            *error_msg = form(
+            *error_msg = Perl_form(aTHX_
                 "Malformed UTF-8 returned by %.*s immediately after '%.*s'",
                  (int) context_len, context,
                  (int) ((char *) first_bad_char_loc - str), str);
@@ -3104,7 +2983,7 @@ Perl_get_and_check_backslash_N_name(pTHX_ const char* s,
          * that this print won't run off the end of the string */
         /* diag_listed_as: Invalid character in \N{...}; marked by <-- HERE
                            in \N{%s} */
-        *error_msg = form(
+        *error_msg = Perl_form(aTHX_
             "Invalid character in \\N{...}; marked by <-- HERE in %.*s<-- HERE %.*s",
             (int)(s - context + 1), context,
             (int)(e - s + 1), s + 1);
@@ -3115,7 +2994,7 @@ Perl_get_and_check_backslash_N_name(pTHX_ const char* s,
         /* diag_listed_as: charnames alias definitions may not contain a
                            sequence of multiple spaces; marked by <-- HERE
                            in %s */
-        *error_msg = form(
+        *error_msg = Perl_form(aTHX_
             "charnames alias definitions may not contain a sequence of "
             "multiple spaces; marked by <-- HERE in %.*s<-- HERE %.*s",
             (int)(s - context + 1), context,
@@ -3153,7 +3032,7 @@ Perl_get_and_check_backslash_N_name(pTHX_ const char* s,
     stops on:
         @ and $ where it appears to be a var, but not for $ as tail anchor
         \l \L \u \U \Q \E
-        (?{  or  (??{ or (*{
+        (?{  or  (??{
 
   In transliterations:
     characters are VERY literal, except for - not at the start or end
@@ -3190,7 +3069,7 @@ Perl_get_and_check_backslash_N_name(pTHX_ const char* s,
   The structure of the code is
       while (there's a character to process) {
           handle transliteration ranges
-          skip regexp comments /(?#comment)/ and codes /(?{code})/ ((*{code})/
+          skip regexp comments /(?#comment)/ and codes /(?{code})/
           skip #-initiated comments in //x patterns
           check for embedded arrays
           check for embedded scalars
@@ -3213,11 +3092,9 @@ Perl_get_and_check_backslash_N_name(pTHX_ const char* s,
 
 */
 
-static char *
+STATIC char *
 S_scan_const(pTHX_ char *start)
 {
-    PERL_ARGS_ASSERT_SCAN_CONST;
-
     const char * const send = PL_bufend;/* end of the constant */
     SV *sv = newSV(send - start);       /* sv for the constant.  See note below
                                            on sizing. */
@@ -3268,6 +3145,8 @@ S_scan_const(pTHX_ char *start)
     int non_portable_endpoint = 0;  /* ? In a range is an endpoint
                                        platform-specific like \x65 */
 #endif
+
+    PERL_ARGS_ASSERT_SCAN_CONST;
 
     assert(PL_lex_inwhat != OP_TRANSR);
 
@@ -3339,7 +3218,7 @@ S_scan_const(pTHX_ char *start)
                 }
                 else {  /* Is a '-' in the context where it means a range */
                     if (didrange) { /* Something like y/A-C-Z// */
-                        croak("Ambiguous range in transliteration"
+                        Perl_croak(aTHX_ "Ambiguous range in transliteration"
                                          " operator");
                     }
 
@@ -3385,8 +3264,8 @@ S_scan_const(pTHX_ char *start)
                     /* We know the utf8 is valid, because we just constructed
                      * it ourselves in previous loop iterations */
                     min_ptr = (char*) utf8_hop( (U8*) max_ptr, -1);
-                    range_min = valid_utf8_to_uv( (U8*) min_ptr, NULL);
-                    range_max = valid_utf8_to_uv( (U8*) max_ptr, NULL);
+                    range_min = valid_utf8_to_uvchr( (U8*) min_ptr, NULL);
+                    range_max = valid_utf8_to_uvchr( (U8*) max_ptr, NULL);
 
                     /* This compensates for not all code setting
                      * 'has_above_latin1', so that we don't skip stuff that
@@ -3456,14 +3335,14 @@ S_scan_const(pTHX_ char *start)
                      * ASCII printables; otherwise some visible representation
                      * of them */
                     if (isPRINT_A(range_min) && isPRINT_A(range_max)) {
-                        croak(
+                        Perl_croak(aTHX_
                          "Invalid range \"%c-%c\" in transliteration operator",
                          (char)range_min, (char)range_max);
                     }
 #ifdef EBCDIC
                     else if (convert_unicode) {
         /* diag_listed_as: Invalid range "%s" in transliteration operator */
-                        croak(
+                        Perl_croak(aTHX_
                            "Invalid range \"\\N{U+%04" UVXf "}-\\N{U+%04"
                            UVXf "}\" in transliteration operator",
                            range_min, range_max);
@@ -3471,7 +3350,7 @@ S_scan_const(pTHX_ char *start)
 #endif
                     else {
         /* diag_listed_as: Invalid range "%s" in transliteration operator */
-                        croak(
+                        Perl_croak(aTHX_
                            "Invalid range \"\\x{%04" UVXf "}-\\x{%04" UVXf "}\""
                            " in transliteration operator",
                            range_min, range_max);
@@ -3560,15 +3439,15 @@ S_scan_const(pTHX_ char *start)
                      * of the range is above that value.  We don't count the
                      * end points here, as they will already have been counted
                      * as they were parsed. */
-                    if (! OFFUNI_IS_INVARIANT(range_min)) {
+                    if (range_min >= UTF_CONTINUATION_MARK) {
 
                         /* The whole range is made up of variants */
                         extras = (range_max - 1) - (range_min + 1) + 1;
                     }
-                    else if (! OFFUNI_IS_INVARIANT(range_max)) {
+                    else if (range_max >= UTF_CONTINUATION_MARK) {
 
                         /* Only the higher portion of the range is variants */
-                        extras = (range_max - 1) - MIN_OFFUNI_VARIANT_CP + 1;
+                        extras = (range_max - 1) - UTF_CONTINUATION_MARK + 1;
                     }
 
                     utf8_variant_count += extras;
@@ -3679,7 +3558,7 @@ S_scan_const(pTHX_ char *start)
                         if (real_range_max > 0x101) {
                             *d++ = (char) RANGE_INDICATOR;
                         }
-                        d = (char*) uv_to_utf8((U8*)d, real_range_max);
+                        d = (char*)uvchr_to_utf8((U8*)d, real_range_max);
                     }
                 }
 #endif
@@ -3713,9 +3592,9 @@ S_scan_const(pTHX_ char *start)
         }
             /* skip for regexp comments /(?#comment)/, except for the last
              * char, which will be done separately.  Stop on (?{..}) and
-             * friends (??{ ... }) or (*{ ... }) */
-        else if (*s == '(' && PL_lex_inpat && (s[1] == '?' || s[1] == '*') && !in_charclass) {
-            if (s[1] == '?' && s[2] == '#') {
+             * friends */
+        else if (*s == '(' && PL_lex_inpat && s[1] == '?' && !in_charclass) {
+            if (s[2] == '#') {
                 if (s_is_utf8) {
                     PERL_UINT_FAST8_T  len = UTF8SKIP(s);
 
@@ -3730,13 +3609,10 @@ S_scan_const(pTHX_ char *start)
                     *d++ = *s++;
                 }
             }
-            else
-            if (!PL_lex_casemods &&
-                /* The following should match regcomp.c */
-                ((s[1] == '?' && (s[2] == '{'                        /* (?{ ... })  */
-                              || (s[2] == '?' && s[3] == '{'))) ||   /* (??{ ... }) */
-                 (s[1] == '*' && (s[2] == '{' )))                    /* (*{ ... })  */
-            ){
+            else if (!PL_lex_casemods
+                     && (    s[2] == '{' /* This should match regcomp.c */
+                         || (s[2] == '?' && s[3] == '{')))
+            {
                 break;
             }
         }
@@ -3757,7 +3633,10 @@ S_scan_const(pTHX_ char *start)
              * (@foo, @::foo, @'foo, @{foo}, @$foo, @+, @-)
              */
         else if (*s == '@' && s[1]) {
-            if (isDIGIT_A(s[1]) || isIDFIRST_lazy_if_safe(s+1, send, UTF)) {
+            if (UTF
+               ? isIDFIRST_utf8_safe(s+1, send)
+               : isWORDCHAR_A(s[1]))
+            {
                 break;
             }
             if (memCHRs(":'{$", s[1]))
@@ -3772,8 +3651,8 @@ S_scan_const(pTHX_ char *start)
                 break;
             if (s + 1 < send && !memCHRs("()| \r\n\t", s[1])) {
                 if (s[1] == '\\') {
-                    ck_warner(packWARN(WARN_AMBIGUOUS),
-                              "Possible unintended interpolation of $\\ in regex");
+                    Perl_ck_warner(aTHX_ packWARN(WARN_AMBIGUOUS),
+                                   "Possible unintended interpolation of $\\ in regex");
                 }
                 break;		/* in regexp, $ might be tail anchor */
             }
@@ -3803,7 +3682,7 @@ S_scan_const(pTHX_ char *start)
                 && !isDIGIT(s[1]))
             {
                 /* diag_listed_as: \%d better written as $%d */
-                ck_warner(packWARN(WARN_SYNTAX), "\\%c better written as $%c", *s, *s);
+                Perl_ck_warner(aTHX_ packWARN(WARN_SYNTAX), "\\%c better written as $%c", *s, *s);
                 s = bslash;
                 *s = '$';
                 break;
@@ -3841,9 +3720,9 @@ S_scan_const(pTHX_ char *start)
             default:
                 {
                     if ((isALPHANUMERIC(*s)))
-                        ck_warner(packWARN(WARN_MISC),
-                                  "Unrecognized escape \\%c passed through",
-                                  *s);
+                        Perl_ck_warner(aTHX_ packWARN(WARN_MISC),
+                                       "Unrecognized escape \\%c passed through",
+                                       *s);
                     /* default action is to copy the quoted character */
                     goto default_action;
                 }
@@ -3862,8 +3741,8 @@ S_scan_const(pTHX_ char *start)
                         && isDIGIT(*s)  /* like \08, \178 */
                         && ckWARN(WARN_MISC))
                     {
-                        warner(packWARN(WARN_MISC), "%s",
-                               form_alien_digit_msg(8, len, s, send, UTF, FALSE));
+                        Perl_warner(aTHX_ packWARN(WARN_MISC), "%s",
+                            form_alien_digit_msg(8, len, s, send, UTF, FALSE));
                     }
                 }
                 goto NUM_ESCAPE_INSERT;
@@ -3963,7 +3842,7 @@ S_scan_const(pTHX_ char *start)
                             d = SvCUR(sv) + SvGROW(sv, needed);
                         }
 
-                        d = (char*) uv_to_utf8_flags((U8*)d, uv,
+                        d = (char*) uvchr_to_utf8_flags((U8*)d, uv,
                                                    (ckWARN(WARN_PORTABLE))
                                                    ? UNICODE_WARN_PERL_EXTENDED
                                                    : 0);
@@ -4123,12 +4002,8 @@ S_scan_const(pTHX_ char *start)
                         }
 
                         /* Add the (Unicode) code point to the output. */
-                        if (OFFUNI_IS_INVARIANT(uv)) {
+                        if (! d_is_utf8 || OFFUNI_IS_INVARIANT(uv)) {
                             *d++ = (char) LATIN1_TO_NATIVE(uv);
-                        }
-                        else if (! d_is_utf8) {
-                            *d++ = (char) LATIN1_TO_NATIVE(uv);
-                            utf8_variant_count++;
                         }
                         else {
                             d = (char*) uvoffuni_to_utf8_flags((U8*)d, uv,
@@ -4140,11 +4015,9 @@ S_scan_const(pTHX_ char *start)
                 }
                 else     /* Here is \N{NAME} but not \N{U+...}. */
                      if (! (res = get_and_check_backslash_N_name_wrapper(s, e)))
-                {   /* Failed.  We used to keep parsing, but error conditions here
-                     * can sometimes result in scope problems, which later manifest
-                     * as the incorrect pad being operated upon. (See GH#16930.)
-                     * Safest to just abort now. */
-                    yyquit();
+                {   /* Failed.  We should die eventually, but for now use a NUL
+                       to keep parsing */
+                    *d++ = '\0';
                 }
                 else {  /* Successfully evaluated the name */
                     STRLEN len;
@@ -4152,9 +4025,9 @@ S_scan_const(pTHX_ char *start)
                     if (PL_lex_inpat) {
 
                         if (! len) { /* The name resolved to an empty string */
-                            const char * const empty_N = "\\N{_}";
-                            Copy(empty_N, d, strlen(empty_N), char);
-                            d += strlen(empty_N);
+                            const char empty_N[] = "\\N{_}";
+                            Copy(empty_N, d, sizeof(empty_N) - 1, char);
+                            d += sizeof(empty_N) - 1;
                         }
                         else {
                             /* In order to not lose information for the regex
@@ -4172,8 +4045,9 @@ S_scan_const(pTHX_ char *start)
                                  * through the string.  Each character takes up
                                  * 2 hex digits plus either a trailing dot or
                                  * the "}" */
-                                const char * const initial_text = "\\N{U+";
-                                const STRLEN initial_len = strlen(initial_text);
+                                const char initial_text[] = "\\N{U+";
+                                const STRLEN initial_len = sizeof(initial_text)
+                                                           - 1;
                                 d = off + SvGROW(sv, off
                                                     + 3 * len
 
@@ -4187,7 +4061,7 @@ S_scan_const(pTHX_ char *start)
                                     char hex_string[4];
                                     int len =
                                         my_snprintf(hex_string,
-                                                  C_ARRAY_LENGTH(hex_string),
+                                                  sizeof(hex_string),
                                                   "%02X.",
 
                                                   /* The regex compiler is
@@ -4195,7 +4069,7 @@ S_scan_const(pTHX_ char *start)
                                                    * native */
                                                   NATIVE_TO_LATIN1(*str));
                                     PERL_MY_SNPRINTF_POST_GUARD(len,
-                                                   C_ARRAY_LENGTH(hex_string));
+                                                           sizeof(hex_string));
                                     Copy(hex_string, d, 3, char);
                                     d += 3;
                                     str++;
@@ -4215,15 +4089,14 @@ S_scan_const(pTHX_ char *start)
                                 char hex_string[2 * UTF8_MAXBYTES + 5];
 
                                 /* Get the first character of the result. */
-                                U32 uv = utf8_to_uv_or_die(
-                                                         (const U8 *) str,
-                                                         (const U8 *) str_end,
-                                                         &char_length);
+                                U32 uv = utf8n_to_uvchr((U8 *) str,
+                                                        len,
+                                                        &char_length,
+                                                        UTF8_ALLOW_ANYUV);
                                 /* Convert first code point to Unicode hex,
                                  * including the boiler plate before it. */
                                 output_length =
-                                    my_snprintf(hex_string,
-                                             C_ARRAY_LENGTH(hex_string),
+                                    my_snprintf(hex_string, sizeof(hex_string),
                                              "\\N{U+%X",
                                              (unsigned int) NATIVE_TO_UNI(uv));
 
@@ -4240,13 +4113,13 @@ S_scan_const(pTHX_ char *start)
                                 * its Unicode code point in hex */
                                 while ((str += char_length) < str_end) {
                                     const STRLEN off = d - SvPVX_const(sv);
-                                    U32 uv = utf8_to_uv_or_die(
-                                                         (const U8 *) str,
-                                                         (const U8 *) str_end,
-                                                         &char_length);
+                                    U32 uv = utf8n_to_uvchr((U8 *) str,
+                                                            str_end - str,
+                                                            &char_length,
+                                                            UTF8_ALLOW_ANYUV);
                                     output_length =
                                         my_snprintf(hex_string,
-                                             C_ARRAY_LENGTH(hex_string),
+                                             sizeof(hex_string),
                                              ".%X",
                                              (unsigned int) NATIVE_TO_UNI(uv));
 
@@ -4271,7 +4144,7 @@ S_scan_const(pTHX_ char *start)
                                        ? UTF8SKIP(str)
                                        : 1U))
                             {
-                                yyerror(form(
+                                yyerror(Perl_form(aTHX_
                                     "%.*s must not be a named sequence"
                                     " in transliteration operator",
                                         /*  +1 to include the "}" */
@@ -4460,7 +4333,7 @@ S_scan_const(pTHX_ char *start)
 
             if (off > SvLEN(sv))
 #endif
-                croak("panic: constant overflowed allocated space,"
+                Perl_croak(aTHX_ "panic: constant overflowed allocated space,"
                         " %" UVuf " >= %" UVuf, (UV)off, (UV)SvLEN(sv));
 
             /* Whew!  Here we don't have room for the terminating NUL, but
@@ -4482,7 +4355,9 @@ S_scan_const(pTHX_ char *start)
     }
 
     /* shrink the sv if we allocated more than we used */
-    SvPV_shrink_to_cur(sv);
+    if (SvCUR(sv) + 5 < SvLEN(sv)) {
+        SvPV_shrink_to_cur(sv);
+    }
 
     /* return the substring (via pl_yylval) only if we parsed anything */
     if (s > start) {
@@ -4523,33 +4398,6 @@ S_scan_const(pTHX_ char *start)
     return s;
 }
 
-static bool
-S_is_existing_identifier(pTHX_ char *s, Size_t len, char sigil, bool is_utf8)
-{
-    PERL_ARGS_ASSERT_IS_EXISTING_IDENTIFIER;
-
-    /* This returns a boolean indicating if a string represents an identifier
-     * known to the program.  'sigil' is the character indicating the type of
-     * the identifier to look for. (though '%' is currently not specially
-     * handled.) The string from 's + 1' to (s + len) is looked at.  s[0] is
-     * ignored, but must exist; the function overwrites it temporarily,
-     * restoring it before returning */
-
-    char save_sigil = s[0];
-    s[0] = sigil;
-    PADOFFSET slot = pad_findmy_pvn(s, len, 0);
-    s[0] = save_sigil;
-
-    return   slot != NOT_IN_PAD
-          || gv_fetchpvn_flags(s + 1, len - 1,
-                             (is_utf8) ? SVf_UTF8 : 0,
-                             (sigil == '@')
-                              ? SVt_PVAV
-                              : (sigil == '&')
-                                 ? SVt_PVCV
-                                 : SVt_PV);
-}
-
 /* S_intuit_more
  * Returns TRUE if there's more to the expression (e.g., a subscript),
  * FALSE otherwise.
@@ -4564,7 +4412,7 @@ S_is_existing_identifier(pTHX_ char *s, Size_t len, char sigil, bool is_utf8)
  *   {4,5} (any digits around the comma) returns FALSE
  * if we're in a pattern and the first char is a [
  *   [] returns FALSE
- *   [SOMETHING] has a funky heuristic to decide whether it's a
+ *   [SOMETHING] has a funky algorithm to decide whether it's a
  *      character class or not.  It has to deal with things like
  *      /$foo[-3]/ and /$foo[$bar]/ as well as /$foo[$\d]+/
  * anything else returns TRUE
@@ -4572,681 +4420,141 @@ S_is_existing_identifier(pTHX_ char *s, Size_t len, char sigil, bool is_utf8)
 
 /* This is the one truly awful dwimmer necessary to conflate C and sed. */
 
-static int
-S_intuit_more(pTHX_ char *s, char *e,
-              U8 caller_context,    /* Who's calling us? basically an enum */
-              char * caller_s,      /* If non-NULL, the name of the identifier
-                                       that resulted in this call */
-              Size_t caller_length) /* And the length of that name */
+STATIC int
+S_intuit_more(pTHX_ char *s, char *e)
 {
     PERL_ARGS_ASSERT_INTUIT_MORE;
 
-    /* This function has been mostly untouched for a long time, due to its
-     * 'scariness', and lack of comments.  khw has gone through and done some
-     * cleanup, while finding various instances of problematic behavior.
-     * Rather than change this base-level function immediately, khw has added
-     * commentary to those areas.
-     *
-     * khw: $0 in square brackets is never going to mean the expansion of $0.
-     * How could that help in calculating a subscript?  And one would never
-     * want to match any one of the characters in this call to the program.
-     * No, $0 is going to want to mean this a charclass that matches dollar
-     * and digit0.  But, code outside this function chooses the value of the
-     * variable $0.  I think this should be special cased. */
-
-    /* If recursed within brackets, there is more to the expression */
     if (PL_lex_brackets)
         return TRUE;
-
-    if (e <= s) {
-        return false;
-    }
-
-    /* If begins with '->' ... */
-    if (s[0] == '-' && s[1] == '>') {
-
-        /* '->[' and '->{' imply more to the expression */
-        if (s[2] == '[' || s[2] == '{') {
-            return TRUE;
-        }
-
-        /* Any post deref construct implies more to the expression */
-        if (   FEATURE_POSTDEREF_QQ_IS_ENABLED
-            && (   (s[2] == '$' && (    s[3] == '*'
-                                    || (s[3] == '#' && s[4] == '*')))
-                || (s[2] == '@' && memCHRs("*[{", s[3])) ))
-        {
-            return TRUE;
-        }
-    }
-
-    if (s[0] != '{' && s[0] != '[')
+    if (*s == '-' && s[1] == '>' && (s[2] == '[' || s[2] == '{'))
+        return TRUE;
+    if (*s == '-' && s[1] == '>'
+     && FEATURE_POSTDEREF_QQ_IS_ENABLED
+     && ( (s[2] == '$' && (s[3] == '*' || (s[3] == '#' && s[4] == '*')))
+        ||(s[2] == '@' && memCHRs("*[{",s[3])) ))
+        return TRUE;
+    if (*s != '{' && *s != '[')
         return FALSE;
-
-    /* quit immediately from any errors from now on */
     PL_parser->sub_no_recover = TRUE;
-
-    /* Here is '{' or '['.  Outside patterns, they're always subscripts */
     if (!PL_lex_inpat)
         return TRUE;
 
-    /* In a pattern, so maybe we have {n,m}, in which case, there isn't more to
-     * the expression.
-     *
-     * khw: This assumes that anything matching regcurly is a character class.
-     * The syntax of regcurly has been loosened since this function was
-     * written, and regcurly never required a comma, as in {0}.  Probably it is
-     * ok as-is */
-    if (s[0] == '{') {
-        return ! regcurly(s, e, NULL);
+    /* In a pattern, so maybe we have {n,m}. */
+    if (*s == '{') {
+        if (regcurly(s, e, NULL)) {
+            return FALSE;
+        }
+        return TRUE;
     }
 
-    /* Here is '[': maybe we have a character class.  Examine the guts */
+    /* On the other hand, maybe we have a character class */
+
     s++;
-
-    /* '^' implies a character class; An empty '[]' isn't legal, and it means
-     * there isn't more to come */
-    if (s[0] == ']' || s[0] == '^')
+    if (*s == ']' || *s == '^')
         return FALSE;
+    else {
+        /* this is terrifying, and it works */
+        int weight;
+        char seen[256];
+        const char * const send = (char *) memchr(s, ']', e - s);
+        unsigned char un_char, last_un_char;
+        char tmpbuf[sizeof PL_tokenbuf * 4];
 
-    bool under_strict_vars = PL_hints & HINT_STRICT_VARS;
+        if (!send)		/* has to be an expression */
+            return TRUE;
+        weight = 2;		/* let's weigh the evidence */
 
-    /* If the input is of the form '$foo[...', and there is a $foo scalar and
-     * no @foo array, then '...' is more likely to be a character class.
-     * (Under 'strict vars', we know at compile time all the accessible
-     * variables, so in that case it MUST be a character class.)  If the
-     * situation is reversed, it is more likely to be (or must be) a
-     * subscript.  */
-    if (   caller_context == FROM_DOLLAR
-        || (caller_context == FROM_INTERDEPENDMAYBE && caller_s[0] == '$'))
-    {
-        assert (caller_s);
-
-        /* See if there is a known scalar for the input identifier */
-        bool has_scalar = is_existing_identifier(caller_s, caller_length,
-                                                 '$', UTF);
-
-        /* Repeat to see if there is a known array of the given name */
-        bool has_array = is_existing_identifier(caller_s, caller_length,
-                                                '@', UTF);
-
-        unsigned int count = has_scalar + has_array;
-
-        /* Under strict, we need some variable to be declared. */
-        if (under_strict_vars) {
-
-            /* If none are, is an error.  Return false to stop useless further
-             * parsing. */
-            if (count == 0) {
-                return false;
+        if (*s == '$')
+            weight -= 3;
+        else if (isDIGIT(*s)) {
+            if (s[1] != ']') {
+                if (isDIGIT(s[1]) && s[2] == ']')
+                    weight -= 10;
             }
-
-            /* When just one variable is declared, the construct has to match
-             * what the variable is.  If it is an array, this must be a
-             * subscript which needs further processing; otherwise it is a
-             * character class needing nothing further. */
-            if (count == 1) {
-                return has_array;
-            }
-
-            /* Here have both an array and a scalar with the same name.  Drop
-             * down to use the heuristics to try to intuit which is meant */
+            else
+                weight -= 100;
         }
-     /* else {
-            // Here, there could be undeclared variables.  But khw believes if
-            // one is known to exist but not the other, it is more likely that
-            // the other doesn't exist, so we can factor this in to the
-            // heuristics below
-        }
-      */
-    }
-
-    /* Below here, the heuristics start.  One idea from alh is, given 'use
-     * 5.45.x', that for all digits, that if we have to resort to heuristics,
-     * we instead raise an error with an explanation of how to make it
-     * unambiguous: ${foo}[123] */
-
-    /* If the construct consists entirely of one or two digits, call it a
-     * subscript.
-     *
-     * khw: A string of digits beginning with 0 would be considered octal.  If
-     * that string contains 8 or 9, it has to be a character class.  And if
-     * it's exactly two digits long, it would would be very unlikely for
-     * someone to use octal to spell a number from 1-7, so would be a
-     * character class */
-    if (isDIGIT(s[0]) && (   (e - s >= 2 &&                  s[1] == ']')
-                          || (e - s >= 3 && isDIGIT(s[1]) && s[2] == ']')))
-    {
-        return true;
-    }
-
-    /* this is terrifying, and it mostly works.  See GH #16478.
-     *
-     * khw: That ticket shows that the heuristics here get things wrong.  That
-     * most of the weights are divisible by 5 indicates that not a lot of
-     * tuning was done, and that the values are fairly arbitrary.  Especially
-     * problematic are when all characters in the construct are numeric.  We
-     * have [89] always resolving to a subscript, though that could well be a
-     * character class that is related to finding non-octals.  And [100] is a
-     * character class when it could well be a subscript. */
-
-    int weight;
-
-    if (s[0] == '$') {  /* First char is dollar; lean very slightly to it
-                           being a subscript */
-        weight = -1;
-    }
-    else {              /* Otherwise, lean a little more towards it being a
-                           character class. */
-        weight = 2;
-    }
-
-    /* Unsigned version of current character */
-    U8 un_char = 0;
-
-    /* Keep track of how many multiple occurrences of the same character there
-     * are */
-    char seen[256];
-    Zero(seen, 256, char);
-
-    /* Examine each character in the construct */
-    /* That this knows nothing of UTF-8 can lead to opposite results if the
-     * text is encoded in UTF-8 or not; another relic of the Unicode Bug.
-     * Suppose a string consists of various un-repeated code points between
-     * 0x128 and 0x255.  When encoded in UTF-8 their start bytes will all be
-     * \xC2 or \xC3.  The heuristics below will count those as repeated bytes,
-     * and thus lean more towards this being a character class than when not
-     * in UTF-8. */
-    const char * start = s;
-    while (s < e) {
-        U8 prev_un_char = un_char;
-        un_char = (U8) s[0];
-        switch (s[0]) {
-
-          case ']':     /* Terminates the construct */
-
-            /* khw: This has the bug that it could be inside a \Q, so
-             * shouldn't actually terminate the construct.
-             *
-             * People on #irc have suggested things that I think boil
-             * down to: under 'use 5.45.x', output a warning like existing
-             * warnings for similar situations "Ambiguous use of [], resolved
-             * as ..."  Perhaps suppress the message if all (or maybe almost
-             * all) the evidence points to the same outcome.  This would
-             * involve two weight variables */
-            return (weight < 0);
-
-          case '@':
-          case '&':
-          case '$':
-           {
-
-            /* Each additional occurrence of one of these three strongly
-             * indicates it is a subscript */
-            weight -= seen[un_char] * 10;
-
-            /* Following one of these sigils, we look to see if there is an
-             * identifier already found in the program by that name.  If so,
-             * strongly suspect this isn't a character class
-             *
-             * khw:  But under 'strict' if the identifier doesn't exist, it
-             * has to be a charclass
-             *
-             * khw: [...$0...] is never going to mean the name of the program;
-             * it's always going to be a charclass.  $1 could mean either, but
-             * as the number increases, the more likely to be a charclass, as
-             * the chance of there being a pattern with that many capture
-             * groups goes rapidly down.
-             *
-             * khw: $z-a is definitely a subscript
-             */
-
-            /* Place the sigil in tmpbuf[0], hence the identifier starts in
-             * tmpbuf[1] */
-            char tmpbuf[ C_ARRAY_LENGTH(PL_tokenbuf) + 1 ];
-            tmpbuf[0] = s[0];
-
-            /* scan_ident returns NULL if the input looks like an identifier
-             * that is illegal, e.g., it is too long or is like $001. */
-            char * s_after_ident = scan_ident(s, tmpbuf + 1,
-                                              C_ARRAY_END(tmpbuf),
-                                              CHECK_ONLY);
-            if (s_after_ident == NULL) {
-
-                /* An illegal identifier means this can't be a subscript;
-                 * it's an error or it could be a charclass */
-                return false;
-            }
-
-            /* Here, is a syntactically valid identifier */
-            Size_t len = strlen(tmpbuf + 1);
-
-            /* If it doesn't look like an identifier at all, scan_ident will
-             * set tmpbuf[1] to NUL.  This is either an error or a character
-             * class. */
-            if (len == 0) {
-                return false;
-            }
-
-            /* If there is extra stuff in the source, like braces, it means
-             * this is almost definitely intended to be an identifier */
-            const bool is_embraced = memchr(s, '{', s_after_ident - s);
-
-            const bool is_multichar = len > 1;
-
-            /* Numeric identifier names are special */
-            if (isDIGIT_A(tmpbuf[1+0])) {
-
-                /* &41 and &6b are illegal subroutine names so is an error or
-                 * a charclass */
-                if (tmpbuf[0] == '&') {
-                    return false;
+        Zero(seen,256,char);
+        un_char = 255;
+        for (; s < send; s++) {
+            last_un_char = un_char;
+            un_char = (unsigned char)*s;
+            switch (*s) {
+            case '@':
+            case '&':
+            case '$':
+                weight -= seen[un_char] * 10;
+                if (isWORDCHAR_lazy_if_safe(s+1, PL_bufend, UTF)) {
+                    int len;
+                    scan_ident(s, tmpbuf, sizeof tmpbuf, FALSE);
+                    len = (int)strlen(tmpbuf);
+                    if (len > 1 && gv_fetchpvn_flags(tmpbuf, len,
+                                                    UTF ? SVf_UTF8 : 0, SVt_PV))
+                        weight -= 100;
+                    else
+                        weight -= 10;
                 }
-
-                /* scan_ident will stop at the first non-digit, which is
-                 * pointed to by 's_after_indent'.  If that is a \w, we would
-                 * have something like $456x, which is an illegal identifer,
-                 * so is an error or a charclass */
-                if ( ! is_embraced
-                    && isWORDCHAR_lazy_if_safe(s_after_ident,
-                                               PL_bufend, UTF))
+                else if (*s == '$'
+                         && s[1]
+                         && memCHRs("[#!%*<>()-=",s[1]))
                 {
-                    return false;
+                    if (/*{*/ memCHRs("])} =",s[2]))
+                        weight -= 10;
+                    else
+                        weight -= 1;
                 }
-
-                /* We don't get here if this potential identifier starts with
-                 * leading zeros, due to the logic in scan_ident. */
-                assert(len == 1 || tmpbuf[1+0] != '0');
-
-                /* The chances are vanishingly small that someone is going to
-                 * want [$0] to expand to the program's name in a character
-                 * class -- this would mean to match on any character in the
-                 * its file path.  But, what would the program's name be doing
-                 * as part of a subscript either?  The only likely scenario is
-                 * that this is meant to be a charclass matching either '$' or
-                 * '0'.  */
-                if (tmpbuf[1+0] == '0') {
-                    return false;
+                break;
+            case '\\':
+                un_char = 254;
+                if (s[1]) {
+                    if (memCHRs("wds]",s[1]))
+                        weight += 100;
+                    else if (seen[(U8)'\''] || seen[(U8)'"'])
+                        weight += 1;
+                    else if (memCHRs("rnftbxcav",s[1]))
+                        weight += 40;
+                    else if (isDIGIT(s[1])) {
+                        weight += 40;
+                        while (s[1] && isDIGIT(s[1]))
+                            s++;
+                    }
                 }
-
-                /* Here it is either something like $1 which is supposed to
-                 * match either dollar or 1, or it is supposed to expand to
-                 * what is in $1 left over from a capturing group from the
-                 * previous pattern match.  In the latter case, it could be
-                 * either a part of wanting to calculate a subscript, or to
-                 * use as the contents of as part of the character class.
-                 * Larger (unembraced) numbers are much less likely to have
-                 * had capturing groups, so they lean more towards a
-                 * charclass.  weight 100 is what this function has
-                 * traditionally used for len>1; khw thinks there is no bias
-                 * one way or the other for length 1 ones; but has chosen 100
-                 * for embraced identifiers
-                 *
-                 * XXX long enough identifiers could probably return false
-                 * immediately here, rather than using weights. */
-                if (is_embraced || is_multichar) {
-                    weight -= 100;
-                }
-            }   /* Below is not a digit */
-            else if (   tmpbuf[0] == '$'
-                     && len == 1    /* 'len' doesn't include the sigil */
-                     && memCHRs("!\"%&'()*+,-./:;<=>?@[\\]^_`|~$",
-                                tmpbuf[1+0]))
-            {
-                /* Here we have what could be a punctuation variable.  (Note
-                 * '[' is deprecated, but unlikely to ever be removed.)  If
-                 * the next character after it is a closing bracket, it makes
-                 * it quite likely to be that, and hence a subscript.  If it
-                 * is something else, more mildly a subscript */
-                if (/*{*/ memCHRs("])} =", tmpbuf[1+1]))
-                    weight -= 10;
                 else
-                    weight -= 1;
-            }
-            else if (isWORDCHAR_lazy_if_safe(tmpbuf + 1, tmpbuf + 1 + len,
-                                             UTF))
-            {
-
-                /* See if there is a known identifier of the given kind.  For
-                 * arrays, this might also be a reference to one of its
-                 * elements.   XXX Maybe the latter should require a following
-                 * '[' or '->[' */
-                const bool is_known =
-                       is_existing_identifier(tmpbuf, len + 1, tmpbuf[0], UTF)
-                   || (   tmpbuf[0] == '$'
-                       && is_existing_identifier(tmpbuf, len + 1, '@', UTF));
-
-                /* Under strict, an unknown variable means an error or a
-                 * character class */
-                if (under_strict_vars && ! is_known) {
-                    return false;
+                    weight += 100;
+                break;
+            case '-':
+                if (s[1] == '\\')
+                    weight += 50;
+                if (memCHRs("aA01! ",last_un_char))
+                    weight += 30;
+                if (memCHRs("zZ79~",s[1]))
+                    weight += 30;
+                if (last_un_char == 255 && (isDIGIT(s[1]) || s[1] == '$'))
+                    weight -= 5;	/* cope with negative subscript */
+                break;
+            default:
+                if (!isWORDCHAR(last_un_char)
+                    && !(last_un_char == '$' || last_un_char == '@'
+                         || last_un_char == '&')
+                    && isALPHA(*s) && s[1] && isALPHA(s[1])) {
+                    char *d = s;
+                    while (isALPHA(*s))
+                        s++;
+                    if (keyword(d, s - d, 0))
+                        weight -= 150;
                 }
-
-                /* Look at all possible combinations of the conditions.
-                 *
-                 * This code takes the stance that it could easily be
-                 * coincidence that a single character name coincides with a
-                 * known identifier.  But much less so for two or more
-                 * characters. */
-
-#               define embraced    1 << 0
-#               define unembraced  0
-#               define unknown     0
-#               define known       1 << 1
-#               define len1        0
-#               define multi       1 << 2
-
-                const unsigned switch_on = (is_embraced << 0)
-                                         | (is_known << 1)
-                                         | (is_multichar << 2);
-                switch (switch_on) {
-                  case len1 | unknown | unembraced:
-                    /* We don't infer anything for something like [...$n...]
-                     * where n is not a known identifier.
-                     *
-                     * khw: Our test suite contains several constructs like
-                     * [$A-Z].  I would argue that if the next character is a
-                     * '-' followed by an alpha, that would make it much more
-                     * likely to be a charclass.  It would only make sense to
-                     * be an expression if that alpha string is a bareword
-                     * with meaning; something like [$A-ord] */
-                    break;
-
-                  case len1 | unknown | embraced:
-
-                    /* Bias something like [...${n}...] slightly towards n
-                     * meaning an identifier, even though n isn't known to be
-                     * one. */
-                    weight -= 5;
-                    break;
-
-                  case len1 | known | unembraced:
-
-                    /* Bias something like [...$n...] where n is a known
-                     * identifier, slightly towards n meaning an identifier */
-                    weight -= 10;
-                    break;
-
-                  case len1 | known | embraced:
-
-                    /* Bias something like [...${n}...] where n is a known
-                     * identifier, fairly strongly towards n meaning an
-                     * identifier */
-                    weight -= 50;
-                    break;
-
-                  case multi | unknown | unembraced:
-
-                    /* We don't infer anything for something like [...$ab...]
-                     * where ab is not a known identifier. */
-                    break;
-
-                  case multi | unknown | embraced:
-
-                    /* Bias something like [...${ab}...] where there is no
-                     * known identifier named ab, slightly towards ab meaning
-                     * an identifier */
-                    weight -= 10;
-                    break;
-
-                  case multi | known | unembraced:
-
-                    /* Bias something like [...$ab...] where ab is a known
-                     * identifier, strongly towards ab meaning an identifier.
-                     * */
-                    /* khw: Below we keep track of repeated characters;  People
-                     * rarely say qr/[aba]/, as the second a is pointless.
-                     * (Some do it though as a mnemonic that is meaningful to
-                     * them.)  But generally, repeated characters make things
-                     * more likely to be a charclass.  But here, this an
-                     * identifier so likely a subscript.  Its spelling should
-                     * be irrelevant to the repeated characters test.  So, we
-                     * should advance past it.  Suppose it is a hash element,
-                     * like $subscripts{$which}.  We should advance past the
-                     * braces and key */
-                    weight -= 100;
-                    break;
-
-                  case multi | known | embraced:
-
-                    /* Bias something like [...${ab}...] where ab is a known
-                     * identifier, strongly towards ab meaning an identifier.
-                     * */
-                    weight -= 100;
-                    break;
-
-                  default:
-                    croak("panic: Unexpected case %x in switch in"
-                          " %s, line %" LINE_Tf,
-                          switch_on, __FILE__, (line_t) __LINE__);
-                }
-
-#               undef embraced
-#               undef unembraced
-#               undef unknown
-#               undef known
-#               undef len1
-#               undef multi
-
-            }
-         /* else {  We don't weight any other case }*/
-
-            break;
-           }
-
-          /* khw:  [:blank:] strongly indicates a charclass */
-          /* khw: Z-A definitely subscript
-           *      Z-Z likely subscript
-           *      "x - z" with blanks very likely subscript
-           *      \N without { must be subscript
-           *      \R must be subscript
-           *      \? must be subscript for things like \d, but not \a.
-           */
-
-          case '\\':
-
-            if (s[1] == '\\') {
-                /* Escaped backslash is treated as a single literal */
-                s++;
+                if (un_char == last_un_char + 1)
+                    weight += 5;
+                weight -= seen[un_char];
                 break;
             }
+            seen[un_char]++;
+        }
+        if (weight >= 0)	/* probably a character class */
+            return FALSE;
+    }
 
-            if (s[1] == '\0') {
-                /* \ followed by NUL strongly indicates character class */
-                weight += 100;
-                break;
-            }
-
-            if (s[1] == ']') {
-                /* The intent of the code was to do this:
-                 *      weight += 100;  // ] strongly charclass
-                 * But, due to a bug in setting up the loop terminating
-                 * condition, a ']' would never occur.  That bug was fixed so
-                 * late in the development cycle that we didn't want to
-                 * possibly break anything, so this is commented out to retain
-                 * previous (unintended) behavior */
-                break;
-            }
-
-            if (memCHRs("wds", s[1])) {
-                weight += 100;  /* \w \d \s => strongly charclass */
-                /* khw:
-                 * Should \W \D \S have the same weights as \w \d \s or should
-                 * all or some be in the abcfnrtvx below?  Why not \h etc as
-                 * well? \v is below, adding 40; \h should add at least that
-                 * much */
-                break;
-            }
-
-            if (seen[(U8)'\''] || seen[(U8)'"']) {
-                weight += 1;
-                /* khw: This is problematic.  Enough so, that I misread it,
-                 * and added a wrong comment about what it does in
-                 * 57ae1f3a8e669082e3d5ec6a8cdffbdc39d87bee.  Note that it
-                 * doesn't look at the current character.  What it actually
-                 * does is: if any quote has been seen in the parse, don't do
-                 * the rest of the else's below, but for every subsequent
-                 * backslashed character encountered (except \0 \w \s \d),
-                 * increment the weight to lean a bit more towards being a
-                 * charclass.  That means that every backslash sequence
-                 * following the first occurrence of a quote increments the
-                 * weight regardless of what the sequence is.  Again, \0 \w \d
-                 * and \s are not controlled by this else, so they change the
-                 * weight by a lot more.  But what makes them so special that
-                 * they aren't subject to this.  Any why does having a quote
-                 * change the behavior from then on.  And why only backslashed
-                 * sequences get this treatment?  This code has been unchanged
-                 * since this function was added in 1993.  I don't get it.
-                 * Instead, it does seem to me that it is especially unlikely
-                 * to repeat a quote in a charclass, but that having just a
-                 * single quote is indicative of a charclass, and having pairs
-                 * of quotes is indicative of a subscript.  Similarly for
-                 * things that could indicate nesting of braces or parens. */
-                break;
-            }
-
-            if (memCHRs("abcfnrtvx", s[1])) {
-                weight += 40;   /* \n, etc => charclass */
-                    /* This is missing \e; could use isMNEMONIC_CNTRL; others
-                     * are missing from perlrebackslash */
-                break;
-            }
-
-            if (isDIGIT(s[1])) {
-                weight += 40;   /* \123 => charclass */
-                while (s < e - 1 && isDIGIT(s[1]))
-                    s++;
-            }
-
-            /* khw: There are lots more possible escape sequences.  Some, like
-             * \A,\z have no special meaning to charclasses, so might indicate
-             * a subscript, but I don't know what they would be doing there
-             * either.  Some have been added to the language after this code
-             * was written, but no one thought to, or could wade through this
-             * function, to add them.  Things like \p{} for properties, \N and
-             * \N{}, for example.
-             *
-             * It's problematic that \a is treated as plain 'a' for purposes
-             * of the 'seen' array.  Whatever is matched by these backslashed
-             * sequences should not be added to 'seen'.  That includes the
-             * backslash. */
-            break;
-
-          case '-':
-            /* If it is something like '-\', it is more likely to be a
-             * character class.
-             *
-             * khw: The rest of the conditionals in this 'case' really should
-             * be subject to an 'else' of this condition */
-            if (s[1] == '\\')
-                weight += 50;
-
-            /* If it is something like 'a-' or '0-', it is more likely to be a
-             * character class. '!' is the first ASCII graphic, so '!-' would
-             * be the start of a range of graphics. */
-            if (s > start && memCHRs("aA01! ", prev_un_char))
-                weight += 30;
-
-            /* If it is something like '-Z' or '-7' (for octal) or '-9' it is
-             * more likely to be a character class. '~' is the final ASCII
-             * graphic, so '-~' would be the end of a range of graphics.
-             *
-             * khw: Having [-z] really doesn't imply what the comments above
-             * indicate, so this should only be tested when s > start */
-            if (memCHRs("zZ79~", s[1]))
-                weight += 30;
-
-            /* If it is something like -1 or -$foo, it is more likely to be
-             * a subscript.  */
-            if (s == start && (isDIGIT(s[1]) || s[1] == '$')) {
-                weight -= 5;	/* cope with negative subscript */
-            }
-            break;
-
-          default:
-            if (  (s == start || (  ! isWORDCHAR(prev_un_char)
-                                  &&  prev_un_char != '$'
-                                  &&  prev_un_char != '@'
-                                  &&  prev_un_char != '&'))
-                && isALPHA(s[0])
-                && isALPHA(s[1]))
-            {
-                /* Here it's \W (that isn't [$@&] ) followed immediately by two
-                 * alphas in a row.  Accumulate all the consecutive alphas.
-                 *
-                 * khw: The code below was changed in 2015 by
-                 * 56f81afc0f2d331537f38e6f12b86a850187cb8a to solve a
-                 * buffer overrun.  Prior to that commit, the code copied all
-                 * the consecutive alphas to a temporary.  The problem was
-                 * that temporary's size could be exceeded, and the temporary
-                 * wasn't even needed (at least by 2015).  The called
-                 * keyword() function doesn't need a copy.  It takes a pointer
-                 * to the first character and a length, hence it can operate
-                 * on the original source text.  It is intended to catch cases
-                 * like $a[ord].  If it does match a keyword, we don't want
-                 * the spelling of that keyword to affect the seen[] array.
-                 * But if it isn't a keyword we do want to fall back to the
-                 * normal behavior.  And the 2015 commit removed that.  It
-                 * absorbs every bareword regardless, defeating the intent of
-                 * the algorithm implementing the heuristics.  That not many
-                 * bugs have surfaced since indicates this whole thing doesn't
-                 * get applied very much */
-                char *d = s;
-                while (s < e - 1 && isALPHA(s[1]))
-                    s++;
-
-                /* If those alphas spell a keyword, it's almost certainly not a
-                 * character class */
-                if (keyword(d, s + 1 - d, 0))
-                    weight -= 150;
-
-                /* khw: Barewords could also be subroutine calls, and these
-                 * would also indicate a subscript.  Like [green] where
-                 * 'green' has been declared, for example, in 'use constant'
-                 * Or maybe it should just call intuit_method() which checks
-                 * for keyword, subs, and methods.
-                 * */
-            }
-
-            /* Consecutive chars like [...12...] and [...ab...] are presumed
-             * more likely to be character classes */
-            if (    s > start
-                && (   NATIVE_TO_LATIN1(un_char)
-                    == NATIVE_TO_LATIN1(prev_un_char) + 1))
-            {
-                weight += 5;
-            }
-
-            /* But repeating a character inside a character class does nothing,
-             * like [aba], so less likely that someone makes such a class, more
-             * likely that it is a subscript; the more repeats, the less
-             * likely.
-             *
-             * khw: I think this changes the weight too rapidly.  Each time
-             * through the loop compounds the previous times.  Instead, it
-             * would be better to have a separate loop after all the rest that
-             * changes the weight once based on how many times each character
-             * gets repeated */
-            weight -= seen[un_char];
-            break;
-        }   /* End of switch */
-
-        /* khw: 'seen' is declared as a char.  This ++ can cause it to wrap.
-         * This gives different results with compilers for which a plain 'char'
-         * is actually unsigned, versus those where it is signed.  The C99
-         * standard allows a compiler to raise a signal when a 'signed' char
-         * is incremented outside its permissible range.  I think 'seen'
-         * should be instead declared an unsigned, and a conditional added
-         * to prevent wrapping.
-         *
-         * And I believe that extra backslashes are different from other
-         * repeated characters.  There may be others, like I have mentioned
-         * quotes and paired delimiters  */
-        seen[un_char]++;
-        s++;
-    }   /* End of loop through each character of the construct */
-
-    /* No terminating ']', has to be an expression */
     return TRUE;
 }
 
@@ -5271,16 +4579,11 @@ S_intuit_more(pTHX_ char *s, char *e,
  *   =>
  */
 
-static int
+STATIC int
 S_intuit_method(pTHX_ char *start, SV *ioname, CV *cv)
 {
-    PERL_ARGS_ASSERT_INTUIT_METHOD;
-
-    if (!FEATURE_INDIRECT_IS_ENABLED)
-        return 0;
-
     char *s = start + (*start == '$');
-    char tmpbuf[C_ARRAY_LENGTH(PL_tokenbuf)];
+    char tmpbuf[sizeof PL_tokenbuf];
     STRLEN len;
     GV* indirgv;
         /* Mustn't actually add anything to a symbol table.
@@ -5289,6 +4592,11 @@ S_intuit_method(pTHX_ char *start, SV *ioname, CV *cv)
            blown PVGVs with attached PVCV.  */
     GV * const gv =
         ioname ? gv_fetchsv(ioname, GV_NOADD_NOINIT, SVt_PVCV) : NULL;
+
+    PERL_ARGS_ASSERT_INTUIT_METHOD;
+
+    if (!FEATURE_INDIRECT_IS_ENABLED)
+        return 0;
 
     if (gv && SvTYPE(gv) == SVt_PVGV && GvIO(gv))
             return 0;
@@ -5315,7 +4623,7 @@ S_intuit_method(pTHX_ char *start, SV *ioname, CV *cv)
         return *s == '(' ? METHCALL : METHCALL0;
     }
 
-    s = scan_word(s, tmpbuf, C_ARRAY_LENGTH(tmpbuf), TRUE, &len);
+    s = scan_word(s, tmpbuf, sizeof tmpbuf, TRUE, &len);
     /* start is the beginning of the possible filehandle/object,
      * and s is the end of it
      * tmpbuf is a copy of it (but with single quotes as double colons)
@@ -5368,45 +4676,9 @@ S_intuit_method(pTHX_ char *start, SV *ioname, CV *cv)
  * private use must be set using malloc'd pointers.
  */
 
-/*
-=for apidoc_section $filters
-=for apidoc filter_add
-
-Adds a new source code filter function. The return value is one of:
-
-=over
-
-=item *
-
-A pointer to C<datasv> (if passed as the second argument)
-
-=item *
-
-A new C<datasv> (if C<NULL> was passed as the second argument)
-
-=item *
-
-C<NULL> (no parser state exists or C<NULL> passed as the filter)
-
-=back
-
-Only valid during compilation: no filter can be added when the
-interpreter has reached the execution phase, except when the
-compilation phase is re-entered (such as for a string eval).
-
-Callers I<should> check the return value; if C<NULL>, then any
-C<datasv> passed as the second argument will be unmodified. It
-will not have been upgraded to a C<PVIO> and will not have been
-initialized.
-
-=cut
-*/
-
 SV *
 Perl_filter_add(pTHX_ filter_t funcp, SV *datasv)
 {
-    PERL_ARGS_ASSERT_FILTER_ADD;
-
     if (!funcp)
         return NULL;
 
@@ -5414,7 +4686,7 @@ Perl_filter_add(pTHX_ filter_t funcp, SV *datasv)
         return NULL;
 
     if (PL_parser->lex_flags & LEX_IGNORE_UTF8_HINTS)
-        croak("Source filters apply only to byte streams");
+        Perl_croak(aTHX_ "Source filters apply only to byte streams");
 
     if (!PL_rsfp_filters)
         PL_rsfp_filters = newAV();
@@ -5474,10 +4746,7 @@ Perl_filter_add(pTHX_ filter_t funcp, SV *datasv)
 =for apidoc_section $filters
 =for apidoc filter_del
 
-Delete most recently added instance of the filter function argument.
-
-Only valid during compilation: the function immediately returns
-without doing anything if there is no valid parser state.
+Delete most recently added instance of the filter function argument
 
 =cut
 */
@@ -5485,9 +4754,9 @@ without doing anything if there is no valid parser state.
 void
 Perl_filter_del(pTHX_ filter_t funcp)
 {
-    PERL_ARGS_ASSERT_FILTER_DEL;
-
     SV *datasv;
+
+    PERL_ARGS_ASSERT_FILTER_DEL;
 
 #ifdef DEBUGGING
     DEBUG_P(PerlIO_printf(Perl_debug_log, "filter_del func %p",
@@ -5498,36 +4767,20 @@ Perl_filter_del(pTHX_ filter_t funcp)
     /* if filter is on top of stack (usual case) just pop it off */
     datasv = FILTER_DATA(AvFILLp(PL_rsfp_filters));
     if (IoANY(datasv) == FPTR2DPTR(void *, funcp)) {
-        SvREFCNT_dec(av_pop(PL_rsfp_filters));
+        sv_free(av_pop(PL_rsfp_filters));
 
         return;
     }
     /* we need to search for the correct entry and clear it	*/
-    die("filter_del can only delete in reverse order (currently)");
+    Perl_die(aTHX_ "filter_del can only delete in reverse order (currently)");
 }
 
 
 /* Invoke the idxth filter function for the current rsfp.	 */
 /* maxlen 0 = read one text line */
-
-/*
-=for apidoc_section $filters
-=for apidoc filter_read
-
-Invokes the filter function identified by index I<idx>.
-
-Only valid during compilation: the function immediately returns -1
-without doing anything if there is no valid parser state or no filters
-installed.
-
-=cut
-*/
-
 I32
 Perl_filter_read(pTHX_ int idx, SV *buf_sv, int maxlen)
 {
-    PERL_ARGS_ASSERT_FILTER_READ;
-
     filter_t funcp;
     I32 ret;
     SV *datasv = NULL;
@@ -5535,6 +4788,8 @@ Perl_filter_read(pTHX_ int idx, SV *buf_sv, int maxlen)
        Not sure if we want to change the API, but if not we should sanity
        check the value here.  */
     unsigned int correct_length = maxlen < 0 ?  PERL_INT_MAX : maxlen;
+
+    PERL_ARGS_ASSERT_FILTER_READ;
 
     if (!PL_parser || !PL_rsfp_filters)
         return -1;
@@ -5612,41 +4867,21 @@ Perl_filter_read(pTHX_ int idx, SV *buf_sv, int maxlen)
     /* Return: <0:error, =0:eof, >0:not eof 		*/
     ENTER;
     save_scalar(PL_errgv);
-
-    /* although this calls out to a random C function, there's a good
-     * chance that that function will call back into perl (e.g. using
-     * Filter::Util::Call). So downgrade the stack to
-     * non-reference-counted for backwards compatibility - i.e. do the
-     * equivalent of xs_wrap(), but this time we know there are no
-     * args to be passed or returned on the stack, simplifying it.
-     */
-#ifdef PERL_RC_STACK
-    assert(AvREAL(PL_curstack));
-    I32 oldbase = PL_curstackinfo->si_stack_nonrc_base;
-    I32 oldsp   = PL_stack_sp - PL_stack_base;
-    if (!oldbase)
-        PL_curstackinfo->si_stack_nonrc_base = oldsp + 1;
-#endif
-
     ret = (*funcp)(aTHX_ idx, buf_sv, correct_length);
-
-#ifdef PERL_RC_STACK
-    assert(oldsp == PL_stack_sp - PL_stack_base);
-    assert(AvREAL(PL_curstack));
-    assert(PL_curstackinfo->si_stack_nonrc_base ==
-                                        oldbase ? oldbase : oldsp + 1);
-    PL_curstackinfo->si_stack_nonrc_base = oldbase;
-#endif
-
     LEAVE;
     return ret;
 }
 
-static char *
+STATIC char *
 S_filter_gets(pTHX_ SV *sv, STRLEN append)
 {
     PERL_ARGS_ASSERT_FILTER_GETS;
 
+#ifdef PERL_CR_FILTER
+    if (!PL_rsfp_filters) {
+        filter_add(S_cr_textfilter,NULL);
+    }
+#endif
     if (PL_rsfp_filters) {
         if (!append)
             SvCUR_set(sv, 0);	/* start with empty line	*/
@@ -5659,12 +4894,12 @@ S_filter_gets(pTHX_ SV *sv, STRLEN append)
         return (sv_gets(sv, PL_rsfp, append));
 }
 
-static HV *
+STATIC HV *
 S_find_in_my_stash(pTHX_ const char *pkgname, STRLEN len)
 {
-    PERL_ARGS_ASSERT_FIND_IN_MY_STASH;
-
     GV *gv;
+
+    PERL_ARGS_ASSERT_FIND_IN_MY_STASH;
 
     if (memEQs(pkgname, len, "__PACKAGE__"))
         return PL_curstash;
@@ -5690,14 +4925,13 @@ S_find_in_my_stash(pTHX_ const char *pkgname, STRLEN len)
 }
 
 
-static char *
-S_tokenize_use(pTHX_ int is_use, char *s)
-{
+STATIC char *
+S_tokenize_use(pTHX_ int is_use, char *s) {
     PERL_ARGS_ASSERT_TOKENIZE_USE;
 
     if (PL_expect != XSTATE)
         /* diag_listed_as: "use" not allowed in expression */
-        yyerror(form("\"%s\" not allowed in expression",
+        yyerror(Perl_form(aTHX_ "\"%s\" not allowed in expression",
                     is_use ? "use" : "no"));
     PL_expect = XTERM;
     s = skipspace(s);
@@ -5709,12 +4943,12 @@ S_tokenize_use(pTHX_ int is_use, char *s)
             force_next(BAREWORD);
         }
         else if (*s == 'v') {
-            s = force_word(s, BAREWORD, ALLOW_PACKAGE);
+            s = force_word(s,BAREWORD,FALSE,TRUE);
             s = force_version(s, FALSE);
         }
     }
     else {
-        s = force_word(s, BAREWORD, ALLOW_PACKAGE);
+        s = force_word(s,BAREWORD,FALSE,TRUE);
         s = force_version(s, FALSE);
     }
     pl_yylval.ival = is_use;
@@ -5729,7 +4963,7 @@ S_tokenize_use(pTHX_ int is_use, char *s)
 #endif
 
 #define word_takes_any_delimiter(p,l) S_word_takes_any_delimiter(p,l)
-static bool
+STATIC bool
 S_word_takes_any_delimiter(char *p, STRLEN len)
 {
     return (len == 1 && memCHRs("msyq", p[0]))
@@ -5749,11 +4983,10 @@ S_check_scalar_slice(pTHX_ char *s)
     {
         return;
     }
-    Size_t advance;
-    while (   (advance = isWORDCHAR_lazy_if_safe(s, PL_bufend, UTF))
-           || (advance = (*s && memCHRs(" \t$#+-'\"", *s))))
+    while (    isWORDCHAR_lazy_if_safe(s, PL_bufend, UTF)
+           || (*s && memCHRs(" \t$#+-'\"", *s)))
     {
-        s += advance;
+        s += UTF ? UTF8SKIP(s) : 1;
     }
     if (*s == '}' || *s == ']')
         pl_yylval.ival = OPpSLICEWARNING;
@@ -5792,21 +5025,13 @@ yyl_sigvar(pTHX_ char *s)
     U8 sigil;
 
     s = skipspace(s);
-
-    bool is_named = false;
-    if(*s == ':') {
-        is_named = true;
-        s++;
-        s = skipspace(s);
-    }
-
     sigil = *s++;
     PL_bufptr = s; /* for error reporting */
     switch (sigil) {
     case '$':
     case '@':
     case '%':
-        /* spot stuff that looks like a prototype */
+        /* spot stuff that looks like an prototype */
         if (memCHRs("$:@%&*;\\[]", *s)) {
             yyerror("Illegal character following sigil in a subroutine signature");
             break;
@@ -5816,24 +5041,17 @@ yyl_sigvar(pTHX_ char *s)
             yyerror("'#' not allowed immediately following a sigil in a subroutine signature");
             break;
         }
-        if (is_named && sigil != '$') {
-            yyerror("A named signature parameter must start with '$'");
-            break;
-        }
         s = skipspace(s);
         if (isIDFIRST_lazy_if_safe(s, PL_bufend, UTF)) {
             char *dest = PL_tokenbuf + 1;
             /* read var name, including sigil, into PL_tokenbuf */
             PL_tokenbuf[0] = sigil;
-            s = parse_ident(s, PL_bufend, &dest, C_ARRAY_END(PL_tokenbuf),
-                            cBOOL(UTF), NULL, 0);
+            parse_ident(&s, &dest, dest + sizeof(PL_tokenbuf) - 1,
+                0, cBOOL(UTF), FALSE, FALSE);
+            *dest = '\0';
             assert(PL_tokenbuf[1]); /* we have a variable name */
         }
         else {
-            if (is_named) {
-                yyerror("Named parameters must actually have a name");
-                break;
-            }
             *PL_tokenbuf = 0;
             PL_in_my = 0;
         }
@@ -5848,23 +5066,7 @@ yyl_sigvar(pTHX_ char *s)
             PL_oldbufptr = s;
 
             ++s;
-            NEXTVAL_NEXTTOKE.ival = OP_SASSIGN;
-            force_next(ASSIGNOP);
-            PL_expect = XTERM;
-        }
-        else if(*s == '/' && s[1] == '/' && s[2] == '=') {
-            PL_oldbufptr = s;
-
-            s += 3;
-            NEXTVAL_NEXTTOKE.ival = OP_DORASSIGN;
-            force_next(ASSIGNOP);
-            PL_expect = XTERM;
-        }
-        else if(*s == '|' && s[1] == '|' && s[2] == '=') {
-            PL_oldbufptr = s;
-
-            s += 3;
-            NEXTVAL_NEXTTOKE.ival = OP_ORASSIGN;
+            NEXTVAL_NEXTTOKE.ival = 0;
             force_next(ASSIGNOP);
             PL_expect = XTERM;
         }
@@ -5895,21 +5097,12 @@ yyl_sigvar(pTHX_ char *s)
 
     default:
         PL_in_my = 0;
-        if(is_named)
-            yyerror("A named signature parameter must start with '$'");
-        else
-            yyerror("A signature parameter must start with '$', '@' or '%'");
+        yyerror("A signature parameter must start with '$', '@' or '%'");
         /* very crude error recovery: skip to likely next signature
          * element */
         while (*s && *s != '$' && *s != '@' && *s != '%' && *s != ')')
             s++;
         break;
-    }
-
-    if (!PL_parser->error_count && is_named) {
-        assert(sigil == '$');
-        force_next(PERLY_DOLLAR);
-        TOKEN (PERLY_COLON);
     }
 
     switch (sigil) {
@@ -5940,8 +5133,16 @@ yyl_dollar(pTHX_ char *s)
             || memCHRs("{$:+-@", s[2])))
     {
         PL_tokenbuf[0] = '@';
-        s = scan_ident(s + 1, PL_tokenbuf + 1, C_ARRAY_END(PL_tokenbuf), 0);
-        S_warn_expect_operator(aTHX_ "Array length", s, POP_OLDBUFPTR);
+        s = scan_ident(s + 1, PL_tokenbuf + 1,
+                       sizeof PL_tokenbuf - 1, FALSE);
+        if (PL_expect == XOPERATOR) {
+            char *d = s;
+            if (PL_bufptr > s) {
+                d = PL_bufptr-1;
+                PL_bufptr = PL_oldbufptr;
+            }
+            no_op("Array length", d);
+        }
         if (!PL_tokenbuf[1])
             PREREF(DOLSHARP);
         PL_expect = XOPERATOR;
@@ -5950,160 +5151,163 @@ yyl_dollar(pTHX_ char *s)
     }
 
     PL_tokenbuf[0] = '$';
-    s = scan_ident(s, PL_tokenbuf + 1, C_ARRAY_END(PL_tokenbuf), 0);
-    S_warn_expect_operator(aTHX_ "Scalar", s, POP_OLDBUFPTR);
+    s = scan_ident(s, PL_tokenbuf + 1, sizeof PL_tokenbuf - 1, FALSE);
+    if (PL_expect == XOPERATOR) {
+        char *d = s;
+        if (PL_bufptr > s) {
+            d = PL_bufptr-1;
+            PL_bufptr = PL_oldbufptr;
+        }
+        no_op("Scalar", d);
+    }
     if (!PL_tokenbuf[1]) {
         if (s == PL_bufend)
             yyerror("Final $ should be \\$ or $name");
         PREREF(PERLY_DOLLAR);
     }
 
-    const char tmp = *s;
-    if (PL_lex_state == LEX_NORMAL || PL_lex_brackets)
-        s = skipspace(s);
-
-    if (   (PL_expect != XREF || PL_oldoldbufptr == PL_last_lop)
-        && intuit_more(s, PL_bufend, FROM_DOLLAR,
-                       PL_tokenbuf, strlen(PL_tokenbuf)))
     {
-        if (*s == '[') {
-            PL_tokenbuf[0] = '@';
-            if (ckWARN(WARN_SYNTAX)) {
-                char *t = s+1;
+        const char tmp = *s;
+        if (PL_lex_state == LEX_NORMAL || PL_lex_brackets)
+            s = skipspace(s);
 
-                while ( t < PL_bufend ) {
-                    if (isSPACE(*t)) {
-                        do { t++; } while (t < PL_bufend && isSPACE(*t));
-                        /* consumed one or more space chars */
-                    } else if (*t == '$' || *t == '@') {
-                        /* could be more than one '$' like $$ref or @$ref */
-                        do { t++; } while (t < PL_bufend && *t == '$');
+        if (   (PL_expect != XREF || PL_oldoldbufptr == PL_last_lop)
+            && intuit_more(s, PL_bufend)) {
+            if (*s == '[') {
+                PL_tokenbuf[0] = '@';
+                if (ckWARN(WARN_SYNTAX)) {
+                    char *t = s+1;
 
-                        /* could be an abigail style identifier like $ foo */
-                        while (t < PL_bufend && *t == ' ') t++;
+                    while ( t < PL_bufend ) {
+                        if (isSPACE(*t)) {
+                            do { t += UTF ? UTF8SKIP(t) : 1; } while (t < PL_bufend && isSPACE(*t));
+                            /* consumed one or more space chars */
+                        } else if (*t == '$' || *t == '@') {
+                            /* could be more than one '$' like $$ref or @$ref */
+                            do { t++; } while (t < PL_bufend && *t == '$');
 
-                        /* strip off the name of the var */
-                        Size_t advance;
-                        while ((advance = (isWORDCHAR_lazy_if_safe(t,
-                                                                PL_bufend,
-                                                                UTF))))
-                            t += advance;
-                        /* consumed a varname */
-                    } else if (isDIGIT(*t)) {
-                        /* deal with hex constants like 0x11 */
-                        if (t[0] == '0' && t[1] == 'x') {
-                            t += 2;
-                            while (t < PL_bufend && isXDIGIT(*t)) t++;
-                        } else {
-                            /* deal with decimal/octal constants like 1 and
-                             * 0123 */
-                            do { t++; } while (isDIGIT(*t));
-                            if (t<PL_bufend && *t == '.') {
+                            /* could be an abigail style identifier like $ foo */
+                            while (t < PL_bufend && *t == ' ') t++;
+
+                            /* strip off the name of the var */
+                            while (isWORDCHAR_lazy_if_safe(t, PL_bufend, UTF))
+                                t += UTF ? UTF8SKIP(t) : 1;
+                            /* consumed a varname */
+                        } else if (isDIGIT(*t)) {
+                            /* deal with hex constants like 0x11 */
+                            if (t[0] == '0' && t[1] == 'x') {
+                                t += 2;
+                                while (t < PL_bufend && isXDIGIT(*t)) t++;
+                            } else {
+                                /* deal with decimal/octal constants like 1 and 0123 */
                                 do { t++; } while (isDIGIT(*t));
+                                if (t<PL_bufend && *t == '.') {
+                                    do { t++; } while (isDIGIT(*t));
+                                }
                             }
+                            /* consumed a number */
+                        } else {
+                            /* not a var nor a space nor a number */
+                            break;
                         }
-                        /* consumed a number */
-                    } else {
-                        /* not a var nor a space nor a number */
+                    }
+                    if (t < PL_bufend && *t++ == ',') {
+                        PL_bufptr = skipspace(PL_bufptr); /* XXX can realloc */
+                        while (t < PL_bufend && *t != ']')
+                            t++;
+                        Perl_warner(aTHX_ packWARN(WARN_SYNTAX),
+                                    "Multidimensional syntax %" UTF8f " not supported",
+                                    UTF8fARG(UTF,(int)((t - PL_bufptr) + 1), PL_bufptr));
+                    }
+                }
+            }
+            else if (*s == '{') {
+                char *t;
+                PL_tokenbuf[0] = '%';
+                if (    strEQ(PL_tokenbuf+1, "SIG")
+                    && ckWARN(WARN_SYNTAX)
+                    && (t = (char *) memchr(s, '}', PL_bufend - s))
+                    && (t = (char *) memchr(t, '=', PL_bufend - t)))
+                {
+                    char tmpbuf[sizeof PL_tokenbuf];
+                    do {
+                        t++;
+                    } while (isSPACE(*t));
+                    if (isIDFIRST_lazy_if_safe(t, PL_bufend, UTF)) {
+                        STRLEN len;
+                        t = scan_word(t, tmpbuf, sizeof tmpbuf, TRUE,
+                                        &len);
+                        while (isSPACE(*t))
+                            t++;
+                        if (  *t == ';'
+                            && get_cvn_flags(tmpbuf, len, UTF
+                                                            ? SVf_UTF8
+                                                            : 0))
+                        {
+                            Perl_warner(aTHX_ packWARN(WARN_SYNTAX),
+                                "You need to quote \"%" UTF8f "\"",
+                                    UTF8fARG(UTF, len, tmpbuf));
+                        }
+                    }
+                }
+            }
+        }
+
+        PL_expect = XOPERATOR;
+        if ((PL_lex_state == LEX_NORMAL || PL_lex_brackets) && isSPACE((char)tmp)) {
+            const bool islop = (PL_last_lop == PL_oldoldbufptr);
+            if (!islop || PL_last_lop_op == OP_GREPSTART)
+                PL_expect = XOPERATOR;
+            else if (memCHRs("$@\"'`q", *s))
+                PL_expect = XTERM;		/* e.g. print $fh "foo" */
+            else if (   memCHRs("&*<%", *s)
+                     && isIDFIRST_lazy_if_safe(s+1, PL_bufend, UTF))
+            {
+                PL_expect = XTERM;		/* e.g. print $fh &sub */
+            }
+            else if (isIDFIRST_lazy_if_safe(s, PL_bufend, UTF)) {
+                char tmpbuf[sizeof PL_tokenbuf];
+                int t2;
+                STRLEN len;
+                scan_word(s, tmpbuf, sizeof tmpbuf, TRUE, &len);
+                if ((t2 = keyword(tmpbuf, len, 0))) {
+                    /* binary operators exclude handle interpretations */
+                    switch (t2) {
+                    case -KEY_x:
+                    case -KEY_eq:
+                    case -KEY_ne:
+                    case -KEY_gt:
+                    case -KEY_lt:
+                    case -KEY_ge:
+                    case -KEY_le:
+                    case -KEY_cmp:
+                        break;
+                    default:
+                        PL_expect = XTERM;	/* e.g. print $fh length() */
                         break;
                     }
                 }
-                if (t < PL_bufend && *t++ == ',') {
-                    PL_bufptr = skipspace(PL_bufptr); /* XXX can realloc */
-                    while (t < PL_bufend && *t != ']')
-                        t++;
-                    warner(packWARN(WARN_SYNTAX),
-                           "Multidimensional syntax %" UTF8f " not supported",
-                           UTF8fARG(UTF,(int)((t - PL_bufptr) + 1), PL_bufptr));
+                else {
+                    PL_expect = XTERM;	/* e.g. print $fh subr() */
                 }
             }
-        }
-        else if (*s == '{') {
-            char *t;
-            PL_tokenbuf[0] = '%';
-            if (    strEQ(PL_tokenbuf+1, "SIG")
-                && ckWARN(WARN_SYNTAX)
-                && (t = (char *) memchr(s, '}', PL_bufend - s))
-                && (t = (char *) memchr(t, '=', PL_bufend - t)))
-            {
-                char tmpbuf[C_ARRAY_LENGTH(PL_tokenbuf)];
-                do {
-                    t++;
-                } while (isSPACE(*t));
-                if (isIDFIRST_lazy_if_safe(t, PL_bufend, UTF)) {
-                    STRLEN len;
-                    t = scan_word(t, tmpbuf, C_ARRAY_LENGTH(tmpbuf), TRUE, &len);
-                    while (isSPACE(*t))
-                        t++;
-                    if (  *t == ';'
-                        && get_cvn_flags(tmpbuf, len, UTF
-                                                        ? SVf_UTF8
-                                                        : 0))
-                    {
-                        warner(packWARN(WARN_SYNTAX),
-                               "You need to quote \"%" UTF8f "\"",
-                               UTF8fARG(UTF, len, tmpbuf));
-                    }
-                }
-            }
+            else if (isDIGIT(*s))
+                PL_expect = XTERM;		/* e.g. print $fh 3 */
+            else if (*s == '.' && isDIGIT(s[1]))
+                PL_expect = XTERM;		/* e.g. print $fh .3 */
+            else if ((*s == '?' || *s == '-' || *s == '+')
+                && !isSPACE(s[1]) && s[1] != '=')
+                PL_expect = XTERM;		/* e.g. print $fh -1 */
+            else if (*s == '/' && !isSPACE(s[1]) && s[1] != '='
+                     && s[1] != '/')
+                PL_expect = XTERM;		/* e.g. print $fh /.../
+                                               XXX except DORDOR operator
+                                            */
+            else if (*s == '<' && s[1] == '<' && !isSPACE(s[2])
+                     && s[2] != '=')
+                PL_expect = XTERM;		/* print $fh <<"EOF" */
         }
     }
-
-    PL_expect = XOPERATOR;
-    if ((PL_lex_state == LEX_NORMAL || PL_lex_brackets) && isSPACE((char)tmp)) {
-        const bool islop = (PL_last_lop == PL_oldoldbufptr);
-        if (!islop || PL_last_lop_op == OP_GREPSTART)
-            PL_expect = XOPERATOR;
-        else if (memCHRs("$@\"'`q", *s))
-            PL_expect = XTERM;		/* e.g. print $fh "foo" */
-        else if (   memCHRs("&*<%", *s)
-                 && isIDFIRST_lazy_if_safe(s+1, PL_bufend, UTF))
-        {
-            PL_expect = XTERM;		/* e.g. print $fh &sub */
-        }
-        else if (isIDFIRST_lazy_if_safe(s, PL_bufend, UTF)) {
-            char tmpbuf[C_ARRAY_LENGTH(PL_tokenbuf)];
-            int t2;
-            STRLEN len;
-            scan_word(s, tmpbuf, C_ARRAY_LENGTH(tmpbuf), TRUE, &len);
-            if ((t2 = keyword(tmpbuf, len, 0))) {
-                /* binary operators exclude handle interpretations */
-                switch (t2) {
-                case -KEY_x:
-                case -KEY_eq:
-                case -KEY_ne:
-                case -KEY_gt:
-                case -KEY_lt:
-                case -KEY_ge:
-                case -KEY_le:
-                case -KEY_cmp:
-                    break;
-                default:
-                    PL_expect = XTERM;	/* e.g. print $fh length() */
-                    break;
-                }
-            }
-            else {
-                PL_expect = XTERM;	/* e.g. print $fh subr() */
-            }
-        }
-        else if (isDIGIT(*s))
-            PL_expect = XTERM;		/* e.g. print $fh 3 */
-        else if (*s == '.' && isDIGIT(s[1]))
-            PL_expect = XTERM;		/* e.g. print $fh .3 */
-        else if ((*s == '?' || *s == '-' || *s == '+')
-            && !isSPACE(s[1]) && s[1] != '=')
-            PL_expect = XTERM;		/* e.g. print $fh -1 */
-        else if (*s == '/' && !isSPACE(s[1]) && s[1] != '='
-                 && s[1] != '/')
-            PL_expect = XTERM;		/* e.g. print $fh /.../
-                                           XXX except DORDOR operator
-                                        */
-        else if (*s == '<' && s[1] == '<' && !isSPACE(s[2])
-                 && s[2] != '=')
-            PL_expect = XTERM;		/* print $fh <<"EOF" */
-    }
-
     force_ident_maybe_lex('$');
     TOKEN(PERLY_DOLLAR);
 }
@@ -6115,10 +5319,7 @@ yyl_sub(pTHX_ char *s, const int key)
     bool have_name, have_proto;
     STRLEN len;
     SV *format_name = NULL;
-    bool is_method = (key == KEY_method);
-
-    /* method always implies signatures */
-    bool is_sigsub = is_method || FEATURE_SIGNATURES_IS_ENABLED;
+    bool is_sigsub = FEATURE_SIGNATURES_IS_ENABLED;
 
     SSize_t off = s-SvPVX(PL_linestr);
     char *d;
@@ -6131,12 +5332,13 @@ yyl_sub(pTHX_ char *s, const int key)
     PL_parser->sig_seen = FALSE;
 
     if (   isIDFIRST_lazy_if_safe(s, PL_bufend, UTF)
-        || (*s == '\'' && FEATURE_APOS_AS_NAME_SEP_IS_ENABLED)
+        || *s == '\''
         || (*s == ':' && s[1] == ':'))
     {
 
         PL_expect = XATTRBLOCK;
-        d = scan_word(s, tmpbuf, C_ARRAY_LENGTH(PL_tokenbuf) - 1, TRUE, &len);
+        d = scan_word(s, tmpbuf, sizeof PL_tokenbuf - 1, TRUE,
+                      &len);
         if (key == KEY_format)
             format_name = S_newSV_maybe_utf8(aTHX_ s, d - s);
         *PL_tokenbuf = '&';
@@ -6160,7 +5362,7 @@ yyl_sub(pTHX_ char *s, const int key)
         if (key == KEY_my || key == KEY_our || key==KEY_state) {
             *d = '\0';
             /* diag_listed_as: Missing name in "%s sub" */
-            croak(
+            Perl_croak(aTHX_
                       "Missing name in \"%s\"", PL_bufptr);
         }
         PL_expect = XATTRTERM;
@@ -6182,7 +5384,7 @@ yyl_sub(pTHX_ char *s, const int key)
     if (*s == '(' && !is_sigsub) {
         s = scan_str(s,FALSE,FALSE,FALSE,NULL);
         if (!s)
-            croak("Prototype not terminated");
+            Perl_croak(aTHX_ "Prototype not terminated");
         COPLINE_SET_FROM_MULTI_END;
         (void)validate_proto(PL_subname, PL_lex_stuff,
                              ckWARN(WARN_ILLEGALPROTO), 0);
@@ -6196,39 +5398,36 @@ yyl_sub(pTHX_ char *s, const int key)
     if (  !(*s == ':' && s[1] != ':')
         && (*s != '{' && *s != '(') && key != KEY_format)
     {
-        assert(key == KEY_sub || key == KEY_method ||
-               key == KEY_AUTOLOAD || key == KEY_DESTROY ||
-               key == KEY_BEGIN || key == KEY_UNITCHECK || key == KEY_CHECK ||
+        assert(key == KEY_sub || key == KEY_AUTOLOAD ||
+               key == KEY_DESTROY || key == KEY_BEGIN ||
+               key == KEY_UNITCHECK || key == KEY_CHECK ||
                key == KEY_INIT || key == KEY_END ||
                key == KEY_my || key == KEY_state ||
                key == KEY_our);
-        if (have_name && *s != ';' && *s != '}')
-            croak("Illegal declaration of subroutine %" SVf, SVfARG(PL_subname));
+        if (!have_name)
+            Perl_croak(aTHX_ "Illegal declaration of anonymous subroutine");
+        else if (*s != ';' && *s != '}')
+            Perl_croak(aTHX_ "Illegal declaration of subroutine %" SVf, SVfARG(PL_subname));
     }
 
     if (have_proto) {
         NEXTVAL_NEXTTOKE.opval =
             newSVOP(OP_CONST, 0, PL_lex_stuff);
         PL_lex_stuff = NULL;
-        force_next(PROTOTYPE);
+        force_next(THING);
     }
-
     if (!have_name) {
         if (PL_curstash)
             sv_setpvs(PL_subname, "__ANON__");
         else
             sv_setpvs(PL_subname, "__ANON__::__ANON__");
-        if (is_method)
-            TOKEN(KW_METHOD_anon);
-        else if (is_sigsub)
+        if (is_sigsub)
             TOKEN(KW_SUB_anon_sig);
         else
             TOKEN(KW_SUB_anon);
     }
     force_ident_maybe_lex('&');
-    if (is_method)
-        TOKEN(KW_METHOD_named);
-    else if (is_sigsub)
+    if (is_sigsub)
         TOKEN(KW_SUB_named_sig);
     else
         TOKEN(KW_SUB_named);
@@ -6239,7 +5438,7 @@ yyl_interpcasemod(pTHX_ char *s)
 {
 #ifdef DEBUGGING
     if (PL_bufptr != PL_bufend && *PL_bufptr != '\\')
-        croak(
+        Perl_croak(aTHX_
                    "panic: INTERPCASEMOD bufptr=%p, bufend=%p, *bufptr=%u",
                    PL_bufptr, PL_bufend, *PL_bufptr);
 #endif
@@ -6261,8 +5460,8 @@ yyl_interpcasemod(pTHX_ char *s)
         }
         else if ( PL_bufptr != PL_bufend && PL_bufptr[1] == 'E' ) {
            /* Got an unpaired \E */
-           ck_warner(packWARN(WARN_MISC),
-                     "Useless use of \\E");
+           Perl_ck_warner(aTHX_ packWARN(WARN_MISC),
+                    "Useless use of \\E");
         }
         if (PL_bufptr != PL_bufend)
             PL_bufptr += 2;
@@ -6313,7 +5512,7 @@ yyl_interpcasemod(pTHX_ char *s)
             else if (*s == 'F')
                 NEXTVAL_NEXTTOKE.ival = OP_FC;
             else
-                croak("panic: yylex, *s=%u", *s);
+                Perl_croak(aTHX_ "panic: yylex, *s=%u", *s);
             PL_bufptr = s + 1;
         }
         force_next(FUNC);
@@ -6348,7 +5547,7 @@ yyl_secondclass_keyword(pTHX_ char *s, STRLEN len, int key, I32 *orig_keyword,
         {
             if (GvIMPORTED_CV(gv))
                 ogv = gv;
-            else if (! CvNOWARN_AMBIGUOUS(cv))
+            else if (! CvMETHOD(cv))
                 hgv = gv;
         }
         if (!ogv
@@ -6379,15 +5578,15 @@ yyl_secondclass_keyword(pTHX_ char *s, STRLEN len, int key, I32 *orig_keyword,
     else {			/* no override */
         key = -key;
         if (key == KEY_dump) {
-            croak("dump() must be written as CORE::dump() as of Perl 5.30");
+            Perl_croak(aTHX_ "dump() must be written as CORE::dump() as of Perl 5.30");
         }
         *pgv = NULL;
         *pgvp = 0;
         if (hgv && key != KEY_x)	/* never ambiguous */
-            ck_warner(packWARN(WARN_AMBIGUOUS),
-                      "Ambiguous call resolved as CORE::%s(), "
-                      "qualify as such or use &",
-                      GvENAME(hgv));
+            Perl_ck_warner(aTHX_ packWARN(WARN_AMBIGUOUS),
+                           "Ambiguous call resolved as CORE::%s(), "
+                           "qualify as such or use &",
+                           GvENAME(hgv));
         return key;
     }
 }
@@ -6397,14 +5596,15 @@ yyl_qw(pTHX_ char *s, STRLEN len)
 {
     OP *words = NULL;
 
-    s = S_scan_terminated(aTHX_ s, 0);
+    s = scan_str(s,FALSE,FALSE,FALSE,NULL);
+    if (!s)
+        missingterm(NULL, 0);
 
     COPLINE_SET_FROM_MULTI_END;
     PL_expect = XOPERATOR;
     if (SvCUR(PL_lex_stuff)) {
         int warned_comma = !ckWARN(WARN_QW);
         int warned_comment = warned_comma;
-        int warned_escape = warned_comma;
         char *d = SvPV_force(PL_lex_stuff, len);
         while (len) {
             for (; isSPACE(*d) && len; --len, ++d)
@@ -6412,27 +5612,17 @@ yyl_qw(pTHX_ char *s, STRLEN len)
             if (len) {
                 SV *sv;
                 const char *b = d;
-                if (!warned_comma || !warned_comment || !warned_escape) {
+                if (!warned_comma || !warned_comment) {
                     for (; !isSPACE(*d) && len; --len, ++d) {
                         if (!warned_comma && *d == ',') {
-                            warner(packWARN(WARN_QW),
-                                   "Possible attempt to separate words with commas");
+                            Perl_warner(aTHX_ packWARN(WARN_QW),
+                                "Possible attempt to separate words with commas");
                             ++warned_comma;
                         }
                         else if (!warned_comment && *d == '#') {
-                            warner(packWARN(WARN_QW),
-                                   "Possible attempt to put comments in qw() list");
+                            Perl_warner(aTHX_ packWARN(WARN_QW),
+                                "Possible attempt to put comments in qw() list");
                             ++warned_comment;
-                        }
-                        else if (!warned_escape && *d == '\\' && len > 1) {
-                            if (*(d+1) == '\\') {
-                                --len, ++d;
-                            }
-                            else if (isSPACE(*(d+1))) {
-                                warner(packWARN(WARN_QW),
-                                       "Possible attempt to escape whitespace in qw() list");
-                                ++warned_escape;
-                            }
                         }
                     }
                 }
@@ -6470,7 +5660,7 @@ yyl_hyphen(pTHX_ char *s)
             s++;
 
         if (memBEGINs(s, (STRLEN) (PL_bufend - s), "=>")) {
-            s = force_word(PL_bufptr, BAREWORD, 0);
+            s = force_word(PL_bufptr,BAREWORD,FALSE,FALSE);
             DEBUG_T( { printbuf("### Saw unary minus before =>, forcing word %s\n", s); } );
             OPERATOR(PERLY_MINUS);              /* unary minus */
         }
@@ -6552,12 +5742,10 @@ yyl_hyphen(pTHX_ char *s)
                 TOKEN(ARROW);
             }
             if (isIDFIRST_lazy_if_safe(s, PL_bufend, UTF)) {
-                s = force_word(s, METHCALL0, ALLOW_PACKAGE);
+                s = force_word(s,METHCALL0,FALSE,TRUE);
                 TOKEN(ARROW);
             }
             else if (*s == '$')
-                OPERATOR(ARROW);
-            else if (*s == '&')
                 OPERATOR(ARROW);
             else
                 TERM(ARROW);
@@ -6574,7 +5762,7 @@ yyl_hyphen(pTHX_ char *s)
         }
         else {
             if (isSPACE(*s) || !isSPACE(*PL_bufptr))
-                check_unary();
+                check_uni();
             OPERATOR(PERLY_MINUS);              /* unary minus */
         }
     }
@@ -6603,7 +5791,7 @@ yyl_plus(pTHX_ char *s)
     }
     else {
         if (isSPACE(*s) || !isSPACE(*PL_bufptr))
-            check_unary();
+            check_uni();
         OPERATOR(PERLY_PLUS);
     }
 }
@@ -6615,7 +5803,7 @@ yyl_star(pTHX_ char *s)
         POSTDEREF(PERLY_STAR);
 
     if (PL_expect != XOPERATOR) {
-        s = scan_ident(s, PL_tokenbuf, C_ARRAY_END(PL_tokenbuf), CHECK_UNARY);
+        s = scan_ident(s, PL_tokenbuf, sizeof PL_tokenbuf, TRUE);
         PL_expect = XOPERATOR;
         force_ident(PL_tokenbuf, PERLY_STAR);
         if (!*PL_tokenbuf)
@@ -6663,15 +5851,13 @@ yyl_percent(pTHX_ char *s)
         POSTDEREF(PERLY_PERCENT_SIGN);
 
     PL_tokenbuf[0] = '%';
-    s = scan_ident(s, PL_tokenbuf + 1, C_ARRAY_END(PL_tokenbuf), 0);
+    s = scan_ident(s, PL_tokenbuf + 1, sizeof PL_tokenbuf - 1, FALSE);
     pl_yylval.ival = 0;
     if (!PL_tokenbuf[1]) {
         PREREF(PERLY_PERCENT_SIGN);
     }
     if (   (PL_expect != XREF || PL_oldoldbufptr == PL_last_lop)
-        && intuit_more(s, PL_bufend, FROM_PERCENT,
-                       PL_tokenbuf, strlen(PL_tokenbuf)))
-    {
+        && intuit_more(s, PL_bufend)) {
         if (*s == '[')
             PL_tokenbuf[0] = '@';
     }
@@ -6685,20 +5871,6 @@ yyl_caret(pTHX_ char *s)
 {
     char *d = s;
     const bool bof = cBOOL(FEATURE_BITWISE_IS_ENABLED);
-    if (s[1] == '^') {
-        s += 2;
-        if (!PL_lex_allbrackets && PL_lex_fakeeof >=
-                (*s == '=' ? LEX_FAKEEOF_ASSIGN : LEX_FAKEEOF_LOGIC)) {
-            s -= 2;
-            TOKEN(0);
-        }
-        pl_yylval.ival = OP_XOR;
-        if (*s == '=') {
-            s++;
-            OPERATOR(ASSIGNOP);
-        }
-        OPERATOR(OROR);
-    }
     if (bof && s[1] == '.')
         s++;
     if (!PL_lex_allbrackets && PL_lex_fakeeof >=
@@ -6722,7 +5894,7 @@ yyl_colon(pTHX_ char *s)
             break;
         PL_bufptr = s;	/* update in case we back off */
         if (*s == '=') {
-            croak(
+            Perl_croak(aTHX_
                        "Use of := for an empty attribute list is not allowed");
         }
         goto grabattrs;
@@ -6742,11 +5914,11 @@ yyl_colon(pTHX_ char *s)
         s = skipspace(s);
         attrs = NULL;
         while (isIDFIRST_lazy_if_safe(s, PL_bufend, UTF)) {
+            bool sig = PL_parser->sig_seen;
             I32 tmp;
             SV *sv;
             STRLEN len;
-            char *d = scan_word(s, PL_tokenbuf, C_ARRAY_LENGTH(PL_tokenbuf),
-                                FALSE, &len);
+            char *d = scan_word(s, PL_tokenbuf, sizeof PL_tokenbuf, FALSE, &len);
             if (isLOWER(*s) && (tmp = keyword(PL_tokenbuf, len, 0))) {
                 if (tmp < 0) tmp = -tmp;
                 switch (tmp) {
@@ -6767,10 +5939,10 @@ yyl_colon(pTHX_ char *s)
             if (*d == '(') {
                 d = scan_str(d,TRUE,TRUE,FALSE,NULL);
                 if (!d) {
-                    op_free(attrs);
-                    ASSUME(sv && SvREFCNT(sv) == 1);
-                    SvREFCNT_dec(sv);
-                    croak("Unterminated attribute parameter in attribute list");
+                    if (attrs)
+                        op_free(attrs);
+                    sv_free(sv);
+                    Perl_croak(aTHX_ "Unterminated attribute parameter in attribute list");
                 }
                 COPLINE_SET_FROM_MULTI_END;
             }
@@ -6782,8 +5954,45 @@ yyl_colon(pTHX_ char *s)
                 PL_lex_stuff = NULL;
             }
             else {
-                attrs = op_append_elem(OP_LIST, attrs,
-                                    newSVOP(OP_CONST, 0, sv));
+                /* NOTE: any CV attrs applied here need to be part of
+                   the CVf_BUILTIN_ATTRS define in cv.h! */
+                if (!PL_in_my && memEQs(SvPVX(sv), len, "lvalue")) {
+                    sv_free(sv);
+                    if (!sig)
+                        CvLVALUE_on(PL_compcv);
+                }
+                else if (!PL_in_my && memEQs(SvPVX(sv), len, "method")) {
+                    sv_free(sv);
+                    if (!sig)
+                        CvMETHOD_on(PL_compcv);
+                }
+                else if (!PL_in_my && memEQs(SvPVX(sv), len, "const")) {
+                    sv_free(sv);
+                    if (!sig) {
+                        Perl_ck_warner_d(aTHX_
+                            packWARN(WARN_EXPERIMENTAL__CONST_ATTR),
+                           ":const is experimental"
+                        );
+                        CvANONCONST_on(PL_compcv);
+                        if (!CvANON(PL_compcv))
+                            yyerror(":const is not permitted on named "
+                                    "subroutines");
+                    }
+                }
+                /* After we've set the flags, it could be argued that
+                   we don't need to do the attributes.pm-based setting
+                   process, and shouldn't bother appending recognized
+                   flags.  To experiment with that, uncomment the
+                   following "else".  (Note that's already been
+                   uncommented.  That keeps the above-applied built-in
+                   attributes from being intercepted (and possibly
+                   rejected) by a package's attribute routines, but is
+                   justified by the performance win for the common case
+                   of applying only built-in attributes.) */
+                else
+                    attrs = op_append_elem(OP_LIST, attrs,
+                                        newSVOP(OP_CONST, 0,
+                                                sv));
             }
             s = skipspace(d);
             if (*s == ':' && s[1] != ':')
@@ -6796,9 +6005,8 @@ yyl_colon(pTHX_ char *s)
         if (*s != ';'
             && *s != '}'
             && !(PL_expect == XOPERATOR
-                   /* if an operator is expected, permit =, //= and ||= or ) to end */
-                 ? (*s == '=' || *s == ')' || *s == '/' || *s == '|')
-                 : (*s == '{' || *s == '(')))
+                 ? (*s == '=' ||  *s == ')')
+                 : (*s == '{' ||  *s == '(')))
         {
             const char q = ((*s == '\'') ? '"' : '\'');
             /* If here for an expression, and parsed no attrs, back off. */
@@ -6812,10 +6020,11 @@ yyl_colon(pTHX_ char *s)
             PL_bufptr = s;
             yyerror( (const char *)
                      (*s
-                      ? form("Invalid separator character "
+                      ? Perl_form(aTHX_ "Invalid separator character "
                                   "%c%c%c in attribute list", q, *s, q)
                       : "Unterminated attribute list" ) );
-            op_free(attrs);
+            if (attrs)
+                op_free(attrs);
             OPERATOR(PERLY_COLON);
         }
 
@@ -6823,13 +6032,14 @@ yyl_colon(pTHX_ char *s)
         if (PL_parser->sig_seen) {
             /* see comment about about sig_seen and parser error
              * handling */
-            op_free(attrs);
-            croak("Subroutine attributes must come "
+            if (attrs)
+                op_free(attrs);
+            Perl_croak(aTHX_ "Subroutine attributes must come "
                              "before the signature");
         }
         if (attrs) {
             NEXTVAL_NEXTTOKE.opval = attrs;
-            force_next(ATTRLIST);
+            force_next(THING);
         }
         TOKEN(COLONATTR);
     }
@@ -6925,13 +6135,13 @@ yyl_leftcurly(pTHX_ char *s, const U8 formbrack)
         }
         if (d < PL_bufend && isIDFIRST_lazy_if_safe(d, PL_bufend, UTF)) {
             STRLEN len;
-            d = scan_word(d, PL_tokenbuf + 1, C_ARRAY_LENGTH(PL_tokenbuf) - 1,
+            d = scan_word(d, PL_tokenbuf + 1, sizeof PL_tokenbuf - 1,
                           FALSE, &len);
             while (d < PL_bufend && SPACE_OR_TAB(*d))
                 d++;
             if (*d == '}') {
                 const char minus = (PL_tokenbuf[0] == '-');
-                s = force_word(s + minus, BAREWORD, ALLOW_PACKAGE);
+                s = force_word(s + minus, BAREWORD, FALSE, TRUE);
                 if (minus)
                     force_next(PERLY_MINUS);
             }
@@ -6968,7 +6178,6 @@ yyl_leftcurly(pTHX_ char *s, const U8 formbrack)
                     /* This hack is to get the ${} in the message. */
                     PL_bufptr = s+1;
                     yyerror("syntax error");
-                    yyquit();
                     break;
                 }
                 OPERATOR(HASHBRACK);
@@ -6995,7 +6204,6 @@ yyl_leftcurly(pTHX_ char *s, const U8 formbrack)
              * GSAR 97-07-21
              */
             t = s;
-            Size_t advance;
             if (*s == '\'' || *s == '"' || *s == '`') {
                 /* common case: get past first string, handling escapes */
                 for (t++; t < PL_bufend && *t != *s;)
@@ -7044,24 +6252,20 @@ yyl_leftcurly(pTHX_ char *s, const U8 formbrack)
                     }
                     t++;
                 }
-                else {
+                else
                     /* skip plain q word */
                     while (   t < PL_bufend
-                           && (advance = isWORDCHAR_lazy_if_safe(t,
-                                                                 PL_bufend,
-                                                                 UTF)))
+                           && isWORDCHAR_lazy_if_safe(t, PL_bufend, UTF))
                     {
-                        t += advance;
+                        t += UTF ? UTF8SKIP(t) : 1;
                     }
-                }
             }
-            else if ((advance = isWORDCHAR_lazy_if_safe(t, PL_bufend, UTF))) {
-                t += advance;
+            else if (isWORDCHAR_lazy_if_safe(t, PL_bufend, UTF)) {
+                t += UTF ? UTF8SKIP(t) : 1;
                 while (   t < PL_bufend
-                       && (advance = isWORDCHAR_lazy_if_safe(t, PL_bufend,
-                                                             UTF)))
+                       && isWORDCHAR_lazy_if_safe(t, PL_bufend, UTF))
                 {
-                    t += advance;
+                    t += UTF ? UTF8SKIP(t) : 1;
                 }
             }
             while (t < PL_bufend && isSPACE(*t))
@@ -7103,13 +6307,7 @@ yyl_leftcurly(pTHX_ char *s, const U8 formbrack)
         break;
     }
 
-    /* PL_copline contains the line number of the last-seen COP.
-     * CopLINE(PL_curcop) could have advanced past that. We
-     * likely want to save PL_curcop where possible to get
-     * more accurate line numbering for diagnostics/caller. */
-    pl_yylval.ival = (PL_copline == NOLINE)
-                     ? CopLINE(PL_curcop) : PL_copline;
-
+    pl_yylval.ival = CopLINE(PL_curcop);
     PL_copline = NOLINE;   /* invalidate current command line number */
     TOKEN(formbrack ? PERLY_EQUAL_SIGN : PERLY_BRACE_OPEN);
 }
@@ -7187,7 +6385,7 @@ yyl_ampersand(pTHX_ char *s)
             && isIDFIRST_lazy_if_safe(s, PL_bufend, UTF))
         {
             CopLINE_dec(PL_curcop);
-            warner(packWARN(WARN_SEMICOLON), "%s", PL_warn_nosemi);
+            Perl_warner(aTHX_ packWARN(WARN_SEMICOLON), "%s", PL_warn_nosemi);
             CopLINE_inc(PL_curcop);
         }
         d = s;
@@ -7206,8 +6404,7 @@ yyl_ampersand(pTHX_ char *s)
     }
 
     PL_tokenbuf[0] = '&';
-    s = scan_ident(s - 1, PL_tokenbuf + 1, C_ARRAY_END(PL_tokenbuf),
-                   CHECK_UNARY);
+    s = scan_ident(s - 1, PL_tokenbuf + 1, sizeof PL_tokenbuf - 1, TRUE);
     pl_yylval.ival = (OPpENTERSUB_AMPER<<8);
 
     if (PL_tokenbuf[1])
@@ -7231,7 +6428,6 @@ yyl_verticalbar(pTHX_ char *s)
             s -= 2;
             TOKEN(0);
         }
-        pl_yylval.ival = OP_OR;
         AOPERATOR(OROR);
     }
 
@@ -7267,20 +6463,13 @@ yyl_bang(pTHX_ char *s)
                 || ((*t == 'm' || *t == 's' || *t == 'y')
                     && !isWORDCHAR(t[1]))
                 || (*t == 't' && t[1] == 'r' && !isWORDCHAR(t[2])))
-                warner(packWARN(WARN_SYNTAX),
-                       "!=~ should be !~");
+                Perl_warner(aTHX_ packWARN(WARN_SYNTAX),
+                            "!=~ should be !~");
         }
 
         if (!PL_lex_allbrackets && PL_lex_fakeeof >= LEX_FAKEEOF_COMPARE) {
             s -= 2;
             TOKEN(0);
-        }
-
-        if (s[0] == '=') {
-            ck_warner_d(packWARN(WARN_EXPERIMENTAL__EQU),
-                    "The '!==' operator is experimental");
-            s++;
-            ChEop(OP_NEU);
         }
 
         ChEop(OP_NE);
@@ -7299,8 +6488,15 @@ yyl_snail(pTHX_ char *s)
     if (PL_expect == XPOSTDEREF)
         POSTDEREF(PERLY_SNAIL);
     PL_tokenbuf[0] = '@';
-    s = scan_ident(s, PL_tokenbuf + 1, C_ARRAY_END(PL_tokenbuf), 0);
-    S_warn_expect_operator(aTHX_ "Array", s, POP_OLDBUFPTR);
+    s = scan_ident(s, PL_tokenbuf + 1, sizeof PL_tokenbuf - 1, FALSE);
+    if (PL_expect == XOPERATOR) {
+        char *d = s;
+        if (PL_bufptr > s) {
+            d = PL_bufptr-1;
+            PL_bufptr = PL_oldbufptr;
+        }
+        no_op("Array", d);
+    }
     pl_yylval.ival = 0;
     if (!PL_tokenbuf[1]) {
         PREREF(PERLY_SNAIL);
@@ -7308,8 +6504,7 @@ yyl_snail(pTHX_ char *s)
     if (PL_lex_state == LEX_NORMAL || PL_lex_brackets)
         s = skipspace(s);
     if (   (PL_expect != XREF || PL_oldoldbufptr == PL_last_lop)
-        && intuit_more(s, PL_bufend, FROM_SNAIL,
-                       PL_tokenbuf, strlen(PL_tokenbuf)))
+        && intuit_more(s, PL_bufend))
     {
         if (*s == '{')
             PL_tokenbuf[0] = '%';
@@ -7353,7 +6548,7 @@ yyl_slash(pTHX_ char *s)
                 || memNE(PL_last_uni, "study", 5)
                 || isWORDCHAR_lazy_if_safe(PL_last_uni+5, PL_bufend, UTF)
          ))
-            check_unary();
+            check_uni();
         s = scan_pat(s,OP_MATCH);
         TERM(sublex_start());
     }
@@ -7397,11 +6592,13 @@ static int
 yyl_tilde(pTHX_ char *s)
 {
     bool bof;
-    if (FEATURE_SMARTMATCH_IS_ENABLED &&
-        s[1] == '~' && (PL_expect == XOPERATOR || PL_expect == XTERMORDORDOR)) {
+    if (s[1] == '~' && (PL_expect == XOPERATOR || PL_expect == XTERMORDORDOR)) {
         if (!PL_lex_allbrackets && PL_lex_fakeeof >= LEX_FAKEEOF_COMPARE)
             TOKEN(0);
         s += 2;
+        Perl_ck_warner_d(aTHX_
+            packWARN(WARN_EXPERIMENTAL__SMARTMATCH),
+            "Smartmatch is experimental");
         NCEop(OP_SMARTMATCH);
     }
     s++;
@@ -7444,7 +6641,7 @@ yyl_leftpointy(pTHX_ char *s)
 
     if (PL_expect != XOPERATOR) {
         if (s[1] != '<' && !memchr(s,'>', PL_bufend - s))
-            check_unary();
+            check_uni();
         if (s[1] == '<' && s[2] != '>')
             s = scan_heredoc(s);
         else
@@ -7521,10 +6718,15 @@ yyl_rightpointy(pTHX_ char *s)
 static int
 yyl_sglquote(pTHX_ char *s)
 {
-    s = S_scan_terminated(aTHX_ s, OP_CONST);
+    s = scan_str(s,FALSE,FALSE,FALSE,NULL);
+    if (!s)
+        missingterm(NULL, 0);
     COPLINE_SET_FROM_MULTI_END;
     DEBUG_T( { printbuf("### Saw string before %s\n", s); } );
-    S_warn_expect_operator(aTHX_ "String", s, FALSE);
+    if (PL_expect == XOPERATOR) {
+        no_op("String",s);
+    }
+    pl_yylval.ival = OP_CONST;
     TERM(sublex_start());
 }
 
@@ -7533,10 +6735,20 @@ yyl_dblquote(pTHX_ char *s)
 {
     char *d;
     STRLEN len;
-
-    s = S_scan_terminated(aTHX_ s, OP_CONST);
-    DEBUG_T( { printbuf("### Saw string before %s\n", s); } );
-    S_warn_expect_operator(aTHX_ "String", s, FALSE);
+    s = scan_str(s,FALSE,FALSE,FALSE,NULL);
+    DEBUG_T( {
+        if (s)
+            printbuf("### Saw string before %s\n", s);
+        else
+            PerlIO_printf(Perl_debug_log,
+                         "### Saw unterminated string\n");
+    } );
+    if (PL_expect == XOPERATOR) {
+            no_op("String",s);
+    }
+    if (!s)
+        missingterm(NULL, 0);
+    pl_yylval.ival = OP_CONST;
     /* FIXME. I think that this can be const if char *d is replaced by
        more localised variables.  */
     for (d = SvPV(PL_lex_stuff, len); len; len--, d++) {
@@ -7553,9 +6765,19 @@ yyl_dblquote(pTHX_ char *s)
 static int
 yyl_backtick(pTHX_ char *s)
 {
-    s = S_scan_terminated(aTHX_ s, OP_BACKTICK);
-    DEBUG_T( { printbuf("### Saw backtick string before %s\n", s); } );
-    S_warn_expect_operator(aTHX_ "Backticks", s, FALSE);
+    s = scan_str(s,FALSE,FALSE,FALSE,NULL);
+    DEBUG_T( {
+        if (s)
+            printbuf("### Saw backtick string before %s\n", s);
+        else
+            PerlIO_printf(Perl_debug_log,
+                         "### Saw unterminated backtick string\n");
+    } );
+    if (PL_expect == XOPERATOR)
+        no_op("Backticks",s);
+    if (!s)
+        missingterm(NULL, 0);
+    pl_yylval.ival = OP_BACKTICK;
     TERM(sublex_start());
 }
 
@@ -7563,9 +6785,10 @@ static int
 yyl_backslash(pTHX_ char *s)
 {
     if (PL_lex_inwhat == OP_SUBST && PL_lex_repl == PL_linestr && isDIGIT(*s))
-        ck_warner(packWARN(WARN_SYNTAX),"Can't use \\%c to mean $%c in expression",
-                  *s, *s);
-    S_warn_expect_operator(aTHX_ "Backslash", s, FALSE);
+        Perl_ck_warner(aTHX_ packWARN(WARN_SYNTAX),"Can't use \\%c to mean $%c in expression",
+                       *s, *s);
+    if (PL_expect == XOPERATOR)
+        no_op("Backslash",s);
     OPERATOR(REFGEN);
 }
 
@@ -7641,7 +6864,7 @@ yyl_croak_unrecognised(pTHX_ char *s)
                            10, UNI_DISPLAY_ISPRINT);
     }
     else {
-        c = form("\\x%02X", (U8)*s);
+        c = Perl_form(aTHX_ "\\x%02X", (unsigned char)*s);
     }
 
     if (s >= PL_linestart) {
@@ -7655,12 +6878,12 @@ yyl_croak_unrecognised(pTHX_ char *s)
         while (d > SvPVX(PL_linestr) && d[-1] && d[-1] != '\n')
             --d;
     }
-    len = UTF ? utf8_length((U8 *) d, (U8 *) s) : (STRLEN) (s - d);
+    len = UTF ? Perl_utf8_length(aTHX_ (U8 *) d, (U8 *) s) : (STRLEN) (s - d);
     if (len > UNRECOGNIZED_PRECEDE_COUNT) {
         d = UTF ? (char *) utf8_hop_back((U8 *) s, -UNRECOGNIZED_PRECEDE_COUNT, (U8 *)d) : s - UNRECOGNIZED_PRECEDE_COUNT;
     }
 
-    croak("Unrecognized character %s; marked by <-- HERE after %" UTF8f "<-- HERE near column %d", c,
+    Perl_croak(aTHX_  "Unrecognized character %s; marked by <-- HERE after %" UTF8f "<-- HERE near column %d", c,
                       UTF8fARG(UTF, (s - d), d),
                      (int) len + 1);
 }
@@ -7676,9 +6899,9 @@ yyl_require(pTHX_ char *s, I32 orig_keyword)
             || (s = force_version(s, TRUE), *s == 'v'))
     {
         *PL_tokenbuf = '\0';
-        s = force_word(s, BAREWORD, CHECK_KEYWORD | ALLOW_PACKAGE);
+        s = force_word(s,BAREWORD,TRUE,TRUE);
         if (isIDFIRST_lazy_if_safe(PL_tokenbuf,
-                                   C_ARRAY_END(PL_tokenbuf),
+                                   PL_tokenbuf + sizeof(PL_tokenbuf),
                                    UTF))
         {
             gv_stashpvn(PL_tokenbuf, strlen(PL_tokenbuf),
@@ -7751,26 +6974,27 @@ yyl_foreach(pTHX_ char *s)
             }
         }
         if (saw_core && !core_valid) {
-            croak("Missing $ on loop variable");
+            Perl_croak(aTHX_ "Missing $ on loop variable");
         }
 
         if (maybe_package && !saw_core) {
             /* skip optional package name, as in "for my abc $x (..)" */
             if (UNLIKELY(isIDFIRST_lazy_if_safe(p, PL_bufend, UTF))) {
                 STRLEN len;
-                p = scan_word(p, PL_tokenbuf, C_ARRAY_LENGTH(PL_tokenbuf),
-                              TRUE, &len);
+                p = scan_word(p, PL_tokenbuf, sizeof PL_tokenbuf, TRUE, &len);
                 p = skipspace(p);
                 paren_is_valid = FALSE;
             }
         }
 
         if (UNLIKELY(paren_is_valid && *p == '(')) {
-            ; /* fine - this is foreach my (list) */
+            Perl_ck_warner_d(aTHX_
+                             packWARN(WARN_EXPERIMENTAL__FOR_LIST),
+                             "for my (...) is experimental");
         }
         else if (UNLIKELY(*p != '$' && *p != '\\')) {
             /* "for myfoo (" will end up here, but with p pointing at the 'f' */
-            croak("Missing $ on loop variable");
+            Perl_croak(aTHX_ "Missing $ on loop variable");
         }
         /* The buffer may have been reallocated, update s */
         s = SvPVX(PL_linestr) + s_off;
@@ -7788,7 +7012,7 @@ yyl_do(pTHX_ char *s, I32 orig_keyword)
         char *d;
         STRLEN len;
         *PL_tokenbuf = '&';
-        d = scan_word(s, PL_tokenbuf + 1, C_ARRAY_LENGTH(PL_tokenbuf) - 1,
+        d = scan_word(s, PL_tokenbuf + 1, sizeof PL_tokenbuf - 1,
                       1, &len);
         if (len && memNEs(PL_tokenbuf+1, len, "CORE")
          && !keyword(PL_tokenbuf + 1, len, 0)) {
@@ -7808,67 +7032,42 @@ yyl_do(pTHX_ char *s, I32 orig_keyword)
     OPERATOR(KW_DO);
 }
 
-static const char *
-declarator_name(I32 k)
-{
-    switch (k) {
-        case KEY_my:    return "my";
-        case KEY_state: return "state";
-        case KEY_our:   return "our";
-        case KEY_field: return "field";
-        case KEY_catch: return "catch";
-        default: return "???";
-    }
-}
-
 static int
 yyl_my(pTHX_ char *s, I32 my)
 {
-    assert(my == KEY_my || my == KEY_state || my == KEY_our);
     if (PL_in_my) {
         PL_bufptr = s;
-        if (PL_in_my == KEY_catch) {
-            yyerror(form(
-                "Can't redeclare catch variable as \"%s\"",
-                    declarator_name(my)
-            ));
-        } else {
-            assert(PL_in_my == KEY_my || PL_in_my == KEY_state || PL_in_my == KEY_our);
-            yyerror(form(
-                "Can't redeclare \"%s\" in \"%s\"",
-                    declarator_name(my),
-                    declarator_name(PL_in_my)
-            ));
-        }
+        yyerror(Perl_form(aTHX_
+                          "Can't redeclare \"%s\" in \"%s\"",
+                           my       == KEY_my    ? "my" :
+                           my       == KEY_state ? "state" : "our",
+                           PL_in_my == KEY_my    ? "my" :
+                           PL_in_my == KEY_state ? "state" : "our"));
     }
     PL_in_my = (U16)my;
     s = skipspace(s);
     if (isIDFIRST_lazy_if_safe(s, PL_bufend, UTF)) {
         STRLEN len;
-        s = scan_word(s, PL_tokenbuf, C_ARRAY_LENGTH(PL_tokenbuf), TRUE, &len);
+        s = scan_word(s, PL_tokenbuf, sizeof PL_tokenbuf, TRUE, &len);
         if (memEQs(PL_tokenbuf, len, "sub"))
-            /* my sub ... */
             return yyl_sub(aTHX_ s, my);
-        if (memEQs(PL_tokenbuf, len, "method"))
-            /* my method ... */
-            return yyl_sub(aTHX_ s, KEY_method);
         PL_in_my_stash = find_in_my_stash(PL_tokenbuf, len);
         if (!PL_in_my_stash) {
             char tmpbuf[1024];
             int i;
             PL_bufptr = s;
-            i = my_snprintf(tmpbuf, C_ARRAY_LENGTH(tmpbuf),
-                            "No such class %.1000s", PL_tokenbuf);
-            PERL_MY_SNPRINTF_POST_GUARD(i, C_ARRAY_LENGTH(tmpbuf));
+            i = my_snprintf(tmpbuf, sizeof(tmpbuf), "No such class %.1000s", PL_tokenbuf);
+            PERL_MY_SNPRINTF_POST_GUARD(i, sizeof(tmpbuf));
             yyerror_pv(tmpbuf, UTF ? SVf_UTF8 : 0);
         }
     }
     else if (*s == '\\') {
         if (!FEATURE_MYREF_IS_ENABLED)
-            croak("The experimental declared_refs "
+            Perl_croak(aTHX_ "The experimental declared_refs "
                              "feature is not enabled");
-        ck_warner_d(packWARN(WARN_EXPERIMENTAL__DECLARED_REFS),
-                    "Declaring references is experimental");
+        Perl_ck_warner_d(aTHX_
+             packWARN(WARN_EXPERIMENTAL__DECLARED_REFS),
+            "Declaring references is experimental");
     }
     OPERATOR(KW_MY);
 }
@@ -7966,7 +7165,7 @@ yyl_fake_eof(pTHX_ U32 fake_eof, bool bof, char *s)
         if (PL_parser->in_pod) {
             /* Incest with pod. */
             if (    memBEGINPs(s, (STRLEN) (PL_bufend - s), "=cut")
-                && !isIDCONT_A(s[4]))
+                && !isALPHA(s[4]))
             {
                 SvPVCLEAR(PL_linestr);
                 PL_oldoldbufptr = PL_oldbufptr = s = PL_linestart = SvPVX(PL_linestr);
@@ -7994,8 +7193,8 @@ yyl_fake_eof(pTHX_ U32 fake_eof, bool bof, char *s)
 #ifdef ALTERNATE_SHEBANG
             else {
                 static char const as[] = ALTERNATE_SHEBANG;
-                if (*s == as[0] && strnEQ(s, as, C_ARRAY_LENGTH(as) - 1))
-                    d = s + (C_ARRAY_LENGTH(as) - 1);
+                if (*s == as[0] && strnEQ(s, as, sizeof(as) - 1))
+                    d = s + (sizeof(as) - 1);
             }
 #endif /* ALTERNATE_SHEBANG */
         }
@@ -8115,10 +7314,12 @@ yyl_fake_eof(pTHX_ U32 fake_eof, bool bof, char *s)
                 else
                     newargv = PL_origargv;
                 newargv[0] = ipath;
+#if !PERL_IOS
                 PERL_FPU_PRE_EXEC
                 PerlProc_execv(ipath, EXEC_ARGV_CAST(newargv));
                 PERL_FPU_POST_EXEC
-                croak("Can't exec %s", ipath);
+#endif
+                Perl_croak(aTHX_ "Can't exec %s", ipath);
             }
             if (d) {
                 while (*d && !isSPACE(*d))
@@ -8145,7 +7346,7 @@ yyl_fake_eof(pTHX_ U32 fake_eof, bool bof, char *s)
                             const char * const m = d1;
                             while (*d1 && !isSPACE(*d1))
                                 d1++;
-                            croak("Too late for \"-%.*s\" option",
+                            Perl_croak(aTHX_ "Too late for \"-%.*s\" option",
                                   (int)(d1 - m), m);
                         }
                         d1 = moreswitches(d1);
@@ -8204,13 +7405,14 @@ yyl_safe_bareword(pTHX_ char *s, const char lastchar)
     if ((lastchar == '*' || lastchar == '%' || lastchar == '&')
         && PL_parser->saw_infix_sigil)
     {
-        ck_warner_d(packWARN(WARN_AMBIGUOUS),
-                    "Operator or semicolon missing before %c%" UTF8f,
-                    lastchar,
-                    UTF8fARG(UTF, strlen(PL_tokenbuf), PL_tokenbuf));
-        ck_warner_d(packWARN(WARN_AMBIGUOUS),
-                    "Ambiguous use of %c resolved as operator %c",
-                    lastchar, lastchar);
+        Perl_ck_warner_d(aTHX_ packWARN(WARN_AMBIGUOUS),
+                         "Operator or semicolon missing before %c%" UTF8f,
+                         lastchar,
+                         UTF8fARG(UTF, strlen(PL_tokenbuf),
+                                  PL_tokenbuf));
+        Perl_ck_warner_d(aTHX_ packWARN(WARN_AMBIGUOUS),
+                         "Ambiguous use of %c resolved as operator %c",
+                         lastchar, lastchar);
     }
     TOKEN(BAREWORD);
 }
@@ -8285,7 +7487,8 @@ yyl_strictwarn_bareword(pTHX_ const char lastchar)
         if (!*d && !gv_stashpv(PL_tokenbuf, UTF ? SVf_UTF8 : 0)) {
             /* PL_warn_reserved is constant */
             GCC_DIAG_IGNORE_STMT(-Wformat-nonliteral);
-            warner(packWARN(WARN_RESERVED), PL_warn_reserved, PL_tokenbuf);
+            Perl_warner(aTHX_ packWARN(WARN_RESERVED), PL_warn_reserved,
+                        PL_tokenbuf);
             GCC_DIAG_RESTORE_STMT;
         }
     }
@@ -8305,7 +7508,7 @@ yyl_just_a_word(pTHX_ char *s, STRLEN len, I32 orig_keyword, struct code c)
     if (PL_expect == XOPERATOR) {
         if (PL_bufptr == PL_linestart) {
             CopLINE_dec(PL_curcop);
-            warner(packWARN(WARN_SEMICOLON), "%s", PL_warn_nosemi);
+            Perl_warner(aTHX_ packWARN(WARN_SEMICOLON), "%s", PL_warn_nosemi);
             CopLINE_inc(PL_curcop);
         }
         else
@@ -8317,17 +7520,16 @@ yyl_just_a_word(pTHX_ char *s, STRLEN len, I32 orig_keyword, struct code c)
 
     /* Get the rest if it looks like a package qualifier */
 
-    if ((*s == '\'' && FEATURE_APOS_AS_NAME_SEP_IS_ENABLED)
-        || (*s == ':' && s[1] == ':')) {
+    if (*s == '\'' || (*s == ':' && s[1] == ':')) {
         STRLEN morelen;
-        s = scan_word(s, PL_tokenbuf + len, C_ARRAY_LENGTH(PL_tokenbuf) - len,
+        s = scan_word(s, PL_tokenbuf + len, sizeof PL_tokenbuf - len,
                       TRUE, &morelen);
         if (no_op_error) {
-            S_warn_expect_operator(aTHX_ "Bareword",s,FALSE);
+            no_op("Bareword",s);
             no_op_error = FALSE;
         }
         if (!morelen)
-            croak("Bad name after %" UTF8f "%s",
+            Perl_croak(aTHX_ "Bad name after %" UTF8f "%s",
                     UTF8fARG(UTF, len, PL_tokenbuf),
                     *s == '\'' ? "'" : "::");
         len += morelen;
@@ -8335,7 +7537,7 @@ yyl_just_a_word(pTHX_ char *s, STRLEN len, I32 orig_keyword, struct code c)
     }
 
     if (no_op_error)
-        S_warn_expect_operator(aTHX_ "Bareword",s,FALSE);
+        no_op("Bareword",s);
 
     /* See if the name is "Foo::",
        in which case Foo is a bareword
@@ -8344,10 +7546,10 @@ yyl_just_a_word(pTHX_ char *s, STRLEN len, I32 orig_keyword, struct code c)
     if (len > 2 && PL_tokenbuf[len - 2] == ':' && PL_tokenbuf[len - 1] == ':') {
         if (ckWARN(WARN_BAREWORD)
             && ! gv_fetchpvn_flags(PL_tokenbuf, len, UTF ? SVf_UTF8 : 0, SVt_PVHV))
-            warner(packWARN(WARN_BAREWORD),
-                   "Bareword \"%" UTF8f
-                   "\" refers to nonexistent package",
-                   UTF8fARG(UTF, len, PL_tokenbuf));
+            Perl_warner(aTHX_ packWARN(WARN_BAREWORD),
+                        "Bareword \"%" UTF8f
+                        "\" refers to nonexistent package",
+                        UTF8fARG(UTF, len, PL_tokenbuf));
         len -= 2;
         PL_tokenbuf[len] = '\0';
         c.gv = NULL;
@@ -8550,18 +7752,19 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
         return yyl_just_a_word(aTHX_ s, len, orig_keyword, c);
 
     case KEY___FILE__:
-        FUN0OP(newSVOP(OP_CONST, OPpCONST_TOKEN_FILE<<8,
-                newSVpv(CopFILE(PL_curcop),0)) );
+        FUN0OP( newSVOP(OP_CONST, 0, newSVpv(CopFILE(PL_curcop),0)) );
 
     case KEY___LINE__:
-        FUN0OP(newSVOP(OP_CONST, OPpCONST_TOKEN_LINE<<8,
-                newSVpvf("%" LINE_Tf, CopLINE(PL_curcop))));
+        FUN0OP(
+            newSVOP(OP_CONST, 0,
+                Perl_newSVpvf(aTHX_ "%" IVdf, (IV)CopLINE(PL_curcop)))
+        );
 
     case KEY___PACKAGE__:
-        FUN0OP(newSVOP(OP_CONST, OPpCONST_TOKEN_PACKAGE<<8,
-                (PL_curstash
-                     ? newSVhek(HvNAME_HEK(PL_curstash))
-                     : &PL_sv_undef))
+        FUN0OP(
+            newSVOP(OP_CONST, 0, (PL_curstash
+                                     ? newSVhek(HvNAME_HEK(PL_curstash))
+                                     : &PL_sv_undef))
         );
 
     case KEY___DATA__:
@@ -8571,16 +7774,9 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
         return yyl_fake_eof(aTHX_ LEX_FAKE_EOF, FALSE, s);
 
     case KEY___SUB__:
-        /* If !CvCLONE(PL_compcv) then rpeep will probably turn this into an
-         * OP_CONST. We need to make it big enough to allow room for that if
-         * so */
         FUN0OP(CvCLONE(PL_compcv)
                     ? newOP(OP_RUNCV, 0)
-                    : newSVOP(OP_RUNCV, 0, &PL_sv_undef));
-
-    case KEY___CLASS__:
-        ck_warner_d(packWARN(WARN_EXPERIMENTAL__CLASS), "__CLASS__ is experimental");
-        FUN0(OP_CLASSNAME);
+                    : newPVOP(OP_RUNCV,0,NULL));
 
     case KEY_AUTOLOAD:
     case KEY_DESTROY:
@@ -8593,15 +7789,6 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
             return yyl_sub(aTHX_ PL_bufptr, key);
         return yyl_just_a_word(aTHX_ s, len, orig_keyword, c);
 
-    case KEY_ADJUST:
-        ck_warner_d(packWARN(WARN_EXPERIMENTAL__CLASS), "ADJUST is experimental");
-
-        /* The way that KEY_CHECK et.al. are handled currently are nothing
-         * short of crazy. We won't copy that model for new phasers, but use
-         * this as an experiment to test if this will work
-         */
-        PHASERBLOCK(KEY_ADJUST);
-
     case KEY_abs:
         UNI(OP_ABS);
 
@@ -8611,18 +7798,10 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
     case KEY_accept:
         LOP(OP_ACCEPT,XTERM);
 
-    case KEY_all:
-        ck_warner_d(packWARN(WARN_EXPERIMENTAL__KEYWORD_ALL), "all is experimental");
-        BLKLOP(OP_ALLSTART);
-
     case KEY_and:
         if (!PL_lex_allbrackets && PL_lex_fakeeof >= LEX_FAKEEOF_LOWLOGIC)
             return REPORT(0);
         OPERATOR(ANDOP);
-
-    case KEY_any:
-        ck_warner_d(packWARN(WARN_EXPERIMENTAL__KEYWORD_ANY), "any is experimental");
-        BLKLOP(OP_ANYSTART);
 
     case KEY_atan2:
         LOP(OP_ATAN2,XTERM);
@@ -8640,19 +7819,12 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
         FUN0(OP_BREAK);
 
     case KEY_catch:
+        Perl_ck_warner_d(aTHX_
+            packWARN(WARN_EXPERIMENTAL__TRY), "try/catch is experimental");
         PREBLOCK(KW_CATCH);
 
     case KEY_chop:
         UNI(OP_CHOP);
-
-    case KEY_class:
-        ck_warner_d(packWARN(WARN_EXPERIMENTAL__CLASS), "class is experimental");
-
-        s = force_word(s, BAREWORD, ALLOW_PACKAGE);
-        s = skipspace(s);
-        s = force_strict_version(s);
-        PL_expect = XATTRBLOCK;
-        TOKEN(KW_CLASS);
 
     case KEY_continue:
         /* We have to disambiguate the two senses of
@@ -8711,8 +7883,8 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
         PREBLOCK(KW_DEFAULT);
 
     case KEY_defer:
-        ck_warner_d(packWARN(WARN_EXPERIMENTAL__DEFER), "defer is experimental");
-        PL_hints |= HINT_BLOCK_SCOPE;
+        Perl_ck_warner_d(aTHX_
+            packWARN(WARN_EXPERIMENTAL__DEFER), "defer is experimental");
         PREBLOCK(KW_DEFER);
 
     case KEY_do:
@@ -8755,13 +7927,6 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
         if (!PL_lex_allbrackets && PL_lex_fakeeof >= LEX_FAKEEOF_COMPARE)
             return REPORT(0);
         ChEop(OP_SEQ);
-
-    case KEY_equ:
-        ck_warner_d(packWARN(WARN_EXPERIMENTAL__EQU),
-                    "The 'equ' operator is experimental");
-        if (!PL_lex_allbrackets && PL_lex_fakeeof >= LEX_FAKEEOF_COMPARE)
-            return REPORT(0);
-        ChEop(OP_SEQU);
 
     case KEY_exists:
         UNI(OP_EXISTS);
@@ -8814,19 +7979,9 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
     case KEY_endgrent:
         FUN0(OP_EGRENT);
 
-    case KEY_field:
-        /* TODO: maybe this should use the same parser/grammar structures as
-         * `my`, but it's also rather messy because of the `our` conflation
-         */
-        ck_warner_d(packWARN(WARN_EXPERIMENTAL__CLASS), "field is experimental");
-
-        croak_kw_unless_class("field");
-
-        PL_parser->in_my = KEY_field;
-        OPERATOR(KW_FIELD);
-
     case KEY_finally:
-        ck_warner_d(packWARN(WARN_EXPERIMENTAL__TRY), "try/catch/finally is experimental");
+        Perl_ck_warner_d(aTHX_
+            packWARN(WARN_EXPERIMENTAL__TRY), "try/catch/finally is experimental");
         PREBLOCK(KW_FINALLY);
 
     case KEY_for:
@@ -8950,6 +8105,8 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
 
     case KEY_given:
         pl_yylval.ival = CopLINE(PL_curcop);
+        Perl_ck_warner_d(aTHX_ packWARN(WARN_EXPERIMENTAL__SMARTMATCH),
+                         "given is experimental");
         OPERATOR(KW_GIVEN);
 
     case KEY_glob:
@@ -9053,7 +8210,6 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
     case KEY_our:
     case KEY_my:
     case KEY_state:
-        PL_hints |= HINT_BLOCK_SCOPE;
         return yyl_my(aTHX_ s, key);
 
     case KEY_next:
@@ -9063,13 +8219,6 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
         if (!PL_lex_allbrackets && PL_lex_fakeeof >= LEX_FAKEEOF_COMPARE)
             return REPORT(0);
         ChEop(OP_SNE);
-
-    case KEY_neu:
-        ck_warner_d(packWARN(WARN_EXPERIMENTAL__EQU),
-                    "The 'neu' operator is experimental");
-        if (!PL_lex_allbrackets && PL_lex_fakeeof >= LEX_FAKEEOF_COMPARE)
-            return REPORT(0);
-        ChEop(OP_SNEU);
 
     case KEY_no:
         s = tokenize_use(0, s);
@@ -9088,8 +8237,7 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
         s = skipspace(s);
         if (isIDFIRST_lazy_if_safe(s, PL_bufend, UTF)) {
             const char *t;
-            char *d = scan_word(s, PL_tokenbuf, C_ARRAY_LENGTH(PL_tokenbuf),
-                                FALSE, &len);
+            char *d = scan_word(s, PL_tokenbuf, sizeof PL_tokenbuf, FALSE, &len);
             for (t=d; isSPACE(*t);)
                 t++;
             if ( *t && memCHRs("|&*+-=!?:.", *t) && ckWARN_d(WARN_PRECEDENCE)
@@ -9098,9 +8246,9 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
                 && !(t[0] == ':' && t[1] == ':')
                 && !keyword(s, d-s, 0)
             ) {
-                warner(packWARN(WARN_PRECEDENCE),
-                       "Precedence problem: open %" UTF8f " should be open(%" UTF8f ")",
-                       UTF8fARG(UTF, d-s, s), UTF8fARG(UTF, d-s, s));
+                Perl_warner(aTHX_ packWARN(WARN_PRECEDENCE),
+                   "Precedence problem: open %" UTF8f " should be open(%" UTF8f ")",
+                    UTF8fARG(UTF, d-s, s), UTF8fARG(UTF, d-s, s));
             }
         }
         LOP(OP_OPEN,XTERM);
@@ -9144,7 +8292,7 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
         LOP(OP_PACK,XTERM);
 
     case KEY_package:
-        s = force_word(s, BAREWORD, ALLOW_PACKAGE);
+        s = force_word(s,BAREWORD,FALSE,TRUE);
         s = skipspace(s);
         s = force_strict_version(s);
         PREBLOCK(KW_PACKAGE);
@@ -9153,8 +8301,11 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
         LOP(OP_PIPE_OP,XTERM);
 
     case KEY_q:
-        s = S_scan_terminated(aTHX_ s, OP_CONST);
+        s = scan_str(s,FALSE,FALSE,FALSE,NULL);
+        if (!s)
+            missingterm(NULL, 0);
         COPLINE_SET_FROM_MULTI_END;
+        pl_yylval.ival = OP_CONST;
         TERM(sublex_start());
 
     case KEY_quotemeta:
@@ -9164,7 +8315,10 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
         return yyl_qw(aTHX_ s, len);
 
     case KEY_qq:
-        s = S_scan_terminated(aTHX_ s, OP_STRINGIFY);
+        s = scan_str(s,FALSE,FALSE,FALSE,NULL);
+        if (!s)
+            missingterm(NULL, 0);
+        pl_yylval.ival = OP_STRINGIFY;
         if (SvIVX(PL_lex_stuff) == '\'')
             SvIV_set(PL_lex_stuff, 0);	/* qq'$foo' should interpolate */
         TERM(sublex_start());
@@ -9174,7 +8328,10 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
         TERM(sublex_start());
 
     case KEY_qx:
-        s = S_scan_terminated(aTHX_ s, OP_BACKTICK);
+        s = scan_str(s,FALSE,FALSE,FALSE,NULL);
+        if (!s)
+            missingterm(NULL, 0);
+        pl_yylval.ival = OP_BACKTICK;
         TERM(sublex_start());
 
     case KEY_return:
@@ -9327,7 +8484,7 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
         checkcomma(s,PL_tokenbuf,"subroutine name");
         s = skipspace(s);
         PL_expect = XTERM;
-        s = force_word(s, BAREWORD, CHECK_KEYWORD | ALLOW_PACKAGE);
+        s = force_word(s,BAREWORD,TRUE,TRUE);
         LOP(OP_SORT,XREF);
 
     case KEY_split:
@@ -9353,11 +8510,6 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
 
     case KEY_substr:
         LOP(OP_SUBSTR,XTERM);
-
-    case KEY_method:
-        /* For now we just treat 'method' identical to 'sub' plus a warning */
-        ck_warner_d(packWARN(WARN_EXPERIMENTAL__CLASS), "method is experimental");
-        return yyl_sub(aTHX_ s, KEY_method);
 
     case KEY_format:
     case KEY_sub:
@@ -9412,6 +8564,8 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
 
     case KEY_try:
         pl_yylval.ival = CopLINE(PL_curcop);
+        Perl_ck_warner_d(aTHX_
+            packWARN(WARN_EXPERIMENTAL__TRY), "try/catch is experimental");
         PREBLOCK(KW_TRY);
 
     case KEY_uc:
@@ -9467,6 +8621,9 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
         if (!PL_lex_allbrackets && PL_lex_fakeeof >= LEX_FAKEEOF_NONEXPR)
             return REPORT(0);
         pl_yylval.ival = CopLINE(PL_curcop);
+        Perl_ck_warner_d(aTHX_
+            packWARN(WARN_EXPERIMENTAL__SMARTMATCH),
+            "when is experimental");
         OPERATOR(KW_WHEN);
 
     case KEY_while:
@@ -9503,7 +8660,7 @@ yyl_word_or_keyword(pTHX_ char *s, STRLEN len, I32 key, I32 orig_keyword, struct
             }
             Mop(OP_REPEAT);
         }
-        check_unary();
+        check_uni();
         return yyl_just_a_word(aTHX_ s, len, orig_keyword, c);
 
     case KEY_xor:
@@ -9522,16 +8679,15 @@ yyl_key_core(pTHX_ char *s, STRLEN len, struct code c)
     STRLEN olen = len;
     char *d = s;
     s += 2;
-    s = scan_word(s, PL_tokenbuf, C_ARRAY_LENGTH(PL_tokenbuf), FALSE, &len);
+    s = scan_word(s, PL_tokenbuf, sizeof PL_tokenbuf, FALSE, &len);
     if ((*s == ':' && s[1] == ':')
-        || (!(key = keyword(PL_tokenbuf, len, 1)) && *s == '\'' &&
-            FEATURE_APOS_AS_NAME_SEP_IS_ENABLED))
+        || (!(key = keyword(PL_tokenbuf, len, 1)) && *s == '\''))
     {
         Copy(PL_bufptr, PL_tokenbuf, olen, char);
         return yyl_just_a_word(aTHX_ d, olen, 0, c);
     }
     if (!key)
-        croak("CORE::%" UTF8f " is not a keyword",
+        Perl_croak(aTHX_ "CORE::%" UTF8f " is not a keyword",
                           UTF8fARG(UTF, len, PL_tokenbuf));
     if (key < 0)
         key = -key;
@@ -9542,51 +8698,6 @@ yyl_key_core(pTHX_ char *s, STRLEN len, struct code c)
 
     /* Known to be a reserved word at this point */
     return yyl_word_or_keyword(aTHX_ s, len, key, orig_keyword, c);
-}
-
-struct Perl_custom_infix_result {
-    struct Perl_custom_infix *def;
-    SV                       *parsedata;
-};
-
-static enum yytokentype tokentype_for_plugop(struct Perl_custom_infix *def)
-{
-    enum Perl_custom_infix_precedence prec = def->prec;
-    if(prec <= INFIX_PREC_LOW)
-        return PLUGIN_LOW_OP;
-    if(prec <= INFIX_PREC_LOGICAL_OR_LOW)
-        return PLUGIN_LOGICAL_OR_LOW_OP;
-    if(prec <= INFIX_PREC_LOGICAL_AND_LOW)
-        return PLUGIN_LOGICAL_AND_LOW_OP;
-    if(prec <= INFIX_PREC_ASSIGN)
-        return PLUGIN_ASSIGN_OP;
-    if(prec <= INFIX_PREC_LOGICAL_OR)
-        return PLUGIN_LOGICAL_OR_OP;
-    if(prec <= INFIX_PREC_LOGICAL_AND)
-        return PLUGIN_LOGICAL_AND_OP;
-    if(prec <= INFIX_PREC_REL)
-        return PLUGIN_REL_OP;
-    if(prec <= INFIX_PREC_ADD)
-        return PLUGIN_ADD_OP;
-    if(prec <= INFIX_PREC_MUL)
-        return PLUGIN_MUL_OP;
-    if(prec <= INFIX_PREC_POW)
-        return PLUGIN_POW_OP;
-    return PLUGIN_HIGH_OP;
-}
-
-OP *
-Perl_build_infix_plugin(pTHX_ OP *lhs, OP *rhs, void *tokendata)
-{
-    PERL_ARGS_ASSERT_BUILD_INFIX_PLUGIN;
-
-    struct Perl_custom_infix_result *result = (struct Perl_custom_infix_result *)tokendata;
-    SAVEFREEPV(result);
-    if(result->parsedata)
-        SAVEFREESV(result->parsedata);
-
-    return (*result->def->build_op)(aTHX_
-        &result->parsedata, lhs, rhs, result->def);
 }
 
 static int
@@ -9602,7 +8713,7 @@ yyl_keylookup(pTHX_ char *s, GV *gv)
     c.gv = gv;
 
     PL_bufptr = s;
-    s = scan_word(s, PL_tokenbuf, C_ARRAY_LENGTH(PL_tokenbuf), FALSE, &len);
+    s = scan_word(s, PL_tokenbuf, sizeof PL_tokenbuf, FALSE, &len);
 
     /* Some keywords can be followed by any delimiter, including ':' */
     anydelim = word_takes_any_delimiter(PL_tokenbuf, len);
@@ -9645,31 +8756,7 @@ yyl_keylookup(pTHX_ char *s, GV *gv)
             if (!PL_nexttoke) PL_expect = XOPERATOR;
             return REPORT(PLUGEXPR);
         } else {
-            croak("Bad plugin affecting keyword '%s'", PL_tokenbuf);
-        }
-    }
-
-    /* Check for plugged-in named operator */
-    if(PLUGINFIX_IS_ENABLED) {
-        struct Perl_custom_infix *def;
-        STRLEN result;
-        result = PL_infix_plugin(aTHX_ PL_tokenbuf, len, &def);
-        if(result) {
-            if(result != len)
-                croak("Bad infix plugin result (%zd) - did not consume entire identifier <%s>\n",
-                    result, PL_tokenbuf);
-            PL_bufptr = s = d;
-            struct Perl_custom_infix_result *result;
-            Newx(result, 1, struct Perl_custom_infix_result);
-            result->def = def;
-            result->parsedata = NULL;
-            if(def->parse) {
-                (*def->parse)(aTHX_ &result->parsedata, def);
-                s = PL_bufptr; /* restore local s variable */
-            }
-            pl_yylval.pval = result;
-            CLINE;
-            OPERATOR(tokentype_for_plugop(def));
+            Perl_croak(aTHX_ "Bad plugin affecting keyword '%s'", PL_tokenbuf);
         }
     }
 
@@ -9686,7 +8773,7 @@ yyl_keylookup(pTHX_ char *s, GV *gv)
 
     /* Check for lexical sub */
     if (PL_expect != XOPERATOR) {
-        char tmpbuf[C_ARRAY_LENGTH(PL_tokenbuf) + 1];
+        char tmpbuf[sizeof PL_tokenbuf + 1];
         *tmpbuf = '&';
         Copy(PL_tokenbuf, tmpbuf+1, len, char);
         c.off = pad_findmy_pvn(tmpbuf, len+1, 0);
@@ -9703,8 +8790,7 @@ yyl_keylookup(pTHX_ char *s, GV *gv)
                                   SVt_PVCV);
                 c.off = 0;
                 if (!c.gv) {
-                    ASSUME(c.sv && SvREFCNT(c.sv) == 1);
-                    SvREFCNT_dec(c.sv);
+                    sv_free(c.sv);
                     c.sv = NULL;
                     return yyl_just_a_word(aTHX_ s, len, 0, c);
                 }
@@ -9752,34 +8838,6 @@ yyl_try(pTHX_ char *s)
     int tok;
 
   retry:
-    /* Check for plugged-in symbolic operator */
-    if(PLUGINFIX_IS_ENABLED && isPLUGINFIX_FIRST(*s)) {
-        struct Perl_custom_infix *def;
-        char *s_end = s, *d = PL_tokenbuf;
-        STRLEN len;
-
-        /* Copy the longest sequence of isPLUGINFIX() chars into PL_tokenbuf */
-        while(s_end < PL_bufend && d < C_ARRAY_END(PL_tokenbuf)-1 && isPLUGINFIX(*s_end))
-            *d++ = *s_end++;
-        *d = '\0';
-
-        if((len = (*PL_infix_plugin)(aTHX_ PL_tokenbuf, s_end - s, &def))) {
-            s += len;
-            struct Perl_custom_infix_result *result;
-            Newx(result, 1, struct Perl_custom_infix_result);
-            result->def = def;
-            result->parsedata = NULL;
-            if(def->parse) {
-                PL_bufptr = s;
-                (*def->parse)(aTHX_ &result->parsedata, def);
-                s = PL_bufptr; /* restore local s variable */
-            }
-            pl_yylval.pval = result;
-            CLINE;
-            OPERATOR(tokentype_for_plugop(def));
-        }
-    }
-
     switch (*s) {
     default:
         if (UTF ? isIDFIRST_utf8_safe(s, PL_bufend) : isALNUMC(*s)) {
@@ -9847,13 +8905,12 @@ yyl_try(pTHX_ char *s)
                     ++svp;
                     sv_catpvs(PL_linestr, ";");
                 }
-                SvREFCNT_dec(MUTABLE_SV(PL_preambleav));
+                sv_free(MUTABLE_SV(PL_preambleav));
                 PL_preambleav = NULL;
             }
             if (PL_minus_E)
                 sv_catpvs(PL_linestr,
-                          "use feature ':" STRINGIFY(PERL_REVISION) "." STRINGIFY(PERL_VERSION) "'; "
-                          "use builtin ':" STRINGIFY(PERL_REVISION) "." STRINGIFY(PERL_VERSION) "';");
+                          "use feature ':" STRINGIFY(PERL_REVISION) "." STRINGIFY(PERL_VERSION) "';");
             if (PL_minus_n || PL_minus_p) {
                 sv_catpvs(PL_linestr, "LINE: while (<>) {"/*}*/);
                 if (PL_minus_l)
@@ -9866,8 +8923,8 @@ yyl_try(pTHX_ char *s)
                             && strchr(PL_splitstr + 1, *PL_splitstr))
                         {
                             /* strchr is ok, because -F pattern can't contain
-                             * embedded NULs */
-                            sv_catpvf(PL_linestr, "our @F=split(%s);", PL_splitstr);
+                             * embeddded NULs */
+                            Perl_sv_catpvf(aTHX_ PL_linestr, "our @F=split(%s);", PL_splitstr);
                         }
                         else {
                             /* "q\0${splitstr}\0" is legal perl. Yes, even NUL
@@ -9902,7 +8959,13 @@ yyl_try(pTHX_ char *s)
             return tok;
         goto retry_bufptr;
 
-    case ' ': case '\t': case '\f': case '\r': case '\v':
+    case '\r':
+#ifdef PERL_STRICT_CR
+        Perl_warn(aTHX_ "Illegal character \\%03o (carriage return)", '\r');
+        Perl_croak(aTHX_
+      "\t(Maybe you didn't strip carriage returns after a network transfer?)\n");
+#endif
+    case ' ': case '\t': case '\f': case '\v':
         s++;
         goto retry;
 
@@ -9995,12 +9058,6 @@ yyl_try(pTHX_ char *s)
                     s -= 2;
                     TOKEN(0);
                 }
-                if (s[0] == '=') {
-                    ck_warner_d(packWARN(WARN_EXPERIMENTAL__EQU),
-                            "The '===' operator is experimental");
-                    s++;
-                    ChEop(OP_EQU);
-                }
                 ChEop(OP_EQ);
             }
             if (tmp == '>') {
@@ -10016,8 +9073,8 @@ yyl_try(pTHX_ char *s)
                 PMop(OP_MATCH);
             if (tmp && isSPACE(*s) && ckWARN(WARN_SYNTAX)
                 && memCHRs("+-*/%.^&|<",tmp))
-                warner(packWARN(WARN_SYNTAX),
-                       "Reversed %c= operator",(int)tmp);
+                Perl_warner(aTHX_ packWARN(WARN_SYNTAX),
+                            "Reversed %c= operator",(int)tmp);
             s--;
             if (PL_expect == XSTATE
                 && isALPHA(tmp)
@@ -10030,8 +9087,7 @@ yyl_try(pTHX_ char *s)
                     while (s < d) {
                         if (*s++ == '\n') {
                             incline(s, PL_bufend);
-                            if (memBEGINPs(s, (STRLEN) (PL_bufend - s), "=cut")
-                                && !isIDCONT_A(s[4]))
+                            if (memBEGINs(s, (STRLEN) (PL_bufend - s), "=cut"))
                             {
                                 s = (char *) memchr(s,'\n', d - s);
                                 if (s)
@@ -10052,7 +9108,11 @@ yyl_try(pTHX_ char *s)
         }
         if (PL_expect == XBLOCK) {
             const char *t = s;
+#ifdef PERL_STRICT_CR
+            while (SPACE_OR_TAB(*t))
+#else
             while (SPACE_OR_TAB(*t) || *t == '\r')
+#endif
                 t++;
             if (*t == '\n' || *t == '#') {
                 ENTER_with_name("lex_format");
@@ -10114,7 +9174,11 @@ yyl_try(pTHX_ char *s)
 
     case '.':
         if (PL_lex_formbrack && PL_lex_brackets == PL_lex_formbrack
+#ifdef PERL_STRICT_CR
+            && s[1] == '\n'
+#else
             && (s[1] == '\n' || (s[1] == '\r' && s[2] == '\n'))
+#endif
             && (s == PL_linestart || s[-1] == '\n') )
         {
             PL_expect = XSTATE;
@@ -10156,7 +9220,8 @@ yyl_try(pTHX_ char *s)
     case '5': case '6': case '7': case '8': case '9':
         s = scan_num(s, &pl_yylval);
         DEBUG_T( { printbuf("### Saw number in %s\n", s); } );
-        S_warn_expect_operator(aTHX_ "Number", s, FALSE);
+        if (PL_expect == XOPERATOR)
+            no_op("Number",s);
         TERM(THING);
 
     case '\'':
@@ -10174,7 +9239,7 @@ yyl_try(pTHX_ char *s)
     case 'v':
         if (isDIGIT(s[1]) && PL_expect != XOPERATOR) {
             char *start = s + 2;
-            while (isDIGIT_or_UNDERSCORE(*start))
+            while (isDIGIT(*start) || *start == '_')
                 start++;
             if (*start == '.' && isDIGIT(start[1])) {
                 s = scan_num(s, &pl_yylval);
@@ -10301,35 +9366,26 @@ yyl_try(pTHX_ char *s)
 int
 Perl_yylex(pTHX)
 {
-    PERL_ARGS_ASSERT_YYLEX;
-
     char *s = PL_bufptr;
 
-    if (UNLIKELY(PL_parser->recheck_charset_validity)) {
+    if (UNLIKELY(PL_parser->recheck_utf8_validity)) {
         const U8* first_bad_char_loc;
         if (UTF && UNLIKELY(! is_utf8_string_loc((U8 *) PL_bufptr,
                                                         PL_bufend - PL_bufptr,
                                                         &first_bad_char_loc)))
         {
-            force_out_malformed_utf8_message_(first_bad_char_loc,
+            _force_out_malformed_utf8_message(first_bad_char_loc,
                                               (U8 *) PL_bufend,
                                               0,
-                                              MALFORMED_UTF8_DIE);
+                                              1 /* 1 means die */ );
             NOT_REACHED; /* NOTREACHED */
         }
-        else if (ONLY_ASCII && UNLIKELY(! is_ascii_string_loc(
-                                                        (U8 *) PL_bufptr,
-                                                        PL_bufend - PL_bufptr,
-                                                        &first_bad_char_loc)))
-        {
-            yyerror_non_ascii_message(first_bad_char_loc);
-        }
-        PL_parser->recheck_charset_validity = FALSE;
+        PL_parser->recheck_utf8_validity = FALSE;
     }
     DEBUG_T( {
         SV* tmp = newSVpvs("");
-        PerlIO_printf(Perl_debug_log, "### %" LINE_Tf ":LEX_%s/X%s %s\n",
-            CopLINE(PL_curcop),
+        PerlIO_printf(Perl_debug_log, "### %" IVdf ":LEX_%s/X%s %s\n",
+            (IV)CopLINE(PL_curcop),
             lex_state_names[PL_lex_state],
             exp_name[PL_expect],
             pv_display(tmp, s, strlen(s), 0, 60));
@@ -10399,7 +9455,7 @@ Perl_yylex(pTHX)
             NEXTVAL_NEXTTOKE.ival = OP_JOIN;	/* emulate join($", ...) */
             force_next(FUNC);
         }
-        /* Convert (?{...}) or (*{...}) and friends to 'do {...}' */
+        /* Convert (?{...}) and friends to 'do {...}' */
         if (PL_lex_inpat && *PL_bufptr == '(') {
             PL_parser->lex_shared->re_eval_start = PL_bufptr;
             PL_bufptr += 2;
@@ -10420,9 +9476,7 @@ Perl_yylex(pTHX)
         return yylex();
 
     case LEX_INTERPENDMAYBE:
-        if (intuit_more(PL_bufptr, PL_bufend, FROM_INTERDEPENDMAYBE,
-                        PL_oldbufptr, PL_bufptr - PL_oldbufptr))
-        {
+        if (intuit_more(PL_bufptr, PL_bufend)) {
             PL_lex_state = LEX_INTERPNORMAL;	/* false alarm, more expr */
             break;
         }
@@ -10440,7 +9494,7 @@ Perl_yylex(pTHX)
             && SvEVALED(PL_lex_repl))
         {
             if (PL_bufptr != PL_bufend)
-                croak("Bad evalled substitution pattern");
+                Perl_croak(aTHX_ "Bad evalled substitution pattern");
             PL_lex_repl = NULL;
         }
         /* Paranoia.  re_eval_start is adjusted when S_scan_heredoc sets
@@ -10451,7 +9505,7 @@ Perl_yylex(pTHX)
          || PL_parser->lex_shared->re_eval_str) {
             SV *sv;
             if (*PL_bufptr != ')')
-                croak("Sequence (?{...}) not terminated with ')'");
+                Perl_croak(aTHX_ "Sequence (?{...}) not terminated with ')'");
             PL_bufptr++;
             /* having compiled a (?{..}) expression, return the original
              * text too, as a const */
@@ -10477,7 +9531,7 @@ Perl_yylex(pTHX)
     case LEX_INTERPCONCAT:
 #ifdef DEBUGGING
         if (PL_lex_brackets)
-            croak("panic: INTERPCONCAT, lex_brackets=%ld",
+            Perl_croak(aTHX_ "panic: INTERPCONCAT, lex_brackets=%ld",
                        (long) PL_lex_brackets);
 #endif
         if (PL_bufptr == PL_bufend)
@@ -10553,28 +9607,29 @@ Perl_yylex(pTHX)
         return yyl_sigvar(aTHX_ s);
     }
 
-    /* yyl_try() and its callees might consult PL_parser->saw_infix_sigil.
-       On its return, we then need to set it to indicate whether the token we
-       just encountered was an infix operator that (if we hadn't been expecting
-       an operator) have been a sigil.
-    */
-    bool expected_operator = (PL_expect == XOPERATOR);
-    int ret = yyl_try(aTHX_ s);
-    switch (pl_yylval.ival) {
-      case OP_BIT_AND:
-      case OP_MODULO:
-      case OP_MULTIPLY:
-      case OP_NBIT_AND:
-        if (expected_operator) {
-            PL_parser->saw_infix_sigil = 1;
-            break;
+    {
+        /* yyl_try() and its callees might consult PL_parser->saw_infix_sigil.
+           On its return, we then need to set it to indicate whether the token
+           we just encountered was an infix operator that (if we hadn't been
+           expecting an operator) have been a sigil.
+        */
+        bool expected_operator = (PL_expect == XOPERATOR);
+        int ret = yyl_try(aTHX_ s);
+        switch (pl_yylval.ival) {
+        case OP_BIT_AND:
+        case OP_MODULO:
+        case OP_MULTIPLY:
+        case OP_NBIT_AND:
+            if (expected_operator) {
+                PL_parser->saw_infix_sigil = 1;
+                break;
+            }
+            /* FALLTHROUGH */
+        default:
+            PL_parser->saw_infix_sigil = 0;
         }
-        /* FALLTHROUGH */
-      default:
-        PL_parser->saw_infix_sigil = 0;
+        return ret;
     }
-
-    return ret;
 }
 
 
@@ -10604,8 +9659,6 @@ Perl_yylex(pTHX)
 static int
 S_pending_ident(pTHX)
 {
-    PERL_ARGS_ASSERT_PENDING_IDENT;
-
     PADOFFSET tmp = 0;
     const char pit = (char)pl_yylval.ival;
     const STRLEN tokenbuf_len = strlen(PL_tokenbuf);
@@ -10627,7 +9680,7 @@ S_pending_ident(pTHX)
             if (has_colon)
                 /* diag_listed_as: No package name allowed for variable %s
                                    in "our" */
-                yyerror_pv(form("No package name allowed for "
+                yyerror_pv(Perl_form(aTHX_ "No package name allowed for "
                                   "%s %s in \"our\"",
                                   *PL_tokenbuf=='&' ? "subroutine" : "variable",
                                   PL_tokenbuf), UTF ? SVf_UTF8 : 0);
@@ -10639,16 +9692,31 @@ S_pending_ident(pTHX)
                 /* "my" variable %s can't be in a package */
                 /* PL_no_myglob is constant */
                 GCC_DIAG_IGNORE_STMT(-Wformat-nonliteral);
-                yyerror_pv(form(PL_no_myglob,
-                            PL_in_my == KEY_my ? "my" :
-                            PL_in_my == KEY_field ? "field" : "state",
+                yyerror_pv(Perl_form(aTHX_ PL_no_myglob,
+                            PL_in_my == KEY_my ? "my" : "state",
                             *PL_tokenbuf == '&' ? "subroutine" : "variable",
                             PL_tokenbuf),
                             UTF ? SVf_UTF8 : 0);
                 GCC_DIAG_RESTORE_STMT;
             }
 
-            o = newOP(OP_PADANY, 0);
+            if (PL_in_my == KEY_sigvar) {
+                /* A signature 'padop' needs in addition, an op_first to
+                 * point to a child sigdefelem, and an extra field to hold
+                 * the signature index. We can achieve both by using an
+                 * UNOP_AUX and (ab)using the op_aux field to hold the
+                 * index. If we ever need more fields, use a real malloced
+                 * aux strut instead.
+                 */
+                o = newUNOP_AUX(OP_ARGELEM, 0, NULL,
+                                    INT2PTR(UNOP_AUX_item *,
+                                        (PL_parser->sig_elems)));
+                o->op_private |= (  PL_tokenbuf[0] == '$' ? OPpARGELEM_SV
+                                  : PL_tokenbuf[0] == '@' ? OPpARGELEM_AV
+                                  :                         OPpARGELEM_HV);
+            }
+            else
+                o = newOP(OP_PADANY, 0);
             o->op_targ = allocmy(PL_tokenbuf, tokenbuf_len,
                                                         UTF ? SVf_UTF8 : 0);
             if (PL_in_my == KEY_sigvar)
@@ -10710,9 +9778,10 @@ S_pending_ident(pTHX)
            )
         {
             /* Downgraded from fatal to warning 20000522 mjd */
-            warner(packWARN(WARN_AMBIGUOUS),
-                   "Possible unintended interpolation of %" UTF8f " in string",
-                   UTF8fARG(UTF, tokenbuf_len, PL_tokenbuf));
+            Perl_warner(aTHX_ packWARN(WARN_AMBIGUOUS),
+                        "Possible unintended interpolation of %" UTF8f
+                        " in string",
+                        UTF8fARG(UTF, tokenbuf_len, PL_tokenbuf));
         }
     }
 
@@ -10732,7 +9801,7 @@ S_pending_ident(pTHX)
     return BAREWORD;
 }
 
-static void
+STATIC void
 S_checkcomma(pTHX_ const char *s, const char *name, const char *what)
 {
     PERL_ARGS_ASSERT_CHECKCOMMA;
@@ -10751,11 +9820,11 @@ S_checkcomma(pTHX_ const char *s, const char *name, const char *what)
                 ++w;
             /* the list of chars below is for end of statements or
              * block / parens, boolean operators (&&, ||, //) and branch
-             * constructs (or, and, if, until, unless, while, for).
+             * constructs (or, and, if, until, unless, while, err, for).
              * Not a very solid hack... */
-            if (!*w || !memCHRs(";&/|})]oaiuwf!=", *w))
-                warner(packWARN(WARN_SYNTAX),
-                       "%s (...) interpreted as function",name);
+            if (!*w || !memCHRs(";&/|})]oaiuwef!=", *w))
+                Perl_warner(aTHX_ packWARN(WARN_SYNTAX),
+                            "%s (...) interpreted as function",name);
         }
     }
     while (s < PL_bufend && isSPACE(*s))
@@ -10764,10 +9833,11 @@ S_checkcomma(pTHX_ const char *s, const char *name, const char *what)
         s++;
     while (s < PL_bufend && isSPACE(*s))
         s++;
-
-    if ((isIDFIRST_lazy_if_safe(s, PL_bufend, UTF))) {
+    if (isIDFIRST_lazy_if_safe(s, PL_bufend, UTF)) {
         const char * const w = s;
-        s = parse_ident_no_copy(s, PL_bufend, cBOOL(UTF), NULL, IDFIRST_ONLY);
+        s += UTF ? UTF8SKIP(s) : 1;
+        while (isWORDCHAR_lazy_if_safe(s, PL_bufend, UTF))
+            s += UTF ? UTF8SKIP(s) : 1;
         while (s < PL_bufend && isSPACE(*s))
             s++;
         if (*s == ',') {
@@ -10786,7 +9856,7 @@ S_checkcomma(pTHX_ const char *s, const char *name, const char *what)
                 off = pad_findmy_pvn(tmpbuf, s-w+1, 0);
                 if (off != NOT_IN_PAD) return;
             }
-            croak("No comma allowed after %s", what);
+            Perl_croak(aTHX_ "No comma allowed after %s", what);
         }
     }
 }
@@ -10802,13 +9872,11 @@ S_checkcomma(pTHX_ const char *s, const char *name, const char *what)
    If error_msg is not NULL, *error_msg will be set to any error encountered.
    Otherwise yyerror() will be used to output it */
 
-static SV *
+STATIC SV *
 S_new_constant(pTHX_ const char *s, STRLEN len, const char *key, STRLEN keylen,
                SV *sv, SV *pv, const char *type, STRLEN typelen,
                const char ** error_msg)
 {
-    PERL_ARGS_ASSERT_NEW_CONSTANT;
-
     dSP;
     HV * table = GvHV(PL_hintgv);		 /* ^H */
     SV *res;
@@ -10819,6 +9887,7 @@ S_new_constant(pTHX_ const char *s, STRLEN len, const char *key, STRLEN keylen,
     const char * optional_colon = ":";  /* Only some messages have a colon */
     char *msg;
 
+    PERL_ARGS_ASSERT_NEW_CONSTANT;
     /* We assume that this is true: */
     assert(type || s);
 
@@ -10897,7 +9966,7 @@ S_new_constant(pTHX_ const char *s, STRLEN len, const char *key, STRLEN keylen,
 
   report:
 
-    msg = form("Constant(%.*s)%s %s%s%s",
+    msg = Perl_form(aTHX_ "Constant(%.*s)%s %s%s%s",
                         (int)(type ? typelen : len),
                         (type ? type: s),
                         optional_colon,
@@ -10911,390 +9980,164 @@ S_new_constant(pTHX_ const char *s, STRLEN len, const char *key, STRLEN keylen,
     return SvREFCNT_inc_simple_NN(sv);
 }
 
-static char *
-S_parse_ident(pTHX_ const char *s, const char * const s_end,
-                    char **d, char * const e,
-                    bool is_utf8, HV** failure_details, U32 flags)
+PERL_STATIC_INLINE void
+S_parse_ident(pTHX_ char **s, char **d, char * const e, int allow_package,
+                    bool is_utf8, bool check_dollar, bool tick_warn)
 {
+    int saw_tick = 0;
+    const char *olds = *s;
     PERL_ARGS_ASSERT_PARSE_IDENT;
 
-    /* This function parses the string pointed to by '*s' (whose upper bound
-     * is 's_end') looking for an identifier.  It stops at the first character
-     * that isn't in one of the types of identifiers looked for, which are:
-     *
-     * 1) A normal identifier whose first character matches IDFIRST followed
-     *    by any number of characters which match IDCONT.
-     * 2) An identifier that begins with an ASCII digit followed by any number
-     *    of ASCII \w characters.  As a special case of this, it can
-     *    optionally stop parsing at the first non-digit, returning just the
-     *    initial digits.  */
-    bool stop_at_first_non_digit = flags & STOP_AT_FIRST_NON_DIGIT;
+    while (*s < PL_bufend) {
+        if (*d >= e)
+            Perl_croak(aTHX_ "%s", ident_too_long);
+        if (is_utf8 && isIDFIRST_utf8_safe(*s, PL_bufend)) {
+             /* The UTF-8 case must come first, otherwise things
+             * like c\N{COMBINING TILDE} would start failing, as the
+             * isWORDCHAR_A case below would gobble the 'c' up.
+             */
 
-     /*    This type of identifier can be completely prohibited, so that
-      *    anything that doesn't match type 1) is not considered to be an
-      *    identifier. */
-    const bool idfirst_only = flags & IDFIRST_ONLY;
-    assert((stop_at_first_non_digit && idfirst_only) == 0);
-
-    /* The function copies the identifier into the destination starting at *d
-     * (whose upper bound is 'e') and advances *d to point to just beyond the
-     * end of the identifier, setting **d to a NUL character.  The reason it
-     * needs to copy is that it may convert apostrophe package separators into
-     * double colons.
-     *
-     * Upon success, it returns the position in s just beyond where the
-     * identifier ends in the input.  If no identifier was found, the return
-     * will be the the input 's' unchanged.
-     *
-     * If the identifier is empty (s_end == s), *d is set to the NUL
-     * character; otherwise if the identifier is illegal, the function croaks
-     * unless this flag is passed in: */
-    const bool check_only = flags & CHECK_ONLY;
-
-    /* In this case NULL is returned instead of croaking, and the contents
-     * of '*d' are undefined.
-     *
-     * The possible reasons for failure are:
-     *  1) There is not enough room for the entire source identifier to be
-     *     copied
-     *  2) 'stop_at_first_non_digit' is in effect and the identifier name has
-     *     leading zeros
-     *  3) The identifier contains a character that is illegal in names.
-     *     (These are rare, fewer than 200 in all of Unicode.)
-     *
-     * When 'allow_package' is non-zero, the function parses a full package
-     * variable path.  Each iteration of the loop below picks up one segment
-     * of the path.  If the apostrophe is allowed as a package separator, it
-     * is converted to "::", so later code doesn't have to concern itself with
-     * this possibility. */
-    const bool allow_package = flags & ALLOW_PACKAGE;
-
-    /* 'check_dollar' is used to look for and stop parsing before the dollar
-     * in things like Foo::$bar */
-    const bool check_dollar = flags & CHECK_DOLLAR;
-
-    /* There is a use case for calling this function in the middle of having
-     * parsed a portion of an identifier.  Therefore it should be able to
-     * accept the first character being an IDCont, and not necessarily an
-     * IDFIRST.  The 'IDCONT_first_OK' flag is used to indicate this */
-
-    /* When a normally fatal error occurs, and the 'failure_details' parameter
-     * is set, the function, instead of dieing, returns what would be the
-     * croak message and the position in the source string where it was
-     * encountered.  This variable holds the message text internally. */
-    const char * error;
-
-    /* This causes the CHECK_ONLY flag to also be set. */
-    if (failure_details) {
-        flags |= CHECK_ONLY;
-    }
-
-    /* However, the error position this function knows about is in the
-     * destination, normalized, string and a caller looking to mark where an
-     * error occurred, will want to use the source to report it. This variable
-     * is changed whenever a length change occurs, so that upon return, we can
-     * convert to the source position. */
-    SSize_t position_offset = 0;
-    const char * const s0 = s;  /* First byte, for any error message */
-    const char * d0 = *d;
-
-    while (s < s_end) {
-
-        /* For non-UTF8, variables that match ASCII \w are a superset of
-         * variables that start with IDFIRST, so we have to look at the
-         * Unicode definition only when UTF-8 is in effect.  We have to check
-         * for the subset before checking for the superset. */
-        Size_t advance;
-        if (   (is_utf8 || idfirst_only)
-            && (advance = (flags & IDCONT_first_OK)
-                          ? isIDCONT_lazy_if_safe((U8 *) s, (U8 *) s_end,
-                                                  is_utf8)
-                          : isIDFIRST_lazy_if_safe(s, s_end, is_utf8)))
-        {
-            const char *this_start = s;
-            s += advance;
-
-            /* Find the end of the identifier by accumulating characters until
-             * find a non-identifier character */
-            while (s < s_end) {
-
-                /* Fail if the character is one of those few that look like
-                 * they could be in a name, but are forbidden because of
-                 * Section 5 of Unicode UAX #31 "Unicode Identifiers and
-                 * Syntax". */
-                advance = is_WORD_BUT_NONCONT_safe(s, s_end, is_utf8);
-                if (advance) {
-                    UV cp = valid_utf8_to_uv((U8 *) s, NULL);
-                    const char *error_pos = s + advance;
-
-                    /* Display the whole name */
-                    do {
-                        s += advance;
-                    }
-                    while ((advance = isWORDCHAR_lazy_if_safe(s, s_end,
-                                                              is_utf8)));
-                    error = form("\\x{%04" UVXf "} is a \\w char that isn't"
-                                 " valid in a name; marked by <-- HERE"
-                                 " after %" UTF8f "<-- HERE %" UTF8f,
-                                 cp,
-                                 UTF8fARG(is_utf8, error_pos - s0, s0),
-                                 UTF8fARG(is_utf8, s - error_pos, error_pos));
-                    goto found_error;
-                }
-                else {
-                    advance = isIDCONT_lazy_if_safe((const U8*) s,
-                                                    (const U8*) s_end,
-                                                    is_utf8);
-                    if (advance == 0) { /* Not an identifier character */
-                        break;
-                    }
-                }
-
-                s += advance;
+            char *t = *s + UTF8SKIP(*s);
+            while (isIDCONT_utf8_safe((const U8*) t, (const U8*) PL_bufend)) {
+                t += UTF8SKIP(t);
             }
-
-            /* Here we have found the end of the identifier */
-            Size_t this_length = s - this_start;
-
-            if (*d + this_length >= e) {
-                goto too_long;
-            }
-
-            /* And copy the whole thing in one operation */
-            Copy(this_start, *d, this_length, char);
-            *d += this_length;
+            if (*d + (t - *s) > e)
+                Perl_croak(aTHX_ "%s", ident_too_long);
+            Copy(*s, *d, t - *s, char);
+            *d += t - *s;
+            *s = t;
         }
-        else if (stop_at_first_non_digit && isDIGIT_A(*s)) {
-            bool is_zero = *s == '0';
-            char *digit_start= *d;
-
-            /* Stop at the first non-digit */
+        else if ( isWORDCHAR_A(**s) ) {
             do {
-                *(*d)++ = *s++;
-
-                if (*d >= e) {
-                    goto too_long;
-                }
-            } while (isDIGIT_A(*s));
-
-            /* Leading zeros are not permitted */
-            if (is_zero && *d - digit_start > 1) {
-                error = ident_var_zero_multi_digit;
-                goto found_error;
-            }
-
-            /* This option only applies to the first component in a
-             * multi-component package variable name.  So quit the loop before
-             * trying to find a package separator */
-            break;
-        }
-        else if (! idfirst_only && isWORDCHAR_A(*s) ) {
-
-            /* This is the superset; it accepts \w+, including an initial
-             * digit */
-            do {
-                *(*d)++ = *s++;
-
-                if (*d >= e) {
-                    goto too_long;
-                }
-            } while (isWORDCHAR_A(*s));
+                *(*d)++ = *(*s)++;
+            } while (isWORDCHAR_A(**s) && *d < e);
         }
         else if (   allow_package
-                 && (   (   *s == '\''
-                         && FEATURE_APOS_AS_NAME_SEP_IS_ENABLED
-                         && isIDFIRST_lazy_if_safe(s+1, s_end, is_utf8))
-                            /* Below we convert the apostrophe to "::" */
-                     || (   *s == ':' && s[1] == ':'
-                            /* Disallow things like Foo::$bar. For the
-                             * curious, this is the code path that triggers
-                             * the "Bad name after" warning when looking for
-                             * barewords. */
-                          && !(check_dollar && s[2] == '$'))))
+                 && **s == '\''
+                 && isIDFIRST_lazy_if_safe((*s)+1, PL_bufend, is_utf8))
         {
-            if (*d >= e - 2) {
-                goto too_long;
-            }
-
             *(*d)++ = ':';
             *(*d)++ = ':';
-            s += (*s == ':') ? 2 : 1;
-
-            /* This option only applies to the first component in a
-             * multi-component package variable name.  For example, in
-             * "SWISH::3::", the '3' is not the first component, and so the
-             * option needs to be turned off before the next loop iteration
-             * parses it. */
-            stop_at_first_non_digit = false;
+            (*s)++;
+            saw_tick++;
         }
-        else    /* None of the above means have come to the end of any
-                   identifier*/
+        else if (allow_package && **s == ':' && (*s)[1] == ':'
+           /* Disallow things like Foo::$bar. For the curious, this is
+            * the code path that triggers the "Bad name after" warning
+            * when looking for barewords.
+            */
+           && !(check_dollar && (*s)[2] == '$')) {
+            *(*d)++ = *(*s)++;
+            *(*d)++ = *(*s)++;
+        }
+        else
             break;
     }
-
-    **d = '\0';
-
-    /* Cast away const, because many of our callers don't have it; this
-     * function declares it as const so as to indicate that it doesn't change
-     * it, and that it can be called using a const parameter */
-    return (char *) s;
-
-  too_long:
-    error = ident_too_long;
-        /* FALLTHROUGH */
-
-  found_error:
-    if (failure_details) {
-
-        SV * msg_sv = newSVpv(error, 0);
-        SV * position_sv = newSVuv(*d - d0 - position_offset);
-        HV * details = (HV *) newSV_type_mortal(SVt_PVHV);
-
-        (void) hv_stores(details, PARSE_IDENT_ERROR_TEXT, msg_sv);
-        (void) hv_stores(details, PARSE_IDENT_ERROR_POSITION,  position_sv);
-
-        *failure_details = details;
+    if (UNLIKELY(tick_warn && saw_tick && PL_lex_state == LEX_INTERPNORMAL
+              && !PL_lex_brackets && ckWARN(WARN_SYNTAX))) {
+        char *this_d;
+        char *d2;
+        Newx(this_d, *s - olds + saw_tick + 2, char); /* +2 for $# */
+        d2 = this_d;
+        SAVEFREEPV(this_d);
+        Perl_warner(aTHX_ packWARN(WARN_SYNTAX),
+                         "Old package separator used in string");
+        if (olds[-1] == '#')
+            *d2++ = olds[-2];
+        *d2++ = olds[-1];
+        while (olds < *s) {
+            if (*olds == '\'') {
+                *d2++ = '\\';
+                *d2++ = *olds++;
+            }
+            else
+                *d2++ = *olds++;
+        }
+        Perl_warner(aTHX_ packWARN(WARN_SYNTAX),
+                         "\t(Did you mean \"%" UTF8f "\" instead?)\n",
+                          UTF8fARG(is_utf8, d2-this_d, this_d));
     }
-
-    if (check_only) {
-        return NULL;
-    }
-
-    croak("%" UTF8f, UTF8fARG(is_utf8, strlen(error), error));
+    return;
 }
 
-PERL_STATIC_INLINE char *
-S_parse_ident_no_copy(pTHX_ const char *s, const char * const s_end,
-                      bool is_utf8, HV ** failure_details, U32 flags)
-{
-    PERL_ARGS_ASSERT_PARSE_IDENT_NO_COPY;
-
-    /* This just wraps parse_ident for functions that call it and don't need
-     * the actual identifier string returned.  For example, they might just
-     * want to test if the input is valid. */
-
-    char scratch[ PERL_IDENTIFIER_LENGTH ];
-    char * dest = scratch;
-
-    return parse_ident(s, s_end, &dest, C_ARRAY_END(scratch), is_utf8,
-                       failure_details, flags);
-}
-
-/*
-=for apidoc parse_ident_msg
-
-Parse the string pointed to by '*s' (whose upper bound is 's_end') looking for
-a normal identifier whose first character matches \p{XID_Start} followed by any
-number of characters which match \p{XID_Continue}.
-
-It returns a pointer to the first character in 's' beyond the next such
-identifier, or NULL if a serious error was found in the parsed string.
-Currently the only such serious error is that the identifier is too long for
-the perl interpreter to handle (the maximum is guaranteed to be at least 255
-characters).
-
-If 'error_detail' is not NULL, when a serious error is found, it creates a
-mortal hash containing details of the error, as follows:
-
- {
-   'text'     => The error message
-   'position' => The byte offset into C<*s> that the error was found
- }
-
-=cut
-*/
-
-char *
-Perl_parse_ident_msg(pTHX_ const char *s, const char *end,
-                           bool is_utf8, HV ** error_detail, U32 flags)
-{
-    PERL_ARGS_ASSERT_PARSE_IDENT_MSG;
-    assert(flags == 0);     /* Reserved for future use */
-
-    return parse_ident_no_copy(s, end, is_utf8, error_detail,
-                               (IDFIRST_ONLY | flags));
-}
-
+/* Returns a NUL terminated string, with the length of the string written to
+   *slp
+   */
 char *
 Perl_scan_word(pTHX_ char *s, char *dest, STRLEN destlen, int allow_package, STRLEN *slp)
 {
-    PERL_ARGS_ASSERT_SCAN_WORD;
-
     char *d = dest;
     char * const e = d + destlen - 3;  /* two-character token, ending NUL */
     bool is_utf8 = cBOOL(UTF);
 
-    s = parse_ident(s, PL_bufend, &d, e, is_utf8, NULL,
-                    (CHECK_DOLLAR | ((allow_package) ? ALLOW_PACKAGE : 0)));
+    PERL_ARGS_ASSERT_SCAN_WORD;
+
+    parse_ident(&s, &d, e, allow_package, is_utf8, TRUE, FALSE);
+    *d = '\0';
     *slp = d - dest;
     return s;
 }
 
-/* scan 's' and extract an identifier ($var) from it into 'dest' if possible.
+/* Is the byte 'd' a legal single character identifier name?  'u' is true
+ * iff Unicode semantics are to be used.  The legal ones are any of:
+ *  a) all ASCII characters except:
+ *          1) control and space-type ones, like NUL, SOH, \t, and SPACE;
+ *          2) '{'
+ *     The final case currently doesn't get this far in the program, so we
+ *     don't test for it.  If that were to change, it would be ok to allow it.
+ *  b) When not under Unicode rules, any upper Latin1 character
+ *  c) Otherwise, when unicode rules are used, all XIDS characters.
  *
- * Unlike S_parse_ident which looks for the more usual types of identifiers
- * (and which this calls if needed), this looks for every possible identifier
- * type, such as punctuation ones.
- *
- * It returns a pointer into the input buffer pointing to just after all the
- * bytes this function consumed; or croaks if an invalid identifier is found.
- *
- * XXX: This function normally has subtle implications on parsing, and
- * changing how it behaves can cause a variable to change from being a run
- * time rv2sv call or a compile time binding to a specific variable name.
- *
- * However, it can be called with the CHECK_ONLY flag which keeps it from
- * making any changes besides populating the memory 'dest' points to.  If the
- * identifier is illegal, it returns NULL instead of croaking.
- *
- * And use the CHECK_UNARY flag to cause this to look for ambiguities with
- * unary operators.  This is silently overriden if CHECK_ONLY is also
- * specified.
- */
-static char *
-S_scan_ident(pTHX_ char *s, char *dest, char *dest_end, U32 flags)
+ *      Because all ASCII characters have the same representation whether
+ *      encoded in UTF-8 or not, we can use the foo_A macros below and '\0' and
+ *      '{' without knowing if is UTF-8 or not. */
+#define VALID_LEN_ONE_IDENT(s, e, is_utf8)                                  \
+    (isGRAPH_A(*(s)) || ((is_utf8)                                          \
+                         ? isIDFIRST_utf8_safe(s, e)                        \
+                         : (isGRAPH_L1(*s)                                  \
+                            && LIKELY((U8) *(s) != LATIN1_TO_NATIVE(0xAD)))))
+
+STATIC char *
+S_scan_ident(pTHX_ char *s, char *dest, STRLEN destlen, I32 ck_uni)
 {
-    PERL_ARGS_ASSERT_SCAN_IDENT;
-
     I32 herelines = PL_parser->herelines;
-
-#define NO_BRACE -1
-    SSize_t bracket = NO_BRACE;
-
+    SSize_t bracket = -1;
     char funny = *s++;
     char *d = dest;
-    char * const e = dest_end - 3;    /* two-character token, ending NUL */
+    char * const e = d + destlen - 3;    /* two-character token, ending NUL */
     bool is_utf8 = cBOOL(UTF);
-    line_t orig_copline = 0, tmp_copline = 0;
+    I32 orig_copline = 0, tmp_copline = 0;
 
-    /* Leave the flag in its position, so can pass this on without needing to
-     * anything extra */
-    const U32 check_only = flags & CHECK_ONLY;
-
-    const bool chk_unary = ! check_only && (flags & CHECK_UNARY);
+    PERL_ARGS_ASSERT_SCAN_IDENT;
 
     if (isSPACE(*s) || !*s)
         s = skipspace(s);
-
-    /* See if it is a "normal" identifier */
-    s = parse_ident(s, PL_bufend, &d, e, is_utf8, NULL,
-                    (ALLOW_PACKAGE | STOP_AT_FIRST_NON_DIGIT | check_only));
-    if (s == NULL) {
-        return NULL;
+    if (isDIGIT(*s)) { /* handle $0 and $1 $2 and $10 and etc */
+        bool is_zero= *s == '0' ? TRUE : FALSE;
+        char *digit_start= d;
+        *d++ = *s++;
+        while (s < PL_bufend && isDIGIT(*s)) {
+            if (d >= e)
+                Perl_croak(aTHX_ "%s", ident_too_long);
+            *d++ = *s++;
+        }
+        if (is_zero && d - digit_start > 1)
+            Perl_croak(aTHX_ ident_var_zero_multi_digit);
     }
-
+    else {  /* See if it is a "normal" identifier */
+        parse_ident(&s, &d, e, 1, is_utf8, FALSE, TRUE);
+    }
+    *d = '\0';
     d = dest;
     if (*d) {
-
-        /* Here parse_ident() found a digit variable or an identifier
+        /* Either a digit variable, or parse_ident() found an identifier
            (anything valid as a bareword), so job done and return.  */
-        if (! check_only && PL_lex_state != LEX_NORMAL)
+        if (PL_lex_state != LEX_NORMAL)
             PL_lex_state = LEX_INTERPENDMAYBE;
         return s;
     }
 
-    /* Here, it is not a run-of-the-mill identifier name; maybe not an
-     * identifier at all.  Note *d is a NUL */
+    /* Here, it is not a run-of-the-mill identifier name */
 
     if (*s == '$' && s[1]
         && (   isIDFIRST_lazy_if_safe(s+1, PL_bufend, is_utf8)
@@ -11308,161 +10151,89 @@ S_scan_ident(pTHX_ char *s, char *dest, char *dest_end, U32 flags)
            Using ' as a leading package separator isn't allowed. :: is.   */
         return s;
     }
-
-    /* Handle the opening { of @{...}, &{...}, *{...}, %{...}, ${...}
-     * Skip to the first non-space past the brace */
+    /* Handle the opening { of @{...}, &{...}, *{...}, %{...}, ${...}  */
     if (*s == '{') {
-        /* 'bracket' becomes the offset from the beginning of this chunk */
         bracket = s - SvPVX(PL_linestr);
-
         s++;
         orig_copline = CopLINE(PL_curcop);
         if (s < PL_bufend && isSPACE(*s)) {
             s = skipspace(s);
         }
     }
-
-    /* Here, 's' points to the next "interesting" character.
-     * Extract the first character of the potential variable name from 's' and
-     * copy it, NUL terminated, into 'd'. Note that this does not involve
-     * checking for just IDFIRST characters, as it allows the '^' for ${^FOO}
-     * type variable names, and it allows all the characters that are legal in
-     * a single character variable name.
-     *
-     * The legal ones are any of:
-     *  a) all ASCII characters except:
-     *          1) control and space-type ones, like NUL, SOH, \t, and SPACE;
-     *          2) '{'
-     *     The final case currently doesn't get this far in the program, so we
-     *     don't test for it.  If that were to change, it would be ok to allow
-     *     it.
-     *  b) When not under Unicode rules, any upper Latin1 character
-     *  c) Otherwise, when unicode rules are used, all XIDS characters.
-     *
-     * Because all ASCII characters have the same representation whether
-     * encoded in UTF-8 or not, we can use the foo_A macros below and '\0' and
-     * '{' without knowing if is UTF-8 or not. */
-    STRLEN advance = 1;
-    if (    s < PL_bufend
-        && (  isGRAPH_A(*s)
-            || (is_utf8 ? (advance = isIDFIRST_utf8_safe(s, PL_bufend))
-                        : (isGRAPH_L1(*s) && LIKELY((U8) *s != SHY_NATIVE)))))
+    if ((s <= PL_bufend - ((is_utf8)
+                          ? UTF8SKIP(s)
+                          : 1))
+        && VALID_LEN_ONE_IDENT(s, PL_bufend, is_utf8))
     {
-        STRLEN i;
-        d[advance] = '\0';
-        for ( i = 0; i < advance; i++ )
-            d[i] = *s++;
-    }
-
-    /* 'd' has not been advanced, but if 's' pointed to a legal identifier
-     * character, it has been advanced to the next character, and the
-     * character it previously pointed to has been copied to where 'd'
-     * continues to point to.
-     *
-     * If that copied character is a digit, it means we have something like
-     * ${10}, ${1547}, etc.  Handle those the same way we handle $1, etc */
-    if (isDIGIT(*d)) {
-        assert(bracket != NO_BRACE);
-        s = parse_ident(s - 1, PL_bufend, &d, e, is_utf8, NULL,
-                        STOP_AT_FIRST_NON_DIGIT | check_only);
-        if (s == NULL) {
-            return NULL;
+        if (is_utf8) {
+            const STRLEN skip = UTF8SKIP(s);
+            STRLEN i;
+            d[skip] = '\0';
+            for ( i = 0; i < skip; i++ )
+                d[i] = *s++;
         }
-
-        /* The code below is expecting d to point to the final digit */
-        d--;
+        else {
+            *d = *s++;
+            /* special case to handle ${10}, ${11} the same way we handle ${1} etc */
+            if (isDIGIT(*d)) {
+                bool is_zero= *d == '0' ? TRUE : FALSE;
+                char *digit_start= d;
+                while (s < PL_bufend && isDIGIT(*s)) {
+                    d++;
+                    if (d >= e)
+                        Perl_croak(aTHX_ "%s", ident_too_long);
+                    *d= *s++;
+                }
+                if (is_zero && d - digit_start > 1)
+                    Perl_croak(aTHX_ ident_var_zero_multi_digit);
+            }
+            d[1] = '\0';
+        }
     }
-    else  /* Convert $^F, ${^F} and the ^F of ${^FOO} to control characters */
-      if (*d == '^' && *s && isCONTROLVAR(*s)) {
+    /* Convert $^F, ${^F} and the ^F of ${^FOO} to control characters */
+    if (*d == '^' && *s && isCONTROLVAR(*s)) {
         *d = toCTRL(*s);
         s++;
     }
-    else  /* Warn about ambiguous code after unary operators if {...} notation
-             isn't used.  There's no difference in ambiguity; it's merely a
-             heuristic about when not to warn.  */
-      if (chk_unary && bracket == -1) {
-        check_unary();
-    }
-
-    /* Here, 's' points to the next "interesting" character to be parsed. And
-     * *d points to the first byte of the final so-far parsed and copied
-     * character.  This is one of four things:
-     *   1) The only byte of the final character of an all-digit numeric
-     *      variable inside braces. e.g. if the input is ${ 123 }, '123' has
-     *      been copied to 'dest', and 'd' points to the '3'.  We don't know
-     *      yet if there is a closing brace.
-     *   2) A control character
-     *   3) The first (or only) byte of some other identifier
-     *   4) *d is NUL for anything else.
-     */
-
-    if (bracket == NO_BRACE) {
-        if (   ! check_only
-            &&   PL_lex_state == LEX_INTERPNORMAL
-            && ! PL_lex_brackets
-            && ! intuit_more(s, PL_bufend, FROM_IDENT, NULL, 0))
-        PL_lex_state = LEX_INTERPEND;
-    }
-    else {  /* Found a '{' */
-
-        /* Handle the interior of braces.  First look to see if the character
-         * pointed to by 'd' is legal as the start of an identifier. */
-        Size_t advance = isIDFIRST_lazy_if_safe(d, e, is_utf8);
-
-        /* If it isn't a normal identifier, it could be a control-character
-         * one.  Those have to be followed by a \w character. */
-        if (advance || ( ! isPRINT(*d) /* isCNTRL(d), plus all non-ASCII */
-                        && isWORDCHAR(*s)))
-        {
-            /* Prefer a normal identifier, as UTF-8 strings could erroneously
-             * be conflated with a control character identifier. */
-            if (advance) {
-
-                /* Now parse the normal identifier.  But note, we already have
-                 * parsed and copied the first character of it.  That means we
-                 * are jumping into the middle; so tell that to parse_ident.
-                 * */
-                d += advance;
-                s = parse_ident(s, PL_bufend, &d, e, is_utf8, NULL,
-                                (  ALLOW_PACKAGE
-                                 | CHECK_DOLLAR
-                                 | IDCONT_first_OK
-                                 | check_only));
+    /* Warn about ambiguous code after unary operators if {...} notation isn't
+       used.  There's no difference in ambiguity; it's merely a heuristic
+       about when not to warn.  */
+    else if (ck_uni && bracket == -1)
+        check_uni();
+    if (bracket != -1) {
+        bool skip;
+        char *s2;
+        /* If we were processing {...} notation then...  */
+        if (isIDFIRST_lazy_if_safe(d, e, is_utf8)
+            || (!isPRINT(*d) /* isCNTRL(d), plus all non-ASCII */
+                 && isWORDCHAR(*s))
+        ) {
+            /* note we have to check for a normal identifier first,
+             * as it handles utf8 symbols, and only after that has
+             * been ruled out can we look at the caret words */
+            if (isIDFIRST_lazy_if_safe(d, e, is_utf8) ) {
+                /* if it starts as a valid identifier, assume that it is one.
+                   (the later check for } being at the expected point will trap
+                   cases where this doesn't pan out.)  */
+                d += is_utf8 ? UTF8SKIP(d) : 1;
+                parse_ident(&s, &d, e, 1, is_utf8, TRUE, TRUE);
+                *d = '\0';
             }
             else { /* caret word: ${^Foo} ${^CAPTURE[0]} */
-
-                /* Now parse the control character identifier.  Again, we have
-                 * already copied the first character.  This routine is
-                 * sufficiently chummy with parse_ident to know that when we
-                 * say the string isn't UTF-8, it will do the right thing in
-                 * looking only for ASCII \w characters as identifier
-                 * continuations */
                 d++;
-                s = parse_ident(s, PL_bufend, &d, e,
-                                false,  /* Don't allow UTF-8 */
-                                NULL,
-                                IDCONT_first_OK);
+                while (isWORDCHAR(*s) && d < e) {
+                    *d++ = *s++;
+                }
+                if (d >= e)
+                    Perl_croak(aTHX_ "%s", ident_too_long);
+                *d = '\0';
             }
-
-            if (s == NULL) {    /* Can't be NULL unless is check_only */
-                return NULL;
-            }
-
             tmp_copline = CopLINE(PL_curcop);
             if (s < PL_bufend && isSPACE(*s)) {
                 s = skipspace(s);
             }
-
-            if (*s == '[' || (*s == '{' && strNE(dest, "sub"))) {
-
-                /* In this branch, 's' is not changed further.  If only
-                 * checking validity, return now before any state changes */
-                if (check_only) {
-                    return s;
-                }
-
+            if ((*s == '[' || (*s == '{' && strNE(dest, "sub")))) {
                 /* ${foo[0]} and ${foo{bar}} and ${^CAPTURE[0]} notation.  */
-
                 if (ckWARN(WARN_AMBIGUOUS) && keyword(dest, d - dest, 0)) {
                     const char * const brack =
                         (const char *)
@@ -11470,9 +10241,9 @@ S_scan_ident(pTHX_ char *s, char *dest, char *dest_end, U32 flags)
                     orig_copline = CopLINE(PL_curcop);
                     CopLINE_set(PL_curcop, tmp_copline);
    /* diag_listed_as: Ambiguous use of %c{%s[...]} resolved to %c%s[...] */
-                    warner(packWARN(WARN_AMBIGUOUS),
-                           "Ambiguous use of %c{%s%s} resolved to %c%s%s",
-                           funny, dest, brack, funny, dest, brack);
+                    Perl_warner(aTHX_ packWARN(WARN_AMBIGUOUS),
+                        "Ambiguous use of %c{%s%s} resolved to %c%s%s",
+                        funny, dest, brack, funny, dest, brack);
                     CopLINE_set(PL_curcop, orig_copline);
                 }
                 bracket++;
@@ -11484,9 +10255,6 @@ S_scan_ident(pTHX_ char *s, char *dest, char *dest_end, U32 flags)
 
         if ( !tmp_copline )
             tmp_copline = CopLINE(PL_curcop);
-
-        char *s2;
-        bool skip;
         if ((skip = s < PL_bufend && isSPACE(*s))) {
             /* Avoid incrementing line numbers or resetting PL_linestart,
                in case we have to back up.  */
@@ -11497,35 +10265,13 @@ S_scan_ident(pTHX_ char *s, char *dest, char *dest_end, U32 flags)
         else
             s2 = s;
 
-        /* Expect to find a closing '}' after consuming any trailing
-         * whitespace. */
-        if (*s2 != '}') {
-            /* Didn't find the closing '}' at the point we expected, so
-             * restore the state such that the next thing to process is the
-             * opening '{' and let the parser handle it */
-            s = SvPVX(PL_linestr) + bracket;
-
-            /* The final change to 's' has just been made.  If only validity
-             * checking, return before making any state changes */
-            if (check_only) {
-                return s;
-            }
-            CopLINE_set(PL_curcop, orig_copline);
-            PL_parser->herelines = herelines;
-            *dest = '\0';
-            PL_parser->sub_no_recover = TRUE;
-        }
-        else {  /* Now increment line numbers if applicable.  */
+        /* Expect to find a closing } after consuming any trailing whitespace.
+         */
+        if (*s2 == '}') {
+            /* Now increment line numbers if applicable.  */
             if (skip)
                 s = skipspace(s);
             s++;
-
-            /* The final change to 's' has just been made.  If only validity
-             * checking, return before making any state changes */
-            if (check_only) {
-                return s;
-            }
-
             if (PL_lex_state == LEX_INTERPNORMAL && !PL_lex_brackets) {
                 PL_lex_state = LEX_INTERPEND;
                 PL_expect = XREF;
@@ -11543,21 +10289,32 @@ S_scan_ident(pTHX_ char *s, char *dest, char *dest_end, U32 flags)
                         funny = '@';
                     orig_copline = CopLINE(PL_curcop);
                     CopLINE_set(PL_curcop, tmp_copline);
-                    warner(packWARN(WARN_AMBIGUOUS),
-                           "Ambiguous use of %c{%" SVf "} resolved to %c%" SVf,
-                           funny, SVfARG(tmp), funny, SVfARG(tmp));
+                    Perl_warner(aTHX_ packWARN(WARN_AMBIGUOUS),
+                        "Ambiguous use of %c{%" SVf "} resolved to %c%" SVf,
+                        funny, SVfARG(tmp), funny, SVfARG(tmp));
                     CopLINE_set(PL_curcop, orig_copline);
                 }
             }
         }
+        else {
+            /* Didn't find the closing } at the point we expected, so restore
+               state such that the next thing to process is the opening { and */
+            s = SvPVX(PL_linestr) + bracket; /* let the parser handle it */
+            CopLINE_set(PL_curcop, orig_copline);
+            PL_parser->herelines = herelines;
+            *dest = '\0';
+            PL_parser->sub_no_recover = TRUE;
+        }
     }
-
+    else if (   PL_lex_state == LEX_INTERPNORMAL
+             && !PL_lex_brackets
+             && !intuit_more(s, PL_bufend))
+        PL_lex_state = LEX_INTERPEND;
     return s;
 }
 
 static bool
-S_pmflag(pTHX_ const char* const valid_flags, U32 * pmfl, char** s, char* charset, unsigned int * x_mod_count)
-{
+S_pmflag(pTHX_ const char* const valid_flags, U32 * pmfl, char** s, char* charset, unsigned int * x_mod_count) {
 
     /* Adds, subtracts to/from 'pmfl' based on the next regex modifier flag
      * found in the parse starting at 's', based on the subset that are valid
@@ -11574,7 +10331,7 @@ S_pmflag(pTHX_ const char* const valid_flags, U32 * pmfl, char** s, char* charse
 
     if ( charlen != 1 || ! strchr(valid_flags, c) ) {
         if (isWORDCHAR_lazy_if_safe( *s, PL_bufend, UTF)) {
-            yyerror_pv(form("Unknown regexp modifier \"/%.*s\"", (int)charlen, *s),
+            yyerror_pv(Perl_form(aTHX_ "Unknown regexp modifier \"/%.*s\"", (int)charlen, *s),
                        UTF ? SVf_UTF8 : 0);
             (*s) += charlen;
             /* Pretend that it worked, so will continue processing before
@@ -11638,14 +10395,14 @@ S_pmflag(pTHX_ const char* const valid_flags, U32 * pmfl, char** s, char* charse
 
     multiple_charsets:
         if (*charset != c) {
-            yyerror(form("Regexp modifiers \"/%c\" and \"/%c\" are mutually exclusive", *charset, c));
+            yyerror(Perl_form(aTHX_ "Regexp modifiers \"/%c\" and \"/%c\" are mutually exclusive", *charset, c));
         }
         else if (c == 'a') {
   /* diag_listed_as: Regexp modifier "/%c" may appear a maximum of twice */
             yyerror("Regexp modifier \"/a\" may appear a maximum of twice");
         }
         else {
-            yyerror(form("Regexp modifier \"/%c\" may not appear twice", c));
+            yyerror(Perl_form(aTHX_ "Regexp modifier \"/%c\" may not appear twice", c));
         }
 
         /* Pretend that it worked, so will continue processing before dieing */
@@ -11653,11 +10410,9 @@ S_pmflag(pTHX_ const char* const valid_flags, U32 * pmfl, char** s, char* charse
         return TRUE;
 }
 
-static char *
+STATIC char *
 S_scan_pat(pTHX_ char *start, I32 type)
 {
-    PERL_ARGS_ASSERT_SCAN_PAT;
-
     PMOP *pm;
     char *s;
     const char * const valid_flags =
@@ -11665,9 +10420,11 @@ S_scan_pat(pTHX_ char *start, I32 type)
     char charset = '\0';    /* character set modifier */
     unsigned int x_mod_count = 0;
 
+    PERL_ARGS_ASSERT_SCAN_PAT;
+
     s = scan_str(start,TRUE,FALSE, (PL_in_eval & EVAL_RE_REPARSING), NULL);
     if (!s)
-        croak("Search pattern not terminated");
+        Perl_croak(aTHX_ "Search pattern not terminated");
 
     pm = (PMOP*)newPMOP(type, 0);
     if (PL_multi_open == '?') {
@@ -11701,12 +10458,9 @@ S_scan_pat(pTHX_ char *start, I32 type)
         char *e, *p = SvPV(PL_lex_stuff, len);
         e = p + len;
         for (; p < e; p++) {
-            if (p[0] == '(' && (
-                (p[1] == '?' && (p[2] == '{' ||
-                                (p[2] == '?' && p[3] == '{'))) ||
-                (p[1] == '*' && (p[2] == '{' ||
-                                (p[2] == '*' && p[3] == '{')))
-            )){
+            if (p[0] == '(' && p[1] == '?'
+                && (p[2] == '{' || (p[2] == '?' && p[3] == '{')))
+            {
                 pm->op_pmflags |= PMf_HAS_CV;
                 break;
             }
@@ -11720,13 +10474,8 @@ S_scan_pat(pTHX_ char *start, I32 type)
     /* issue a warning if /c is specified,but /g is not */
     if ((pm->op_pmflags & PMf_CONTINUE) && !(pm->op_pmflags & PMf_GLOBAL))
     {
-        ck_warner(packWARN(WARN_REGEXP),
-                  "Use of /c modifier is meaningless without /g" );
-    }
-
-    if (x_mod_count > 1 && FEATURE_ENHANCED_XX_IS_ENABLED) {
-        ck_warner_d(packWARN(WARN_EXPERIMENTAL__ENHANCED_XX),
-                         "enhanced_xx is experimental");
+        Perl_ck_warner(aTHX_ packWARN(WARN_REGEXP),
+                       "Use of /c modifier is meaningless without /g" );
     }
 
     PL_lex_op = (OP*)pm;
@@ -11734,11 +10483,9 @@ S_scan_pat(pTHX_ char *start, I32 type)
     return s;
 }
 
-static char *
+STATIC char *
 S_scan_subst(pTHX_ char *start)
 {
-    PERL_ARGS_ASSERT_SCAN_SUBST;
-
     char *s;
     PMOP *pm;
     I32 first_start;
@@ -11749,12 +10496,14 @@ S_scan_subst(pTHX_ char *start)
     unsigned int x_mod_count = 0;
     char *t;
 
+    PERL_ARGS_ASSERT_SCAN_SUBST;
+
     pl_yylval.ival = OP_NULL;
 
     s = scan_str(start, TRUE, FALSE, FALSE, &t);
 
     if (!s)
-        croak("Substitution pattern not terminated");
+        Perl_croak(aTHX_ "Substitution pattern not terminated");
 
     s = t;
 
@@ -11764,7 +10513,7 @@ S_scan_subst(pTHX_ char *start)
     if (!s) {
         SvREFCNT_dec_NN(PL_lex_stuff);
         PL_lex_stuff = NULL;
-        croak("Substitution replacement not terminated");
+        Perl_croak(aTHX_ "Substitution replacement not terminated");
     }
     PL_multi_start = first_start;	/* so whole substitution is taken together */
 
@@ -11784,12 +10533,7 @@ S_scan_subst(pTHX_ char *start)
     }
 
     if ((pm->op_pmflags & PMf_CONTINUE)) {
-        ck_warner(packWARN(WARN_REGEXP), "Use of /c modifier is meaningless in s///" );
-    }
-
-    if (x_mod_count > 1 && FEATURE_ENHANCED_XX_IS_ENABLED) {
-        ck_warner_d(packWARN(WARN_EXPERIMENTAL__ENHANCED_XX),
-                         "enhanced_xx is experimental");
+        Perl_ck_warner(aTHX_ packWARN(WARN_REGEXP), "Use of /c modifier is meaningless in s///" );
     }
 
     if (es) {
@@ -11816,7 +10560,7 @@ S_scan_subst(pTHX_ char *start)
         /* the IVX field indicates that the replacement string is a s///e;
          * the NVX field indicates how many src code lines the replacement
          * spreads over */
-        SvUPGRADE(PL_parser->lex_sub_repl, SVt_PVNV);
+        sv_upgrade(PL_parser->lex_sub_repl, SVt_PVNV);
         ((XPVNV*)SvANY(PL_parser->lex_sub_repl))->xnv_u.xnv_lines = linediff;
         ((XPVIV*)SvANY(PL_parser->lex_sub_repl))->xiv_u.xivu_eval_seen =
                                                                     cBOOL(es);
@@ -11827,11 +10571,9 @@ S_scan_subst(pTHX_ char *start)
     return s;
 }
 
-static char *
+STATIC char *
 S_scan_trans(pTHX_ char *start)
 {
-    PERL_ARGS_ASSERT_SCAN_TRANS;
-
     char* s;
     OP *o;
     U8 squash;
@@ -11840,11 +10582,13 @@ S_scan_trans(pTHX_ char *start)
     bool nondestruct = 0;
     char *t;
 
+    PERL_ARGS_ASSERT_SCAN_TRANS;
+
     pl_yylval.ival = OP_NULL;
 
     s = scan_str(start,FALSE,FALSE,FALSE,&t);
     if (!s)
-        croak("Transliteration pattern not terminated");
+        Perl_croak(aTHX_ "Transliteration pattern not terminated");
 
     s = t;
 
@@ -11852,7 +10596,7 @@ S_scan_trans(pTHX_ char *start)
     if (!s) {
         SvREFCNT_dec_NN(PL_lex_stuff);
         PL_lex_stuff = NULL;
-        croak("Transliteration replacement not terminated");
+        Perl_croak(aTHX_ "Transliteration replacement not terminated");
     }
 
     complement = del = squash = 0;
@@ -11912,11 +10656,9 @@ S_scan_trans(pTHX_ char *start)
    Otherwise it is treated as an eval.
 */
 
-static char *
+STATIC char *
 S_scan_heredoc(pTHX_ char *s)
 {
-    PERL_ARGS_ASSERT_SCAN_HEREDOC;
-
     I32 op_type = OP_SCALAR;
     I32 len;
     SV *tmpstr;
@@ -11931,9 +10673,11 @@ S_scan_heredoc(pTHX_ char *s)
     const line_t origline = CopLINE(PL_curcop);
     LEXSHARED *shared = PL_parser->lex_shared;
 
+    PERL_ARGS_ASSERT_SCAN_HEREDOC;
+
     s += 2;
     d = PL_tokenbuf + 1;
-    e = C_ARRAY_END(PL_tokenbuf);
+    e = PL_tokenbuf + sizeof PL_tokenbuf - 1;
     *PL_tokenbuf = '\n';
     peek = s;
 
@@ -11950,7 +10694,7 @@ S_scan_heredoc(pTHX_ char *s)
         term = *s++;
         s = delimcpy(d, e, s, PL_bufend, term, &len);
         if (s == PL_bufend)
-            croak("Unterminated delimiter for here document");
+            Perl_croak(aTHX_ "Unterminated delimiter for here document");
         d += len;
         s++;
     }
@@ -11962,13 +10706,12 @@ S_scan_heredoc(pTHX_ char *s)
             term = '"';
 
         if (! isWORDCHAR_lazy_if_safe(s, PL_bufend, UTF))
-            croak("Use of bare << to mean <<\"\" is forbidden");
+            Perl_croak(aTHX_ "Use of bare << to mean <<\"\" is forbidden");
 
         peek = s;
 
-        Size_t advance;
-        while ((advance = isWORDCHAR_lazy_if_safe(peek, PL_bufend, UTF))) {
-            peek += advance;
+        while (isWORDCHAR_lazy_if_safe(peek, PL_bufend, UTF)) {
+            peek += UTF ? UTF8SKIP(peek) : 1;
         }
 
         len = (peek - s >= e - d) ? (e - d) : (peek - s);
@@ -11977,13 +10720,14 @@ S_scan_heredoc(pTHX_ char *s)
         d += len;
     }
 
-    if (d >= C_ARRAY_END(PL_tokenbuf) - 1)
-        croak("Delimiter for here document is too long");
+    if (d >= PL_tokenbuf + sizeof PL_tokenbuf - 1)
+        Perl_croak(aTHX_ "Delimiter for here document is too long");
 
     *d++ = '\n';
     *d = '\0';
     len = d - PL_tokenbuf;
 
+#ifndef PERL_STRICT_CR
     d = (char *) memchr(s, '\r', PL_bufend - s);
     if (d) {
         char * const olds = s;
@@ -12006,8 +10750,10 @@ S_scan_heredoc(pTHX_ char *s)
         SvCUR_set(PL_linestr, PL_bufend - SvPVX_const(PL_linestr));
         s = olds;
     }
+#endif
 
     tmpstr = newSV_type(SVt_PVIV);
+    SvGROW(tmpstr, 80);
     if (term == '\'') {
         op_type = OP_CONST;
         SvIV_set(tmpstr, -1);
@@ -12118,7 +10864,7 @@ S_scan_heredoc(pTHX_ char *s)
             goto interminable;
         }
 
-        sv_setpvn_fresh(tmpstr,d+1,s-d);
+        sv_setpvn(tmpstr,d+1,s-d);
         s += len - 1;
         /* the preceding stmt passes a newline */
         PL_parser->herelines++;
@@ -12165,8 +10911,7 @@ S_scan_heredoc(pTHX_ char *s)
         char *oldbufptr_save;
         char *oldoldbufptr_save;
       streaming:
-        sv_grow_fresh(tmpstr, 80);
-        SvPVCLEAR_FRESH(tmpstr);   /* avoid "uninitialized" warning */
+        SvPVCLEAR(tmpstr);   /* avoid "uninitialized" warning */
         term = PL_tokenbuf[1];
         len--;
         linestr_save = PL_linestr; /* must restore this afterwards */
@@ -12211,6 +10956,7 @@ S_scan_heredoc(pTHX_ char *s)
             PL_parser->herelines++;
             PL_last_lop = PL_last_uni = NULL;
 
+#ifndef PERL_STRICT_CR
             if (PL_bufend - PL_linestart >= 2) {
                 if (   (PL_bufend[-2] == '\r' && PL_bufend[-1] == '\n')
                     || (PL_bufend[-2] == '\n' && PL_bufend[-1] == '\r'))
@@ -12224,6 +10970,7 @@ S_scan_heredoc(pTHX_ char *s)
             }
             else if (PL_bufend - PL_linestart == 1 && PL_bufend[-1] == '\r')
                 PL_bufend[-1] = '\n';
+#endif
 
             if (indented && (PL_bufend-s) >= len) {
                 char * found = ninstr(s, PL_bufend, (PL_tokenbuf + 1), (PL_tokenbuf +1 + len));
@@ -12315,20 +11062,22 @@ S_scan_heredoc(pTHX_ char *s)
             }
             else {
                 Safefree(indent);
-                croak(
+                Perl_croak(aTHX_
                     "Indentation on line %d of here-doc doesn't match delimiter",
                     (int)linecount
                 );
             }
         } /* while */
 
-        /* avoid sv_setsv() as we don't want to COW here */
+        /* avoid sv_setsv() as we dont wan't to COW here */
         sv_setpvn(tmpstr,SvPVX(newstr),SvCUR(newstr));
         Safefree(indent);
         SvREFCNT_dec_NN(newstr);
     }
 
-    SvPV_shrink_to_cur(tmpstr);
+    if (SvCUR(tmpstr) + 5 < SvLEN(tmpstr)) {
+        SvPV_shrink_to_cur(tmpstr);
+    }
 
     if (!IN_BYTES) {
         if (UTF && is_utf8_string((U8*)SvPVX_const(tmpstr), SvCUR(tmpstr)))
@@ -12344,7 +11093,7 @@ S_scan_heredoc(pTHX_ char *s)
         Safefree(indent);
     SvREFCNT_dec(tmpstr);
     CopLINE_set(PL_curcop, origline);
-    missingterm(PL_tokenbuf + 1, C_ARRAY_LENGTH(PL_tokenbuf) - 1);
+    missingterm(PL_tokenbuf + 1, sizeof(PL_tokenbuf) - 1);
 }
 
 
@@ -12366,17 +11115,17 @@ S_scan_heredoc(pTHX_ char *s)
 
 */
 
-static char *
+STATIC char *
 S_scan_inputsymbol(pTHX_ char *start)
 {
-    PERL_ARGS_ASSERT_SCAN_INPUTSYMBOL;
-
     char *s = start;		/* current position in buffer */
     char *end;
     I32 len;
     bool nomagicopen = FALSE;
     char *d = PL_tokenbuf;					/* start of temp holding space */
-    const char * const e = C_ARRAY_END(PL_tokenbuf);	/* end of temp holding space */
+    const char * const e = PL_tokenbuf + sizeof PL_tokenbuf;	/* end of temp holding space */
+
+    PERL_ARGS_ASSERT_SCAN_INPUTSYMBOL;
 
     end = (char *) memchr(s, '\n', PL_bufend - s);
     if (!end)
@@ -12394,10 +11143,10 @@ S_scan_inputsymbol(pTHX_ char *start)
        or if it didn't end, or if we see a newline
     */
 
-    if (len >= (I32) C_ARRAY_LENGTH(PL_tokenbuf))
-        croak("Excessively long <> operator");
+    if (len >= (I32)sizeof PL_tokenbuf)
+        Perl_croak(aTHX_ "Excessively long <> operator");
     if (s >= end)
-        croak("Unterminated <> operator");
+        Perl_croak(aTHX_ "Unterminated <> operator");
 
     s++;
 
@@ -12411,7 +11160,9 @@ S_scan_inputsymbol(pTHX_ char *start)
     if (*d == '$' && d[1]) d++;
 
     /* allow <Pkg'VALUE> or <Pkg::VALUE> */
-    d = parse_ident_no_copy(d, e, cBOOL(UTF), NULL, ALLOW_PACKAGE);
+    while (isWORDCHAR_lazy_if_safe(d, e, UTF) || *d == '\'' || *d == ':') {
+        d += UTF ? UTF8SKIP(d) : 1;
+    }
 
     /* If we've tried to read what we allow filehandles to look like, and
        there's still text left, then it must be a glob() and not a getline.
@@ -12423,11 +11174,11 @@ S_scan_inputsymbol(pTHX_ char *start)
         pl_yylval.ival = OP_GLOB;
         s = scan_str(start,FALSE,FALSE,FALSE,NULL);
         if (!s)
-           croak("Glob not terminated");
+           Perl_croak(aTHX_ "Glob not terminated");
         return s;
     }
     else {
-        bool readline_overridden = FALSE;
+        bool readline_overriden = FALSE;
         GV *gv_readline;
         /* we're in a filehandle read situation */
         d = PL_tokenbuf;
@@ -12436,9 +11187,9 @@ S_scan_inputsymbol(pTHX_ char *start)
         if (!len)
             Copy("ARGV",d,5,char);
 
-        /* Check whether readline() is overridden */
+        /* Check whether readline() is overriden */
         if ((gv_readline = gv_override("readline",8)))
-            readline_overridden = TRUE;
+            readline_overriden = TRUE;
 
         /* if <$fh>, create the ops to turn the variable into a
            filehandle
@@ -12452,15 +11203,16 @@ S_scan_inputsymbol(pTHX_ char *start)
                 if (PAD_COMPNAME_FLAGS_isOUR(tmp)) {
                     HV * const stash = PAD_COMPNAME_OURSTASH(tmp);
                     HEK * const stashname = HvNAME_HEK(stash);
-                    SV * const sym = newSVhek_mortal(stashname);
+                    SV * const sym = sv_2mortal(newSVhek(stashname));
                     sv_catpvs(sym, "::");
                     sv_catpv(sym, d+1);
                     d = SvPVX(sym);
                     goto intro_sym;
                 }
                 else {
-                    OP * const o = newPADxVOP(OP_PADSV, 0, tmp);
-                    PL_lex_op = readline_overridden
+                    OP * const o = newOP(OP_PADSV, 0);
+                    o->op_targ = tmp;
+                    PL_lex_op = readline_overriden
                         ? newUNOP(OP_ENTERSUB, OPf_STACKED,
                                 op_append_elem(OP_LIST, o,
                                     newCVREF(0, newGVOP(OP_GV,0,gv_readline))))
@@ -12474,7 +11226,7 @@ S_scan_inputsymbol(pTHX_ char *start)
                 gv = gv_fetchpv(d,
                                 GV_ADDMULTI | ( UTF ? SVf_UTF8 : 0 ),
                                 SVt_PV);
-                PL_lex_op = readline_overridden
+                PL_lex_op = readline_overriden
                     ? newUNOP(OP_ENTERSUB, OPf_STACKED,
                             op_append_elem(OP_LIST,
                                 newUNOP(OP_RV2SV, 0, newGVOP(OP_GV, 0, gv)),
@@ -12491,7 +11243,7 @@ S_scan_inputsymbol(pTHX_ char *start)
            (<Foo::BAR> or <FOO>) so build a simple readline OP */
         else {
             GV * const gv = gv_fetchpv(d, GV_ADD | ( UTF ? SVf_UTF8 : 0 ), SVt_PVIO);
-            PL_lex_op = readline_overridden
+            PL_lex_op = readline_overriden
                 ? newUNOP(OP_ENTERSUB, OPf_STACKED,
                         op_append_elem(OP_LIST,
                             newGVOP(OP_GV, 0, gv),
@@ -12509,12 +11261,6 @@ S_scan_inputsymbol(pTHX_ char *start)
     return s;
 }
 
-/* In the function below, it's quite likely that the calls to memEQ() will have
- * 'len' == 1.  So create a new macro that adds a conditional to skip the libc
- * call. */
-#define memEQ_1(a, b, len)                                                  \
-   (assert(len >= 1), (*(a) == *(b)) && (   (LIKELY((len) <= 1)             \
-                                         || memEQ((a)+1, (b)+1, (len)-1))))
 
 /* scan_str
    takes:
@@ -12564,17 +11310,15 @@ S_scan_inputsymbol(pTHX_ char *start)
    On success, the SV with the resulting string is put into lex_stuff or,
    if that is already non-NULL, into lex_repl. The second case occurs only
    when parsing the RHS of the special constructs s/// and tr/// (y///).
-
    For convenience, the terminating delimiter character is stuffed into
    SvIVX of the SV.
 */
+
 char *
 Perl_scan_str(pTHX_ char *start, int keep_bracketed_quoted, int keep_delims, int re_reparse,
                  char **delimp
     )
 {
-    PERL_ARGS_ASSERT_SCAN_STR;
-
     SV *sv;			/* scalar value: string */
     char *s = start;		/* current position in the buffer */
     char *to;			/* current position in the sv's data */
@@ -12591,6 +11335,7 @@ Perl_scan_str(pTHX_ char *start, int keep_bracketed_quoted, int keep_delims, int
     const char * non_grapheme_msg = "Use of unassigned code point or"
                                     " non-standalone grapheme for a delimiter"
                                     " is not allowed";
+    PERL_ARGS_ASSERT_SCAN_STR;
 
     /* skip space before the delimiter */
     if (isSPACE(*s)) {  /* skipspace can change the buffer 's' is in, so
@@ -12608,7 +11353,7 @@ Perl_scan_str(pTHX_ char *start, int keep_bracketed_quoted, int keep_delims, int
         delim_byte_len = 1;
     }
     else {
-        open_delim_code = utf8_to_uv_or_die((U8*)s, (U8*)PL_bufend,
+        open_delim_code = utf8_to_uvchr_buf((U8*)s, (U8*)PL_bufend,
                                             &delim_byte_len);
         if (UNLIKELY(! is_grapheme((U8 *) start,
                                    (U8 *) s,
@@ -12681,29 +11426,30 @@ Perl_scan_str(pTHX_ char *start, int keep_bracketed_quoted, int keep_delims, int
          * always been legal, and no other ASCIIs.  Don't raise a message if
          * using one of these */
         if (! isASCII(open_delim_code)) {
-            ck_warner_d(packWARN(WARN_EXPERIMENTAL__EXTRA_PAIRED_DELIMITERS),
-                        "Use of '%" UTF8f "' is experimental as a string delimiter",
-                        UTF8fARG(UTF, delim_byte_len, open_delim_str));
+            Perl_ck_warner_d(aTHX_
+                             packWARN(WARN_EXPERIMENTAL__EXTRA_PAIRED_DELIMITERS),
+                             "Use of '%" UTF8f "' is experimental as a string delimiter",
+                             UTF8fARG(UTF, delim_byte_len, open_delim_str));
         }
 
         close_delim_code = (UTF)
-                           ? valid_utf8_to_uv((U8 *) close_delim_str, NULL)
+                           ? valid_utf8_to_uvchr((U8 *) close_delim_str, NULL)
                            : * (U8 *) close_delim_str;
     }
     else {  /* Here, the delimiter isn't paired, hence the close is the same as
-               the open; and has already been set up.  But make sure it isn't
+               the open; and has aready been set up.  But make sure it isn't
                deprecated to use this particular delimiter, as we plan
                eventually to make it paired. */
         if (ninstr(deprecated_opening_delims, deprecated_delims_end,
                    open_delim_str, open_delim_str + delim_byte_len))
         {
-            ck_warner_d(packWARN(WARN_DEPRECATED__DELIMITER_WILL_BE_PAIRED),
-                        "Use of '%" UTF8f "' is deprecated as a string delimiter",
-                        UTF8fARG(UTF, delim_byte_len, open_delim_str));
+            Perl_ck_warner_d(aTHX_ packWARN(WARN_DEPRECATED),
+                             "Use of '%" UTF8f "' is deprecated as a string delimiter",
+                             UTF8fARG(UTF, delim_byte_len, open_delim_str));
         }
 
         /* Note that a NUL may be used as a delimiter, and this happens when
-         * delimiting an empty string, and no special handling for it is
+         * delimitting an empty string, and no special handling for it is
          * needed, as ninstr() calls are used */
     }
 
@@ -12716,7 +11462,7 @@ Perl_scan_str(pTHX_ char *start, int keep_bracketed_quoted, int keep_delims, int
     /* create a new SV to hold the contents.  79 is the SV's initial length.
        What a random number. */
     sv = newSV_type(SVt_PVIV);
-    sv_grow_fresh(sv, 79);
+    SvGROW(sv, 79);
     SvIV_set(sv, close_delim_code);
     (void)SvPOK_only(sv);		/* validate pointer */
 
@@ -12726,11 +11472,9 @@ Perl_scan_str(pTHX_ char *start, int keep_bracketed_quoted, int keep_delims, int
     s += delim_byte_len;
     for (;;) {
         /* extend sv if need be */
-
-        STRLEN sv_len = SvCUR(sv);
-        char * pv = SvGROW(sv, sv_len + (PL_bufend - s) + 1);
+        SvGROW(sv, SvCUR(sv) + (PL_bufend - s) + 1);
         /* set 'to' to the next character in the sv's string */
-        to = pv + sv_len;
+        to = SvPVX(sv)+SvCUR(sv);
 
         /* read until we run out of string, or we find the closing delimiter */
         while (s < PL_bufend) {
@@ -12748,10 +11492,10 @@ Perl_scan_str(pTHX_ char *start, int keep_bracketed_quoted, int keep_delims, int
                  * discard those that escape the closing delimiter, just
                  * discard this one */
                 if (   !  keep_bracketed_quoted
-                    &&   (    memEQ_1(s + 1,  open_delim_str, delim_byte_len)
+                    &&   (    memEQ(s + 1,  open_delim_str, delim_byte_len)
                           ||  (   PL_multi_open == PL_multi_close
                                && re_reparse && s[1] == '\\')
-                          ||  memEQ_1(s + 1, close_delim_str, delim_byte_len)))
+                          ||  memEQ(s + 1, close_delim_str, delim_byte_len)))
                 {
                     s++;
                 }
@@ -12759,7 +11503,7 @@ Perl_scan_str(pTHX_ char *start, int keep_bracketed_quoted, int keep_delims, int
                     *to++ = *s++;
             }
             else if (   s < PL_bufend - (delim_byte_len - 1)
-                     && memEQ_1(s, close_delim_str, delim_byte_len)
+                     && memEQ(s, close_delim_str, delim_byte_len)
                      && --brackets <= 0)
             {
                 /* Found unescaped closing delimiter, unnested if we care about
@@ -12788,7 +11532,7 @@ Perl_scan_str(pTHX_ char *start, int keep_bracketed_quoted, int keep_delims, int
                         /* No nesting if open eq close */
             else if (   PL_multi_open != PL_multi_close
                      && s < PL_bufend - (delim_byte_len - 1)
-                     && memEQ_1(s, open_delim_str, delim_byte_len))
+                     && memEQ(s, open_delim_str, delim_byte_len))
             {
                 brackets++;
             }
@@ -12819,6 +11563,7 @@ Perl_scan_str(pTHX_ char *start, int keep_bracketed_quoted, int keep_delims, int
         if (s < PL_bufend)
             break;		/* handle case where we are done yet :-) */
 
+#ifndef PERL_STRICT_CR
         if (to - SvPVX_const(sv) >= 2) {
             if (   (to[-2] == '\r' && to[-1] == '\n')
                 || (to[-2] == '\n' && to[-1] == '\r'))
@@ -12832,6 +11577,7 @@ Perl_scan_str(pTHX_ char *start, int keep_bracketed_quoted, int keep_delims, int
         }
         else if (to - SvPVX_const(sv) == 1 && to[-1] == '\r')
             to[-1] = '\n';
+#endif
 
         /* if we're out of file, or a read fails, bail and reset the current
            line marker so we can report where the unterminated string began
@@ -12839,8 +11585,7 @@ Perl_scan_str(pTHX_ char *start, int keep_bracketed_quoted, int keep_delims, int
         COPLINE_INC_WITH_HERELINES;
         PL_bufptr = PL_bufend;
         if (!lex_next_chunk(0)) {
-            ASSUME(sv);
-            SvREFCNT_dec(sv);
+            sv_free(sv);
             CopLINE_set(PL_curcop, (line_t)PL_multi_start);
             return NULL;
         }
@@ -12861,7 +11606,10 @@ Perl_scan_str(pTHX_ char *start, int keep_bracketed_quoted, int keep_delims, int
     PL_parser->herelines = herelines;
 
     /* if we allocated too much space, give some back */
-    SvPV_shrink_to_cur(sv);
+    if (SvCUR(sv) + 5 < SvLEN(sv)) {
+        SvLEN_set(sv, SvCUR(sv) + 1);
+        SvPV_shrink_to_cur(sv);
+    }
 
     /* decide whether this is the first or second quoted string we've read
        for this op
@@ -12881,26 +11629,14 @@ Perl_scan_str(pTHX_ char *start, int keep_bracketed_quoted, int keep_delims, int
   returns: pointer to new position in buffer
   side-effects: builds ops for the constant in pl_yylval.op
 
-  Read a number in any of the formats that Perl accepts (where \x stands for a
-  hexadecimal character [0-9A-Fa-f]):
+  Read a number in any of the formats that Perl accepts:
 
-  0b  [0-1] (_* [0-1] )*       binary integers
-  0o? [0-7] (_* [0-7] )*       octal integers
-      \d    (_* \d    )*       decimal integers
-  0x  \x    (_* \x    )*       hexadecimal integers
-
-  And decimal or hex floats
-                      |-----------|                     |--------------|
-    \d (_* \d )* ( \. ( \d (_* \d )* )? )? ( [Ee] [-+]? ( \d (_* \d )* ) )?
-                   \.   \d (_* \d )        ( [Ee] [-+]? ( \d (_* \d)*  ) )?
-  0x\x (_* \x )* ( \. ( \x (_* \x )* )? )? ( [Pp] [-+]? ( \d (_* \d )* ) )
-       |______|  |______________________|  |_____________________________|
-
-  Hex floats require an exponent; the fractional part is optional.  Decimal
-  floats require either or both the fractional part and the exponent part.
-
-  Any number of underscores may separate any two digits, but multiple
-  sequential underscores are warned about.
+  \d(_?\d)*(\.(\d(_?\d)*)?)?[Ee][\+\-]?(\d(_?\d)*)	12 12.34 12.
+  \.\d(_?\d)*[Ee][\+\-]?(\d(_?\d)*)			.34
+  0b[01](_?[01])*                                       binary integers
+  0o?[0-7](_?[0-7])*                                    octal integers
+  0x[0-9A-Fa-f](_?[0-9A-Fa-f])*                         hexadecimal integers
+  0x[0-9A-Fa-f](_?[0-9A-Fa-f])*(?:\.\d*)?p[+-]?[0-9]+   hexadecimal floats
 
   Like most scan_ routines, it uses the PL_tokenbuf buffer to hold the
   thing it reads.
@@ -12913,63 +11649,24 @@ Perl_scan_str(pTHX_ char *start, int keep_bracketed_quoted, int keep_delims, int
 char *
 Perl_scan_num(pTHX_ const char *start, YYSTYPE* lvalp)
 {
-    PERL_ARGS_ASSERT_SCAN_NUM;
-
     const char *s = start;	/* current position in buffer */
-    const char *s_end = s + strlen(s);
+    char *d;			/* destination in temp buffer */
+    char *e;			/* end of temp buffer */
     NV nv;				/* number read, as a double */
     SV *sv = NULL;			/* place to put the converted number */
+    bool floatit;			/* boolean: int or float? */
+    const char *lastub = NULL;		/* position of last underbar */
+    static const char* const number_too_long = "Number too long";
     bool warned_about_underscore = 0;
-    uint_fast8_t base = 10; /* Number base 2, 8, 10, 16 */
-
-#define WARN_ABOUT_UNDERSCORE()                         \
-        STMT_START {                                    \
-            if (!warned_about_underscore) {             \
-                warned_about_underscore = 1;            \
-                ck_warner(packWARN(WARN_SYNTAX),        \
-                          "Misplaced _ in number");     \
-            }                                           \
-        } STMT_END
-
-/* Call this when we're not expecting an underscore, but are willing to
- * tolerate one if found, but raising a warning about it.  It absorbs any
- * adjacent underscores up to s_end, advancing 's' to point to the byte
- * after the final underscore */
-#define SUFFER_AN_UNDERSCORE_HERE(s)                        \
-        STMT_START {                                        \
-            if (*(s) == '_') {                              \
-                WARN_ABOUT_UNDERSCORE();                    \
-                                                            \
-                /* Absorb any adjacent underscores */       \
-                do {                                        \
-                    (s)++;                                  \
-                } while ((s) < s_end && *(s) == '_');   \
-            }                                               \
-        } STMT_END
-
-/* Call this when we're not expecting an underscore in the previous byte
- * position, but are willing to tolerate one if found, but raising a warning
- * about it. */
-#define SUFFER_AN_UNDERSCORE_JUST_BEFORE_HERE(s)            \
-        STMT_START {                                        \
-            if (*((s) - 1) == '_') {                        \
-                WARN_ABOUT_UNDERSCORE();                    \
-            }                                               \
-        } STMT_END
-
-/* Call this when we have an underscore, and a single one is fine.  Tolerate
- * adjacent subsequent ones, but raise a warning if any are found.  It
- * advances 's' to point to the byte after the final underscore */
-#define HANDLE_UNDERSCORE(s)                            \
-        STMT_START {                                    \
-            assert(*(s) == '_');                        \
-            (s)++;                                      \
-                                                        \
-            /* Any underscore adjacent to this one is   \
-             * wrong */                                 \
-            SUFFER_AN_UNDERSCORE_HERE(s);               \
-        } STMT_END
-
+    I32 shift; /* shift per digit for hex/oct/bin, hoisted here for fp */
+#define WARN_ABOUT_UNDERSCORE() \
+        do { \
+            if (!warned_about_underscore) { \
+                warned_about_underscore = 1; \
+                Perl_ck_warner(aTHX_ packWARN(WARN_SYNTAX), \
+                               "Misplaced _ in number"); \
+            } \
+        } while(0)
     /* Hexadecimal floating point.
      *
      * In many places (where we have quads and NV is IEEE 754 double)
@@ -12979,6 +11676,8 @@ Perl_scan_num(pTHX_ const char *start, YYSTYPE* lvalp)
      * using long doubles), in which case we have to resort to NV,
      * which will probably mean horrible loss of precision due to
      * multiple fp operations. */
+    bool hexfp = FALSE;
+    int total_bits = 0;
     int significant_bits = 0;
 #if NVSIZE == 8 && defined(HAS_QUAD) && defined(Uquad_t)
 #  define HEXFP_UQUAD
@@ -12988,359 +11687,342 @@ Perl_scan_num(pTHX_ const char *start, YYSTYPE* lvalp)
 #  define HEXFP_NV
     NV hexfp_nv = 0.0;
 #endif
-    int hexfp_exp = 0;
-    bool octal_with_0o = false;     /* octal with "0o" prefix */
+    NV hexfp_mult = 1.0;
+    UV high_non_zero = 0; /* highest digit */
+    int non_zero_integer_digits = 0;
+    bool new_octal = FALSE;     /* octal with "0o" prefix */
 
-    /* Make sure "int" is wide enough to hold exponent of NV.
-       We use "int" (rather than I32 etc.) to be compatible with ldexp() */
-    STATIC_ASSERT_STMT((INT_MIN / 10) < NV_MIN_EXP);
-    STATIC_ASSERT_STMT(NV_MAX_EXP < (INT_MAX / 10));
+    PERL_ARGS_ASSERT_SCAN_NUM;
 
     /* We use the first character to decide what type of number this is */
 
     switch (*s) {
-      default:
-        croak("panic: scan_num, *s=%c", *s);
+    default:
+        Perl_croak(aTHX_ "panic: scan_num, *s=%d", *s);
 
-      case 'v':
-      vstring:
-        sv = newSV(5); /* preallocate storage space */
-        ENTER_with_name("scan_vstring");
-        SAVEFREESV(sv);
-        s = scan_vstring(s, s_end, sv);
-        SvREFCNT_inc_simple_void_NN(sv);
-        LEAVE_with_name("scan_vstring");
-        break;
+    /* if it starts with a 0, it could be an octal number, a decimal in
+       0.13 disguise, or a hexadecimal number, or a binary number. */
+    case '0':
+        {
+          /* variables:
+             u		holds the "number so far"
+             overflowed	was the number more than we can hold?
 
-      case '0':
-       {
-        /* if it starts with a 0, it could be an octal number, a decimal in
-           0.13 disguise, or a hexadecimal number, or a binary number.
-         *
-         * variables:
-         * u		holds the "number so far"
-         * overflowed	was the number more than we can hold?
+             Shift is used when we add a digit.  It also serves as an "are
+             we in octal/hex/binary?" indicator to disallow hex characters
+             when in octal mode.
+           */
+            NV n = 0.0;
+            UV u = 0;
+            bool overflowed = FALSE;
+            bool just_zero  = TRUE;	/* just plain 0 or binary number? */
+            bool has_digs = FALSE;
+            static const NV nvshift[5] = { 1.0, 2.0, 4.0, 8.0, 16.0 };
+            static const char* const bases[5] =
+              { "", "binary", "", "octal", "hexadecimal" };
+            static const char* const Bases[5] =
+              { "", "Binary", "", "Octal", "Hexadecimal" };
+            static const char* const maxima[5] =
+              { "",
+                "0b11111111111111111111111111111111",
+                "",
+                "037777777777",
+                "0xffffffff" };
 
-         * Shift is used when we add a digit.  It also serves as an "are
-         * we in octal/hex/binary?" indicator to disallow hex characters
-         * when in octal mode.
-         */
-        NV n = 0.0;
-        UV u = 0;
-        bool overflowed = FALSE;
-        bool just_zero  = TRUE;	/* just plain 0 or binary number? */
-        bool has_digs = FALSE;
-        static const char* const bases[5] =
-          { "", "binary", "", "octal", "hexadecimal" };
-        I32 shift = 0; /* shift per digit for hex/oct/bin */
-
-        switch (toFOLD_A(s[1])) {
-          case 'e': /* check for a decimal in disguise */
-          case '.':
-            goto decimal;
-
-          case 'x':
-            shift = 4;
-            base = 16;
-            s += 2;
-            just_zero = FALSE;
-            break;
-
-          case 'b':
-            shift = 1;
-            base = 2;
-            s += 2;
-            just_zero = FALSE;
-            break;
-
-          default: /* Any other leading zero means it could be octal */
-
-            /* Looking at the next character may resolve this */
-            if (isDIGIT_A(s[1])) {
-
-                /* 01..07 are octal.  We treat even 08 or 09 as an attempt at
-                 * octal, and will raise an error */
-                has_digs = true;
-                just_zero = false;
-            }
-            else switch (toFOLD_A(s[1])) {
-              case 'o':     /* Definitely octal */
-                s++;
+            /* check for hex */
+            if (isALPHA_FOLD_EQ(s[1], 'x')) {
+                shift = 4;
+                s += 2;
                 just_zero = FALSE;
-                octal_with_0o = TRUE;
-                break;
-
-              case '_':
-                /* An underscore needs more look ahead, in part to see if a
-                 * warning should be raised, so treat it as octal for now */
-                break;
-
-              default:
-                /* Anything else including a '.' or 'e' means this was just a
-                 * single zero, not indicating an octal, so is a decimal.  0p4
-                 * also isn't considered an octal. */
+            } else if (isALPHA_FOLD_EQ(s[1], 'b')) {
+                shift = 1;
+                s += 2;
+                just_zero = FALSE;
+            }
+            /* check for a decimal in disguise */
+            else if (s[1] == '.' || isALPHA_FOLD_EQ(s[1], 'e'))
                 goto decimal;
+            /* so it must be octal */
+            else {
+                shift = 3;
+                s++;
+                if (isALPHA_FOLD_EQ(*s, 'o')) {
+                    s++;
+                    just_zero = FALSE;
+                    new_octal = TRUE;
+                }
             }
 
-            shift = 3;
-            base = 8;
-            s++;
-            break;
-        }
-
-        SUFFER_AN_UNDERSCORE_HERE(s);
-
-        /* read the rest of the number */
-        for (;;) {
-            /* x is used in the overflow test,
-               b is the digit we're adding on. */
-            UV x, b;
-
-            switch (*s) {
-
-            /* if we don't mention it, we're done */
-            default:
-                goto finish_integer;
-
-            /* _ are ignored -- but warned about if consecutive */
-            case '_':
-                HANDLE_UNDERSCORE(s);
-                break;
-
-            /* 8 and 9 are not octal */
-            case '8': case '9':
-                if (shift == 3)
-                    yyerror(form("Illegal octal digit '%c'", *s));
-                /* FALLTHROUGH */
-
-            /* octal digits */
-            case '2': case '3': case '4':
-            case '5': case '6': case '7':
-                if (shift == 1)
-                    yyerror(form("Illegal binary digit '%c'", *s));
-                /* FALLTHROUGH */
-
-            case '0': case '1':
-                b = *s++ & 15;		/* ASCII digit -> value of digit */
-                goto digit;
-
-            /* hex digits */
-            case 'a': case 'b': case 'c': case 'd': case 'e': case 'f':
-            case 'A': case 'B': case 'C': case 'D': case 'E': case 'F':
-                /* make sure they said 0x */
-                if (shift != 4)
-                    goto finish_integer;
-                b = (*s++ & 7) + 9;
-
-                /* Prepare to put the digit we have onto the end
-                   of the number so far.  We check for overflows.
-                */
-
-              digit:
-                just_zero = FALSE;
-                has_digs = TRUE;
-                if (!overflowed) {
-                    assert(shift >= 0);
-                    x = u << shift;	/* make room for the digit */
-
-                    if ((x >> shift) != u
-                        && !(PL_hints & HINT_NEW_BINARY)) {
-                        overflowed = TRUE;
-                        n = (NV) u;
-                        ck_warner_d(packWARN(WARN_OVERFLOW),
-                                    "Integer overflow in %s number",
-                                    bases[shift]);
-                    } else
-                        u = x | b;		/* add the digit to the end */
-                }
-                if (overflowed) {
-                    n *= (NV) base;
-                    /* If an NV has not enough bits in its
-                     * mantissa to represent an UV this summing of
-                     * small low-order numbers is a waste of time
-                     * (because the NV cannot preserve the
-                     * low-order bits anyway): we could just
-                     * remember when did we overflow and in the
-                     * end just multiply n by the right
-                     * amount. */
-                    n += (NV) b;
-                    significant_bits += shift;
-                }
-
-                /* this could be hexfp, but peek ahead
-                 * to avoid matching ".." */
-                if (UNLIKELY(HEXFP_PEEK(s))) {
-                    goto finish_integer;
-                }
-
-                break;
+            if (*s == '_') {
+                WARN_ABOUT_UNDERSCORE();
+               lastub = s++;
             }
-        }
 
-      /* if we get here, we had success: make a scalar value from
-         the number.
-      */
-      finish_integer:
+            /* read the rest of the number */
+            for (;;) {
+                /* x is used in the overflow test,
+                   b is the digit we're adding on. */
+                UV x, b;
 
-                /* final misplaced underbar check */
-                SUFFER_AN_UNDERSCORE_JUST_BEFORE_HERE(s);
+                switch (*s) {
 
-                if (UNLIKELY(HEXFP_PEEK(s))) {
-                    /* Do sloppy (on the underbars) but quick detection
-                     * (and value construction); the decimal
-                     * detection will shortly be more thorough with the
-                     * underbar checks. */
-                    const char* h = s;
-                    if (u != 0)
-                        significant_bits += msbit_pos(u) + 1;
+                /* if we don't mention it, we're done */
+                default:
+                    goto out;
+
+                /* _ are ignored -- but warned about if consecutive */
+                case '_':
+                    if (lastub && s == lastub + 1)
+                        WARN_ABOUT_UNDERSCORE();
+                    lastub = s++;
+                    break;
+
+                /* 8 and 9 are not octal */
+                case '8': case '9':
+                    if (shift == 3)
+                        yyerror(Perl_form(aTHX_ "Illegal octal digit '%c'", *s));
+                    /* FALLTHROUGH */
+
+                /* octal digits */
+                case '2': case '3': case '4':
+                case '5': case '6': case '7':
+                    if (shift == 1)
+                        yyerror(Perl_form(aTHX_ "Illegal binary digit '%c'", *s));
+                    /* FALLTHROUGH */
+
+                case '0': case '1':
+                    b = *s++ & 15;		/* ASCII digit -> value of digit */
+                    goto digit;
+
+                /* hex digits */
+                case 'a': case 'b': case 'c': case 'd': case 'e': case 'f':
+                case 'A': case 'B': case 'C': case 'D': case 'E': case 'F':
+                    /* make sure they said 0x */
+                    if (shift != 4)
+                        goto out;
+                    b = (*s++ & 7) + 9;
+
+                    /* Prepare to put the digit we have onto the end
+                       of the number so far.  We check for overflows.
+                    */
+
+                  digit:
+                    just_zero = FALSE;
+                    has_digs = TRUE;
+                    if (!overflowed) {
+                        assert(shift >= 0);
+                        x = u << shift;	/* make room for the digit */
+
+                        total_bits += shift;
+
+                        if ((x >> shift) != u
+                            && !(PL_hints & HINT_NEW_BINARY)) {
+                            overflowed = TRUE;
+                            n = (NV) u;
+                            Perl_ck_warner_d(aTHX_ packWARN(WARN_OVERFLOW),
+                                             "Integer overflow in %s number",
+                                             bases[shift]);
+                        } else
+                            u = x | b;		/* add the digit to the end */
+                    }
+                    if (overflowed) {
+                        n *= nvshift[shift];
+                        /* If an NV has not enough bits in its
+                         * mantissa to represent an UV this summing of
+                         * small low-order numbers is a waste of time
+                         * (because the NV cannot preserve the
+                         * low-order bits anyway): we could just
+                         * remember when did we overflow and in the
+                         * end just multiply n by the right
+                         * amount. */
+                        n += (NV) b;
+                    }
+
+                    if (high_non_zero == 0 && b > 0)
+                        high_non_zero = b;
+
+                    if (high_non_zero)
+                        non_zero_integer_digits++;
+
+                    /* this could be hexfp, but peek ahead
+                     * to avoid matching ".." */
+                    if (UNLIKELY(HEXFP_PEEK(s))) {
+                        goto out;
+                    }
+
+                    break;
+                }
+            }
+
+          /* if we get here, we had success: make a scalar value from
+             the number.
+          */
+          out:
+
+            /* final misplaced underbar check */
+            if (s[-1] == '_')
+                WARN_ABOUT_UNDERSCORE();
+
+            if (UNLIKELY(HEXFP_PEEK(s))) {
+                /* Do sloppy (on the underbars) but quick detection
+                 * (and value construction) for hexfp, the decimal
+                 * detection will shortly be more thorough with the
+                 * underbar checks. */
+                const char* h = s;
+                significant_bits = non_zero_integer_digits * shift;
 #ifdef HEXFP_UQUAD
-                    hexfp_uquad = overflowed ? (Uquad_t)n : u;
+                hexfp_uquad = u;
 #else /* HEXFP_NV */
-                    hexfp_nv = overflowed ? n : (NV)u;
+                hexfp_nv = u;
 #endif
-                    if (*h == '.') {
-#ifdef HEXFP_NV
-                        NV nv_mult = 1.0;
-#endif
-                        bool accumulate = TRUE;
-                        U8 b = 0; /* silence compiler warning */
-                        int lim = 1 << shift;
-                        for (h++;
-                             (   (   isXDIGIT(*h)
-                                  && (b = XDIGIT_VALUE(*h)) < lim)
-                              || *h == '_');
-                             h++)
-                        {
-                            if (isXDIGIT(*h)) {
-                                significant_bits += shift;
-#ifdef HEXFP_UQUAD
-                                if (accumulate) {
-                                    if (significant_bits < NV_MANT_DIG) {
-                                        /* We are in the long "run" of xdigits,
-                                         * accumulate the full four bits. */
-                                        assert(shift >= 0);
-                                        hexfp_uquad <<= shift;
-                                        hexfp_uquad |= b;
-                                        hexfp_frac_bits += shift;
-                                    } else if (   significant_bits - shift
-                                               < NV_MANT_DIG)
-                                    {
-                                        /* We are at a hexdigit either at,
-                                         * or straddling, the edge of mantissa.
-                                         * We will try grabbing as many as
-                                         * possible bits. */
-                                        int tail =
-                                          significant_bits - NV_MANT_DIG;
-                                        if (tail <= 0)
-                                           tail += shift;
-                                        assert(tail >= 0);
-                                        hexfp_uquad <<= tail;
-                                        assert((shift - tail) >= 0);
-                                        hexfp_uquad |= b >> (shift - tail);
-                                        hexfp_frac_bits += tail;
+                /* Ignore the leading zero bits of
+                 * the high (first) non-zero digit. */
+                if (high_non_zero) {
+                    if (high_non_zero < 0x8)
+                        significant_bits--;
+                    if (high_non_zero < 0x4)
+                        significant_bits--;
+                    if (high_non_zero < 0x2)
+                        significant_bits--;
+                }
 
-                                        /* Ignore the trailing zero bits
-                                         * of the last non-zero xdigit.
-                                         *
-                                         * The assumption here is that if
-                                         * one has input of e.g. the xdigit
-                                         * eight (0x8), there is only one
-                                         * bit being input, not the full
-                                         * four bits.  Conversely, if one
-                                         * specifies a zero xdigit, the
-                                         * assumption is that one really
-                                         * wants all those bits to be zero. */
-                                        if (b) {
-                                            if ((b & 0x1) == 0x0) {
+                if (*h == '.') {
+#ifdef HEXFP_NV
+                    NV nv_mult = 1.0;
+#endif
+                    bool accumulate = TRUE;
+                    U8 b;
+                    int lim = 1 << shift;
+                    for (h++; ((isXDIGIT(*h) && (b = XDIGIT_VALUE(*h)) < lim) ||
+                               *h == '_'); h++) {
+                        if (isXDIGIT(*h)) {
+                            significant_bits += shift;
+#ifdef HEXFP_UQUAD
+                            if (accumulate) {
+                                if (significant_bits < NV_MANT_DIG) {
+                                    /* We are in the long "run" of xdigits,
+                                     * accumulate the full four bits. */
+                                    assert(shift >= 0);
+                                    hexfp_uquad <<= shift;
+                                    hexfp_uquad |= b;
+                                    hexfp_frac_bits += shift;
+                                } else if (significant_bits - shift < NV_MANT_DIG) {
+                                    /* We are at a hexdigit either at,
+                                     * or straddling, the edge of mantissa.
+                                     * We will try grabbing as many as
+                                     * possible bits. */
+                                    int tail =
+                                      significant_bits - NV_MANT_DIG;
+                                    if (tail <= 0)
+                                       tail += shift;
+                                    assert(tail >= 0);
+                                    hexfp_uquad <<= tail;
+                                    assert((shift - tail) >= 0);
+                                    hexfp_uquad |= b >> (shift - tail);
+                                    hexfp_frac_bits += tail;
+
+                                    /* Ignore the trailing zero bits
+                                     * of the last non-zero xdigit.
+                                     *
+                                     * The assumption here is that if
+                                     * one has input of e.g. the xdigit
+                                     * eight (0x8), there is only one
+                                     * bit being input, not the full
+                                     * four bits.  Conversely, if one
+                                     * specifies a zero xdigit, the
+                                     * assumption is that one really
+                                     * wants all those bits to be zero. */
+                                    if (b) {
+                                        if ((b & 0x1) == 0x0) {
+                                            significant_bits--;
+                                            if ((b & 0x2) == 0x0) {
                                                 significant_bits--;
-                                                if ((b & 0x2) == 0x0) {
+                                                if ((b & 0x4) == 0x0) {
                                                     significant_bits--;
-                                                    if ((b & 0x4) == 0x0) {
-                                                        significant_bits--;
-                                                    }
                                                 }
                                             }
                                         }
-
-                                        accumulate = FALSE;
                                     }
-                                } else {
-                                    /* Keep skipping the xdigits, and
-                                     * accumulating the significant bits,
-                                     * but do not shift the uquad
-                                     * (which would catastrophically drop
-                                     * high-order bits) or accumulate the
-                                     * xdigits anymore. */
+
+                                    accumulate = FALSE;
                                 }
+                            } else {
+                                /* Keep skipping the xdigits, and
+                                 * accumulating the significant bits,
+                                 * but do not shift the uquad
+                                 * (which would catastrophically drop
+                                 * high-order bits) or accumulate the
+                                 * xdigits anymore. */
+                            }
 #else /* HEXFP_NV */
-                                if (accumulate) {
-                                    nv_mult /= (NV) base;
-                                    if (nv_mult > 0.0)
-                                        hexfp_nv += b * nv_mult;
-                                    else
-                                        accumulate = FALSE;
-                                }
-#endif
+                            if (accumulate) {
+                                nv_mult /= nvshift[shift];
+                                if (nv_mult > 0.0)
+                                    hexfp_nv += b * nv_mult;
+                                else
+                                    accumulate = FALSE;
                             }
-                            if (significant_bits >= NV_MANT_DIG)
-                                accumulate = FALSE;
-                        }
-                    }
-
-                    if (   (has_digs || significant_bits > 0)
-                        && isALPHA_FOLD_EQ(*h, 'p'))
-                    {
-                        bool negexp = FALSE;
-                        h++;
-                        if (*h == '+')
-                            h++;
-                        else if (*h == '-') {
-                            negexp = TRUE;
-                            h++;
-                        }
-                        if (isDIGIT(*h)) {
-                            while (isDIGIT_or_UNDERSCORE(*h)) {
-                                if (isDIGIT(*h)) {
-                                    hexfp_exp *= 10;
-                                    hexfp_exp += *h - '0';
-#ifdef NV_MIN_EXP
-                                    if (negexp
-                                        && -hexfp_exp < NV_MIN_EXP - 1) {
-                                        /* NOTE: this means that the exponent
-                                         * underflow warning happens for the
-                                         * IEEE 754 subnormals (denormals),
-                                         * because DBL_MIN_EXP etc are the
-                                         * lowest possible binary (or, rather,
-                                         * DBL_RADIX-base) exponent for
-                                         * normals, not subnormals.
-                                         *
-                                         * This may or may not be a good
-                                         * thing. */
-                                        ck_warner(packWARN(WARN_OVERFLOW),
-                                      "Hexadecimal float: exponent underflow");
-                                        break;
-                                    }
 #endif
-#ifdef NV_MAX_EXP
-                                    if (!negexp
-                                        && hexfp_exp > NV_MAX_EXP - 1) {
-                                        ck_warner(packWARN(WARN_OVERFLOW),
-                                      "Hexadecimal float: exponent overflow");
-                                        break;
-                                    }
-#endif
-                                }
-                                h++;
-                            }
-                            if (negexp)
-                                hexfp_exp = -hexfp_exp;
-#ifdef HEXFP_UQUAD
-                            hexfp_exp -= hexfp_frac_bits;
-#endif
-                            goto decimal;
                         }
+                        if (significant_bits >= NV_MANT_DIG)
+                            accumulate = FALSE;
                     }
                 }
+
+                if ((total_bits > 0 || significant_bits > 0) &&
+                    isALPHA_FOLD_EQ(*h, 'p')) {
+                    bool negexp = FALSE;
+                    h++;
+                    if (*h == '+')
+                        h++;
+                    else if (*h == '-') {
+                        negexp = TRUE;
+                        h++;
+                    }
+                    if (isDIGIT(*h)) {
+                        I32 hexfp_exp = 0;
+                        while (isDIGIT(*h) || *h == '_') {
+                            if (isDIGIT(*h)) {
+                                hexfp_exp *= 10;
+                                hexfp_exp += *h - '0';
+#ifdef NV_MIN_EXP
+                                if (negexp
+                                    && -hexfp_exp < NV_MIN_EXP - 1) {
+                                    /* NOTE: this means that the exponent
+                                     * underflow warning happens for
+                                     * the IEEE 754 subnormals (denormals),
+                                     * because DBL_MIN_EXP etc are the lowest
+                                     * possible binary (or, rather, DBL_RADIX-base)
+                                     * exponent for normals, not subnormals.
+                                     *
+                                     * This may or may not be a good thing. */
+                                    Perl_ck_warner(aTHX_ packWARN(WARN_OVERFLOW),
+                                                   "Hexadecimal float: exponent underflow");
+                                    break;
+                                }
+#endif
+#ifdef NV_MAX_EXP
+                                if (!negexp
+                                    && hexfp_exp > NV_MAX_EXP - 1) {
+                                    Perl_ck_warner(aTHX_ packWARN(WARN_OVERFLOW),
+                                                   "Hexadecimal float: exponent overflow");
+                                    break;
+                                }
+#endif
+                            }
+                            h++;
+                        }
+                        if (negexp)
+                            hexfp_exp = -hexfp_exp;
+#ifdef HEXFP_UQUAD
+                        hexfp_exp -= hexfp_frac_bits;
+#endif
+                        hexfp_mult = Perl_pow(2.0, hexfp_exp);
+                        hexfp = TRUE;
+                        goto decimal;
+                    }
+                }
+            }
 
             if (!just_zero && !has_digs) {
                 /* 0x, 0o or 0b with no digits, treat it as an error.
@@ -13352,63 +12034,65 @@ Perl_scan_num(pTHX_ const char *start, YYSTYPE* lvalp)
                 char *oldbp = PL_bufptr;
                 if (*d) ++d; /* so the user sees the bad non-digit */
                 PL_bufptr = (char *)d; /* so yyerror reports the context */
-                yyerror(form("No digits found for %s literal",
+                yyerror(Perl_form(aTHX_ "No digits found for %s literal",
                                   bases[shift]));
                 PL_bufptr = oldbp;
             }
 
             if (overflowed) {
                 if (n > 4294967295.0)
-                    output_non_portable(base);
+                    Perl_ck_warner(aTHX_ packWARN(WARN_PORTABLE),
+                                   "%s number > %s non-portable",
+                                   Bases[shift],
+                                   new_octal ? "0o37777777777" : maxima[shift]);
                 sv = newSVnv(n);
             }
             else {
 #if UVSIZE > 4
                 if (u > 0xffffffff)
-                    output_non_portable(base);
+                    Perl_ck_warner(aTHX_ packWARN(WARN_PORTABLE),
+                                   "%s number > %s non-portable",
+                                   Bases[shift],
+                                   new_octal ? "0o37777777777" : maxima[shift]);
 #endif
                 sv = newSVuv(u);
             }
-        if (just_zero && (PL_hints & HINT_NEW_INTEGER))
-            sv = new_constant(start, s - start, "integer",
-                              sv, NULL, NULL, 0, NULL);
-        else if (PL_hints & HINT_NEW_BINARY)
-            sv = new_constant(start, s - start, "binary",
-                              sv, NULL, NULL, 0, NULL);
+            if (just_zero && (PL_hints & HINT_NEW_INTEGER))
+                sv = new_constant(start, s - start, "integer",
+                                  sv, NULL, NULL, 0, NULL);
+            else if (PL_hints & HINT_NEW_BINARY)
+                sv = new_constant(start, s - start, "binary",
+                                  sv, NULL, NULL, 0, NULL);
+        }
         break;
-       }
 
-      case '1': case '2': case '3': case '4': case '5': case '6':
-      case '7': case '8': case '9':
-      case '.':
+    /*
+      handle decimal numbers.
+      we're also sent here when we read a 0 as the first digit
+    */
+    case '1': case '2': case '3': case '4': case '5':
+    case '6': case '7': case '8': case '9': case '.':
       decimal:
-       {
-        static const char* const number_too_long = "Number too long";
-
-        /* handle decimal numbers.
-           we're also sent here when we read a 0 as the first digit
-         */
-        char *d = PL_tokenbuf;
-        char *e = C_ARRAY_END(PL_tokenbuf) - 6; /* room for various punct */
-        bool floatit = FALSE;       /* boolean: int or float? */
-
-        if (base != 10) {
+        d = PL_tokenbuf;
+        e = PL_tokenbuf + sizeof PL_tokenbuf - 6; /* room for various punctuation */
+        floatit = FALSE;
+        if (hexfp) {
             floatit = TRUE;
             *d++ = '0';
-            switch (base) {
-            case 16:
+            switch (shift) {
+            case 4:
                 *d++ = 'x';
                 s = start + 2;
                 break;
-            case 8:
-                if (octal_with_0o) {
+            case 3:
+                if (new_octal) {
                     *d++ = 'o';
                     s = start + 2;
                     break;
                 }
                 s = start + 1;
                 break;
-            case 2:
+            case 1:
                 *d++ = 'b';
                 s = start + 2;
                 break;
@@ -13418,28 +12102,30 @@ Perl_scan_num(pTHX_ const char *start, YYSTYPE* lvalp)
         }
 
         /* read next group of digits and _ and copy into d */
-        while (   isDIGIT_or_UNDERSCORE(*s)
-               || UNLIKELY(base != 10 && isXDIGIT(*s)))
+        while (isDIGIT(*s)
+               || *s == '_'
+               || UNLIKELY(hexfp && isXDIGIT(*s)))
         {
             /* skip underscores, checking for misplaced ones
                if -w is on
             */
             if (*s == '_') {
-                HANDLE_UNDERSCORE(s);
+                if (lastub && s == lastub + 1)
+                    WARN_ABOUT_UNDERSCORE();
+                lastub = s++;
             }
             else {
                 /* check for end of fixed-length buffer */
                 if (d >= e)
-                    croak("%s", number_too_long);
+                    Perl_croak(aTHX_ "%s", number_too_long);
                 /* if we're ok, copy the character */
                 *d++ = *s++;
             }
         }
 
         /* final misplaced underbar check */
-        if (s > start) {  /* Can get here without advancing s */
-            SUFFER_AN_UNDERSCORE_JUST_BEFORE_HERE(s);
-        }
+        if (lastub && s == lastub + 1)
+            WARN_ABOUT_UNDERSCORE();
 
         /* read a decimal portion if there is one.  avoid
            3..5 being interpreted as the number 3. followed
@@ -13449,25 +12135,32 @@ Perl_scan_num(pTHX_ const char *start, YYSTYPE* lvalp)
             floatit = TRUE;
             *d++ = *s++;
 
-            SUFFER_AN_UNDERSCORE_HERE(s);
+            if (*s == '_') {
+                WARN_ABOUT_UNDERSCORE();
+                lastub = s;
+            }
 
             /* copy, ignoring underbars, until we run out of digits.
             */
-            while (   isDIGIT_or_UNDERSCORE(*s)
-                   || UNLIKELY(base != 10 && isXDIGIT(*s)))
+            for (; isDIGIT(*s)
+                   || *s == '_'
+                   || UNLIKELY(hexfp && isXDIGIT(*s));
+                 s++)
             {
                 /* fixed length buffer check */
                 if (d >= e)
-                    croak("%s", number_too_long);
+                    Perl_croak(aTHX_ "%s", number_too_long);
                 if (*s == '_') {
-                    HANDLE_UNDERSCORE(s);
+                   if (lastub && s == lastub + 1)
+                        WARN_ABOUT_UNDERSCORE();
+                   lastub = s;
                 }
                 else
-                    *d++ = *s++;
+                    *d++ = *s;
             }
-
-            SUFFER_AN_UNDERSCORE_JUST_BEFORE_HERE(s);
-
+            /* fractional part ending in underbar? */
+            if (s[-1] == '_')
+                WARN_ABOUT_UNDERSCORE();
             if (*s == '.' && isDIGIT(s[1])) {
                 /* oops, it's really a v-string, but without the "v" */
                 s = start;
@@ -13477,7 +12170,7 @@ Perl_scan_num(pTHX_ const char *start, YYSTYPE* lvalp)
 
         /* read exponent part, if present */
         if ((isALPHA_FOLD_EQ(*s, 'e')
-              || UNLIKELY(base != 10 && isALPHA_FOLD_EQ(*s, 'p')))
+              || UNLIKELY(hexfp && isALPHA_FOLD_EQ(*s, 'p')))
             && memCHRs("+-0123456789_", s[1]))
         {
             int exp_digits = 0;
@@ -13490,7 +12183,7 @@ Perl_scan_num(pTHX_ const char *start, YYSTYPE* lvalp)
                 /* At least some Mach atof()s don't grok 'E' */
                 *d++ = 'e';
             }
-            else if (UNLIKELY(base != 10 && (isALPHA_FOLD_EQ(*s, 'p')))) {
+            else if (UNLIKELY(hexfp && (isALPHA_FOLD_EQ(*s, 'p')))) {
                 *d++ = 'p';
             }
 
@@ -13498,29 +12191,36 @@ Perl_scan_num(pTHX_ const char *start, YYSTYPE* lvalp)
 
 
             /* stray preinitial _ */
-            SUFFER_AN_UNDERSCORE_HERE(s);
+            if (*s == '_') {
+                WARN_ABOUT_UNDERSCORE();
+                lastub = s++;
+            }
 
             /* allow positive or negative exponent */
             if (*s == '+' || *s == '-')
                 *d++ = *s++;
 
             /* stray initial _ */
-            SUFFER_AN_UNDERSCORE_HERE(s);
+            if (*s == '_') {
+                WARN_ABOUT_UNDERSCORE();
+                lastub = s++;
+            }
 
             /* read digits of exponent */
-            while (isDIGIT_or_UNDERSCORE(*s)) {
+            while (isDIGIT(*s) || *s == '_') {
                 if (isDIGIT(*s)) {
                     ++exp_digits;
                     if (d >= e)
-                        croak("%s", number_too_long);
+                        Perl_croak(aTHX_ "%s", number_too_long);
                     *d++ = *s++;
                 }
-                else {  /* Must be an underscore */
-                    HANDLE_UNDERSCORE(s);
+                else {
+                   if (((lastub && s == lastub + 1)
+                        || (!isDIGIT(s[1]) && s[1] != '_')))
+                        WARN_ABOUT_UNDERSCORE();
+                   lastub = s++;
                 }
             }
-
-            SUFFER_AN_UNDERSCORE_JUST_BEFORE_HERE(s);
 
             if (!exp_digits) {
                 /* no exponent digits, the [eEpP] could be for something else,
@@ -13547,34 +12247,32 @@ Perl_scan_num(pTHX_ const char *start, YYSTYPE* lvalp)
             UV uv;
             const int flags = grok_number (PL_tokenbuf, d - PL_tokenbuf, &uv);
 
-            /* scan_num only parses tokens beginning with a digit or '.'
-               which can't be a negative number. */
-            assert(!(flags & IS_NUMBER_NEG));
-
             if (flags == IS_NUMBER_IN_UV) {
-                /* Note that newSVuv will create IV if uv <= IV_MAX */
+              if (uv <= IV_MAX)
+                sv = newSViv(uv); /* Prefer IVs over UVs. */
+              else
                 sv = newSVuv(uv);
+            } else if (flags == (IS_NUMBER_IN_UV | IS_NUMBER_NEG)) {
+              if (uv <= (UV) IV_MIN)
+                sv = newSViv(-(IV)uv);
+              else
+                floatit = TRUE;
             } else
               floatit = TRUE;
         }
         if (floatit) {
             /* terminate the string */
             *d = '\0';
-            if (UNLIKELY(base != 10)) {
+            if (UNLIKELY(hexfp)) {
 #  ifdef NV_MANT_DIG
                 if (significant_bits > NV_MANT_DIG)
-                    ck_warner(packWARN(WARN_OVERFLOW),
-                              "Hexadecimal float: mantissa overflow");
+                    Perl_ck_warner(aTHX_ packWARN(WARN_OVERFLOW),
+                                   "Hexadecimal float: mantissa overflow");
 #  endif
 #ifdef HEXFP_UQUAD
-                nv = (NV)hexfp_uquad;
+                nv = hexfp_uquad * hexfp_mult;
 #else /* HEXFP_NV */
-                nv = hexfp_nv;
-#endif
-#ifdef Perl_ldexp
-                nv = Perl_ldexp(nv, hexfp_exp);
-#else
-                nv *= Perl_pow(2.0, hexfp_exp);
+                nv = hexfp_nv * hexfp_mult;
 #endif
             } else {
                 nv = Atof(PL_tokenbuf);
@@ -13589,12 +12287,22 @@ Perl_scan_num(pTHX_ const char *start, YYSTYPE* lvalp)
             sv = S_new_constant(aTHX_ PL_tokenbuf, d - PL_tokenbuf,
                                 key, keylen, sv, NULL, NULL, 0, NULL);
         }
-
         break;
-     } /* End of floating/decimal case */
-    }  /* End of switch on first character */
+
+    /* if it starts with a v, it could be a v-string */
+    case 'v':
+    vstring:
+                sv = newSV(5); /* preallocate storage space */
+                ENTER_with_name("scan_vstring");
+                SAVEFREESV(sv);
+                s = scan_vstring(s, PL_bufend, sv);
+                SvREFCNT_inc_simple_void_NN(sv);
+                LEAVE_with_name("scan_vstring");
+        break;
+    }
 
     /* make the op for the constant and return */
+
     if (sv)
         lvalp->opval = newSVOP(OP_CONST, 0, sv);
     else
@@ -13603,21 +12311,26 @@ Perl_scan_num(pTHX_ const char *start, YYSTYPE* lvalp)
     return (char *)s;
 }
 
-static char *
+STATIC char *
 S_scan_formline(pTHX_ char *s)
 {
-    PERL_ARGS_ASSERT_SCAN_FORMLINE;
-
     SV * const stuff = newSVpvs("");
     bool needargs = FALSE;
     bool eofmt = FALSE;
+
+    PERL_ARGS_ASSERT_SCAN_FORMLINE;
 
     while (!needargs) {
         char *eol;
         if (*s == '.') {
             char *t = s+1;
+#ifdef PERL_STRICT_CR
+            while (SPACE_OR_TAB(*t))
+                t++;
+#else
             while (SPACE_OR_TAB(*t) || *t == '\r')
                 t++;
+#endif
             if (*t == '\n' || t == PL_bufend) {
                 eofmt = TRUE;
                 break;
@@ -13642,12 +12355,14 @@ S_scan_formline(pTHX_ char *s)
             }
             if (eol > s) {
                 sv_catpvn(stuff, s, eol-s);
+#ifndef PERL_STRICT_CR
                 if (eol-s > 1 && eol[-2] == '\r' && eol[-1] == '\n') {
                     char *end = SvPVX(stuff) + SvCUR(stuff);
                     end[-2] = '\n';
                     end[-1] = '\0';
                     SvCUR_set(stuff, SvCUR(stuff) - 1);
                 }
+#endif
             }
             else
               break;
@@ -13707,8 +12422,7 @@ If C<is_format> is non-zero, the input is to be considered a format sub
 (a specialised sub used to implement perl's C<format> feature); else a
 normal C<sub>.
 
-C<flags> are added to the flags for C<PL_compcv>.  C<flags> may include the
-C<CVf_IsMETHOD> bit, which causes the new subroutine to be a method.
+C<flags> are added to the flags for C<PL_compcv>.
 
 This returns the value of C<PL_savestack_ix> that was in effect upon entry to
 the function;
@@ -13719,114 +12433,24 @@ the function;
 I32
 Perl_start_subparse(pTHX_ I32 is_format, U32 flags)
 {
-    PERL_ARGS_ASSERT_START_SUBPARSE;
-
     const I32 oldsavestack_ix = PL_savestack_ix;
     CV* const outsidecv = PL_compcv;
-    bool is_method = flags & CVf_IsMETHOD;
-
-    if (is_method)
-        croak_kw_unless_class("method");
 
     SAVEI32(PL_subline);
     save_item(PL_subname);
     SAVESPTR(PL_compcv);
 
-    PL_compcv = MUTABLE_CV(newSV_type_generic(is_format ? SVt_PVFM : SVt_PVCV));
+    PL_compcv = MUTABLE_CV(newSV_type(is_format ? SVt_PVFM : SVt_PVCV));
     CvFLAGS(PL_compcv) |= flags;
 
     PL_subline = CopLINE(PL_curcop);
     CvPADLIST(PL_compcv) = pad_new(padnew_SAVE|padnew_SAVESUB);
-    CvOUTSIDE(PL_compcv) = CvREFCNT_inc_simple(outsidecv);
+    CvOUTSIDE(PL_compcv) = MUTABLE_CV(SvREFCNT_inc_simple(outsidecv));
     CvOUTSIDE_SEQ(PL_compcv) = PL_cop_seqmax;
     if (outsidecv && CvPADLIST(outsidecv))
         CvPADLIST(PL_compcv)->xpadl_outid = CvPADLIST(outsidecv)->xpadl_id;
-    if (is_method)
-        class_prepare_method_parse(PL_compcv);
 
     return oldsavestack_ix;
-}
-
-/* If o represents a builtin attribute, apply it to cv and returns true.
- * Otherwise does nothing and returns false
- */
-
-static bool
-S_apply_builtin_cv_attribute(pTHX_ CV *cv, OP *o)
-{
-    assert(o->op_type == OP_CONST);
-    SV *sv = cSVOPo_sv;
-    STRLEN len = SvCUR(sv);
-
-    /* NOTE: any CV attrs applied here need to be part of
-       the CVf_BUILTIN_ATTRS define in cv.h! */
-
-    if(memEQs(SvPVX(sv), len, "lvalue"))
-        CvLVALUE_on(cv);
-    else if(memEQs(SvPVX(sv), len, "method"))
-        CvNOWARN_AMBIGUOUS_on(cv);
-    else if(memEQs(SvPVX(sv), len, "const")) {
-        CvANONCONST_on(cv);
-        if (!CvANON(cv))
-            yyerror(":const is not permitted on named subroutines");
-    }
-    else
-        return false;
-
-    return true;
-}
-
-/*
-=for apidoc apply_builtin_cv_attributes
-
-Given an OP_LIST containing attribute definitions, filter it for known builtin
-attributes to apply to the cv, returning a possibly-smaller list containing
-just the remaining ones.
-
-=cut
-*/
-
-OP *
-Perl_apply_builtin_cv_attributes(pTHX_ CV *cv, OP *attrlist)
-{
-    PERL_ARGS_ASSERT_APPLY_BUILTIN_CV_ATTRIBUTES;
-
-    if(!attrlist)
-        return attrlist;
-
-    if(attrlist->op_type != OP_LIST) {
-        /* Not in fact a list but just a single attribute */
-        if(S_apply_builtin_cv_attribute(aTHX_ cv, attrlist)) {
-            op_free(attrlist);
-            return NULL;
-        }
-
-        return attrlist;
-    }
-
-    OP *prev = cLISTOPx(attrlist)->op_first;
-    assert(prev->op_type == OP_PUSHMARK);
-    OP *o = OpSIBLING(prev);
-
-    OP *next;
-    for(; o; o = next) {
-        next = OpSIBLING(o);
-
-        if(S_apply_builtin_cv_attribute(aTHX_ cv, o)) {
-            op_sibling_splice(attrlist, prev, 1, NULL);
-            op_free(o);
-        }
-        else {
-            prev = o;
-        }
-    }
-
-    if(OpHAS_SIBLING(cLISTOPx(attrlist)->op_first))
-        return attrlist;
-
-    /* The list is now entirely empty, we might as well discard it */
-    op_free(attrlist);
-    return NULL;
 }
 
 
@@ -13840,16 +12464,7 @@ Perl_init_named_cv(pTHX_ CV *cv, OP *nameop)
     PERL_ARGS_ASSERT_INIT_NAMED_CV;
 
     if (nameop->op_type == OP_CONST) {
-        SV *namesv = ((SVOP*)nameop)->op_sv;
-        STRLEN namlen;
-        const char *const name = SvPV_const(namesv, namlen);
-        bool name_is_utf8 = SvUTF8(namesv);
-
-        U32 hash;
-        PERL_HASH(hash, name, namlen);
-        CvNAME_HEK_set(cv, share_hek(
-            name, name_is_utf8 ? -(SSize_t)namlen : (SSize_t)namlen, hash));
-
+        const char *const name = SvPV_nolen_const(((SVOP*)nameop)->op_sv);
         if (   strEQ(name, "BEGIN")
             || strEQ(name, "END")
             || strEQ(name, "INIT")
@@ -13882,34 +12497,22 @@ S_yywarn(pTHX_ const char *const s, U32 flags)
 }
 
 void
-Perl_abort_execution(pTHX_ SV* msg_sv, const char * const name)
+Perl_abort_execution(pTHX_ const char * const msg, const char * const name)
 {
     PERL_ARGS_ASSERT_ABORT_EXECUTION;
 
-    if (msg_sv) {
-        if (PL_minus_c)
-            croak("%" SVf "%s had compilation errors.\n", SVfARG(msg_sv), name);
-        else {
-            croak(
-                    "%" SVf "Execution of %s aborted due to compilation errors.\n", SVfARG(msg_sv), name);
-        }
-    } else {
-        if (PL_minus_c)
-            croak("%s had compilation errors.\n", name);
-        else {
-            croak(
-                    "Execution of %s aborted due to compilation errors.\n", name);
-        }
+    if (PL_minus_c)
+        Perl_croak(aTHX_ "%s%s had compilation errors.\n", msg, name);
+    else {
+        Perl_croak(aTHX_
+                "%sExecution of %s aborted due to compilation errors.\n", msg, name);
     }
-
     NOT_REACHED; /* NOTREACHED */
 }
 
 void
 Perl_yyquit(pTHX)
 {
-    PERL_ARGS_ASSERT_YYQUIT;
-
     /* Called, after at least one error has been found, to abort the parse now,
      * instead of trying to forge ahead */
 
@@ -13920,23 +12523,19 @@ int
 Perl_yyerror(pTHX_ const char *const s)
 {
     PERL_ARGS_ASSERT_YYERROR;
-    int r = yyerror_pvn(s, strlen(s), 0);
-    return r;
+    return yyerror_pvn(s, strlen(s), 0);
 }
 
 int
 Perl_yyerror_pv(pTHX_ const char *const s, U32 flags)
 {
     PERL_ARGS_ASSERT_YYERROR_PV;
-    int r = yyerror_pvn(s, strlen(s), flags);
-    return r;
+    return yyerror_pvn(s, strlen(s), flags);
 }
 
 int
 Perl_yyerror_pvn(pTHX_ const char *const s, STRLEN len, U32 flags)
 {
-    PERL_ARGS_ASSERT_YYERROR_PVN;
-
     const char *context = NULL;
     int contlen = -1;
     SV *msg;
@@ -13985,62 +12584,71 @@ Perl_yyerror_pvn(pTHX_ const char *const s, STRLEN len, U32 flags)
         else {
             sv_catpvs(where_sv, "next char ");
             if (yychar < 32)
-                sv_catpvf(where_sv, "^%c", toCTRL(yychar));
+                Perl_sv_catpvf(aTHX_ where_sv, "^%c", toCTRL(yychar));
             else if (isPRINT_LC(yychar)) {
                 const char string = yychar;
                 sv_catpvn(where_sv, &string, 1);
             }
             else
-                sv_catpvf(where_sv, "\\%03o", yychar & 255);
+                Perl_sv_catpvf(aTHX_ where_sv, "\\%03o", yychar & 255);
         }
         msg = newSVpvn_flags(s, len, (flags & SVf_UTF8) | SVs_TEMP);
-        sv_catpvf(msg, " at %s line %" LINE_Tf ", ",
+        Perl_sv_catpvf(aTHX_ msg, " at %s line %" IVdf ", ",
             OutCopFILE(PL_curcop),
-            (PL_parser->preambling == NOLINE
+            (IV)(PL_parser->preambling == NOLINE
                    ? CopLINE(PL_curcop)
                    : PL_parser->preambling));
-
-        /* Some syntax errors in an eval to result in a context being set
-         * but contlen being < 0. See GH#16945 for an example. In this
-         * situation, don't try to include context in the error message. */
-        if (context && contlen > 0)
-            sv_catpvf(msg, "near \"%" UTF8f "\"\n",
+        if (context)
+            Perl_sv_catpvf(aTHX_ msg, "near \"%" UTF8f "\"\n",
                                  UTF8fARG(UTF, contlen, context));
         else
-            sv_catpvf(msg, "%" SVf "\n", SVfARG(where_sv));
+            Perl_sv_catpvf(aTHX_ msg, "%" SVf "\n", SVfARG(where_sv));
         if (   PL_multi_start < PL_multi_end
             && (U32)(CopLINE(PL_curcop) - PL_multi_end) <= 1)
         {
-            sv_catpvf(msg,
+            Perl_sv_catpvf(aTHX_ msg,
             "  (Might be a runaway multi-line %c%c string starting on"
-            " line %" LINE_Tf ")\n",
-                    (int)PL_multi_open,(int)PL_multi_close,(line_t)PL_multi_start);
+            " line %" IVdf ")\n",
+                    (int)PL_multi_open,(int)PL_multi_close,(IV)PL_multi_start);
             PL_multi_end = 0;
         }
         if (PL_in_eval & EVAL_WARNONLY) {
             PL_in_eval &= ~EVAL_WARNONLY;
-            ck_warner_d(packWARN(WARN_SYNTAX), "%" SVf, SVfARG(msg));
+            Perl_ck_warner_d(aTHX_ packWARN(WARN_SYNTAX), "%" SVf, SVfARG(msg));
         }
         else {
-            defer_error(msg);
+            qerror(msg);
         }
     }
-    /* if there was no message then this is a yyquit(), which is actualy handled
-     * by defer_error() with a NULL argument */
-    if (s == NULL)
-        defer_error(NULL);
+    if (s == NULL || PL_error_count >= 10) {
+        const char * msg = "";
+        const char * const name = OutCopFILE(PL_curcop);
 
+        if (PL_in_eval) {
+            SV * errsv = ERRSV;
+            if (SvCUR(errsv)) {
+                msg = Perl_form(aTHX_ "%" SVf, SVfARG(errsv));
+            }
+        }
+
+        if (s == NULL) {
+            abort_execution(msg, name);
+        }
+        else {
+            Perl_croak(aTHX_ "%s%s has too many errors.\n", msg, name);
+        }
+    }
     PL_in_my = 0;
     PL_in_my_stash = NULL;
     return 0;
 }
 
-static char*
+STATIC char*
 S_swallow_bom(pTHX_ U8 *s)
 {
-    PERL_ARGS_ASSERT_SWALLOW_BOM;
-
     const STRLEN slen = SvCUR(PL_linestr);
+
+    PERL_ARGS_ASSERT_SWALLOW_BOM;
 
     switch (s[0]) {
     case 0xFF:
@@ -14048,7 +12656,7 @@ S_swallow_bom(pTHX_ U8 *s)
             /* UTF-16 little-endian? (or UTF-32LE?) */
             if (s[2] == 0 && s[3] == 0)  /* UTF-32 little-endian */
                 /* diag_listed_as: Unsupported script encoding %s */
-                croak("Unsupported script encoding UTF-32LE");
+                Perl_croak(aTHX_ "Unsupported script encoding UTF-32LE");
 #ifndef PERL_NO_UTF16_FILTER
 #ifdef DEBUGGING
             if (DEBUG_p_TEST || DEBUG_T_TEST) PerlIO_printf(Perl_debug_log, "UTF-16LE script encoding (BOM)\n");
@@ -14059,7 +12667,7 @@ S_swallow_bom(pTHX_ U8 *s)
             }
 #else
             /* diag_listed_as: Unsupported script encoding %s */
-            croak("Unsupported script encoding UTF-16LE");
+            Perl_croak(aTHX_ "Unsupported script encoding UTF-16LE");
 #endif
         }
         break;
@@ -14075,7 +12683,7 @@ S_swallow_bom(pTHX_ U8 *s)
             }
 #else
             /* diag_listed_as: Unsupported script encoding %s */
-            croak("Unsupported script encoding UTF-16BE");
+            Perl_croak(aTHX_ "Unsupported script encoding UTF-16BE");
 #endif
         }
         break;
@@ -14084,7 +12692,7 @@ S_swallow_bom(pTHX_ U8 *s)
 #ifdef DEBUGGING
             if (DEBUG_p_TEST || DEBUG_T_TEST) PerlIO_printf(Perl_debug_log, "UTF-8 script encoding (BOM)\n");
 #endif
-            s += C_ARRAY_LENGTH(BOM_UTF8) - 1;              /* UTF-8 */
+            s += sizeof(BOM_UTF8) - 1;                     /* UTF-8 */
         }
         break;
     }
@@ -14094,7 +12702,7 @@ S_swallow_bom(pTHX_ U8 *s)
                   if (s[2] == 0xFE && s[3] == 0xFF) {
                        /* UTF-32 big-endian */
                        /* diag_listed_as: Unsupported script encoding %s */
-                       croak("Unsupported script encoding UTF-32BE");
+                       Perl_croak(aTHX_ "Unsupported script encoding UTF-32BE");
                   }
              }
              else if (s[2] == 0 && s[3] != 0) {
@@ -14108,7 +12716,7 @@ S_swallow_bom(pTHX_ U8 *s)
                   s = add_utf16_textfilter(s, FALSE);
 #else
                   /* diag_listed_as: Unsupported script encoding %s */
-                  croak("Unsupported script encoding UTF-16BE");
+                  Perl_croak(aTHX_ "Unsupported script encoding UTF-16BE");
 #endif
              }
         }
@@ -14126,7 +12734,7 @@ S_swallow_bom(pTHX_ U8 *s)
               s = add_utf16_textfilter(s, TRUE);
 #else
               /* diag_listed_as: Unsupported script encoding %s */
-              croak("Unsupported script encoding UTF-16LE");
+              Perl_croak(aTHX_ "Unsupported script encoding UTF-16LE");
 #endif
          }
     }
@@ -14135,16 +12743,9 @@ S_swallow_bom(pTHX_ U8 *s)
 
 
 #ifndef PERL_NO_UTF16_FILTER
-/*
- * experimental text filter for utf16-to-utf8 and
- * utf16-to-utf8-reversed.
- */
-
 static I32
 S_utf16_textfilter(pTHX_ int idx, SV *sv, int maxlen)
 {
-    PERL_ARGS_ASSERT_UTF16_TEXTFILTER;
-
     SV *const filter = FILTER_DATA(idx);
     /* We re-use this each time round, throwing the contents away before we
        return.  */
@@ -14154,14 +12755,16 @@ S_utf16_textfilter(pTHX_ int idx, SV *sv, int maxlen)
     const bool reverse = cBOOL(IoLINES(filter));
     I32 retval;
 
+    PERL_ARGS_ASSERT_UTF16_TEXTFILTER;
+
     /* As we're automatically added, at the lowest level, and hence only called
        from this file, we can be sure that we're not called in block mode. Hence
        don't bother writing code to deal with block mode.  */
     if (maxlen) {
-        croak("panic: utf16_textfilter called in block mode (for %d characters)", maxlen);
+        Perl_croak(aTHX_ "panic: utf16_textfilter called in block mode (for %d characters)", maxlen);
     }
     if (status < 0) {
-        croak("panic: utf16_textfilter called after error (status=%" IVdf ")", status);
+        Perl_croak(aTHX_ "panic: utf16_textfilter called after error (status=%" IVdf ")", status);
     }
     DEBUG_P(PerlIO_printf(Perl_debug_log,
                           "utf16_textfilter(%p,%ce): idx=%d maxlen=%d status=%" IVdf " utf16=%" UVuf " utf8=%" UVuf "\n",
@@ -14270,9 +12873,9 @@ S_utf16_textfilter(pTHX_ int idx, SV *sv, int maxlen)
 static U8 *
 S_add_utf16_textfilter(pTHX_ U8 *const s, bool reversed)
 {
-    PERL_ARGS_ASSERT_ADD_UTF16_TEXTFILTER;
-
     SV *filter = filter_add(S_utf16_textfilter, NULL);
+
+    PERL_ARGS_ASSERT_ADD_UTF16_TEXTFILTER;
 
     IoTOP_GV(filter) = MUTABLE_GV(newSVpvn((char *)s, PL_bufend - (char*)s));
     SvPVCLEAR(filter);
@@ -14318,13 +12921,13 @@ sv_2mortal.
 char *
 Perl_scan_vstring(pTHX_ const char *s, const char *const e, SV *sv)
 {
-    PERL_ARGS_ASSERT_SCAN_VSTRING;
-
     const char *pos = s;
     const char *start = s;
 
+    PERL_ARGS_ASSERT_SCAN_VSTRING;
+
     if (*pos == 'v') pos++;  /* get past 'v' */
-    while (pos < e && isDIGIT_or_UNDERSCORE(*pos))
+    while (pos < e && (isDIGIT(*pos) || *pos == '_'))
         pos++;
     if ( *pos != '.') {
         /* this may not be a v-string if followed by => */
@@ -14359,13 +12962,13 @@ Perl_scan_vstring(pTHX_ const char *s, const char *const e, SV *sv)
                     mult *= 10;
                     if (orev > rev)
                         /* diag_listed_as: Integer overflow in %s number */
-                        ck_warner_d(packWARN(WARN_OVERFLOW),
-                                    "Integer overflow in decimal number");
+                        Perl_ck_warner_d(aTHX_ packWARN(WARN_OVERFLOW),
+                                         "Integer overflow in decimal number");
                 }
             }
 
             /* Append native character for the rev point */
-            tmpend = uv_to_utf8(tmpbuf, rev);
+            tmpend = uvchr_to_utf8(tmpbuf, rev);
             sv_catpvn(sv, (const char*)tmpbuf, tmpend - tmpbuf);
             if (!UVCHR_IS_INVARIANT(rev))
                  SvUTF8_on(sv);
@@ -14375,7 +12978,7 @@ Perl_scan_vstring(pTHX_ const char *s, const char *const e, SV *sv)
                  s = pos;
                  break;
             }
-            while (pos < e && isDIGIT_or_UNDERSCORE(*pos))
+            while (pos < e && (isDIGIT(*pos) || *pos == '_'))
                  pos++;
         }
         SvPOK_on(sv);
@@ -14390,21 +12993,11 @@ Perl_keyword_plugin_standard(pTHX_
         char *keyword_ptr, STRLEN keyword_len, OP **op_ptr)
 {
     PERL_ARGS_ASSERT_KEYWORD_PLUGIN_STANDARD;
+    PERL_UNUSED_CONTEXT;
     PERL_UNUSED_ARG(keyword_ptr);
     PERL_UNUSED_ARG(keyword_len);
     PERL_UNUSED_ARG(op_ptr);
     return KEYWORD_PLUGIN_DECLINE;
-}
-
-STRLEN
-Perl_infix_plugin_standard(pTHX_
-        char *operator_ptr, STRLEN operator_len, struct Perl_custom_infix **def)
-{
-    PERL_ARGS_ASSERT_INFIX_PLUGIN_STANDARD;
-    PERL_UNUSED_ARG(operator_ptr);
-    PERL_UNUSED_ARG(operator_len);
-    PERL_UNUSED_ARG(def);
-    return 0;
 }
 
 /*
@@ -14469,50 +13062,13 @@ Perl_wrap_keyword_plugin(pTHX_
     Perl_keyword_plugin_t new_plugin, Perl_keyword_plugin_t *old_plugin_p)
 {
 
+    PERL_UNUSED_CONTEXT;
     PERL_ARGS_ASSERT_WRAP_KEYWORD_PLUGIN;
     if (*old_plugin_p) return;
     KEYWORD_PLUGIN_MUTEX_LOCK;
     if (!*old_plugin_p) {
         *old_plugin_p = PL_keyword_plugin;
         PL_keyword_plugin = new_plugin;
-    }
-    KEYWORD_PLUGIN_MUTEX_UNLOCK;
-}
-
-/*
-=for apidoc wrap_infix_plugin
-
-B<NOTE:> This API exists entirely for the purpose of making the CPAN module
-C<XS::Parse::Infix> work. It is not expected that additional modules will make
-use of it; rather, that they should use C<XS::Parse::Infix> to provide parsing
-of new infix operators.
-
-Puts a C function into the chain of infix plugins.  This is the preferred
-way to manipulate the L</PL_infix_plugin> variable.  C<new_plugin> is a
-pointer to the C function that is to be added to the infix plugin chain, and
-C<old_plugin_p> points to a storage location where a pointer to the next
-function in the chain will be stored.  The value of C<new_plugin> is written
-into the L</PL_infix_plugin> variable, while the value previously stored there
-is written to C<*old_plugin_p>.
-
-Direct access to L</PL_infix_plugin> should be avoided.
-
-=cut
-*/
-
-void
-Perl_wrap_infix_plugin(pTHX_
-    Perl_infix_plugin_t new_plugin, Perl_infix_plugin_t *old_plugin_p)
-{
-
-    PERL_ARGS_ASSERT_WRAP_INFIX_PLUGIN;
-    if (*old_plugin_p) return;
-    /* We use the same mutex as for PL_keyword_plugin as it's so rare either
-     * of them is actually updated; no need for a dedicated one each */
-    KEYWORD_PLUGIN_MUTEX_LOCK;
-    if (!*old_plugin_p) {
-        *old_plugin_p = PL_infix_plugin;
-        PL_infix_plugin = new_plugin;
     }
     KEYWORD_PLUGIN_MUTEX_UNLOCK;
 }
@@ -14530,7 +13086,7 @@ S_parse_recdescent(pTHX_ int gramtype, I32 fakeeof)
     SAVEI8(PL_lex_fakeeof);
     PL_lex_fakeeof = (U8)fakeeof;
     if(yyparse(gramtype) && !PL_parser->error_count)
-        defer_error(mess("Parse error"));
+        qerror(Perl_mess(aTHX_ "Parse error"));
 }
 
 #define parse_recdescent_for_op(g,p) S_parse_recdescent_for_op(aTHX_ g,p)
@@ -14553,20 +13109,18 @@ S_parse_expr(pTHX_ I32 fakeeof, U32 flags)
 {
     OP *exprop;
     if (flags & ~PARSE_OPTIONAL)
-        croak("Parsing code internal error (%s)", "parse_expr");
+        Perl_croak(aTHX_ "Parsing code internal error (%s)", "parse_expr");
     exprop = parse_recdescent_for_op(GRAMEXPR, fakeeof);
     if (!exprop && !(flags & PARSE_OPTIONAL)) {
         if (!PL_parser->error_count)
-            defer_error(mess("Parse error"));
+            qerror(Perl_mess(aTHX_ "Parse error"));
         exprop = newOP(OP_NULL, 0);
     }
     return exprop;
 }
 
 /*
-=for apidoc      parse_arithexpr
-=for apidoc_flag PARSE_OPTIONAL
-
+=for apidoc parse_arithexpr
 
 Parse a Perl arithmetic expression.  This may contain operators of precedence
 down to the bit shift operators.  The expression must be followed (and thus
@@ -14588,6 +13142,8 @@ normally resulting in a single exception at the top level of parsing
 which covers all the compilation errors that occurred.  Some compilation
 errors, however, will throw an exception immediately.
 
+=for apidoc Amnh||PARSE_OPTIONAL
+
 =cut
 
 */
@@ -14595,8 +13151,6 @@ errors, however, will throw an exception immediately.
 OP *
 Perl_parse_arithexpr(pTHX_ U32 flags)
 {
-    PERL_ARGS_ASSERT_PARSE_ARITHEXPR;
-
     return parse_expr(LEX_FAKEEOF_COMPARE, flags);
 }
 
@@ -14629,8 +13183,6 @@ errors, however, will throw an exception immediately.
 OP *
 Perl_parse_termexpr(pTHX_ U32 flags)
 {
-    PERL_ARGS_ASSERT_PARSE_TERMEXPR;
-
     return parse_expr(LEX_FAKEEOF_COMMA, flags);
 }
 
@@ -14663,8 +13215,6 @@ errors, however, will throw an exception immediately.
 OP *
 Perl_parse_listexpr(pTHX_ U32 flags)
 {
-    PERL_ARGS_ASSERT_PARSE_LISTEXPR;
-
     return parse_expr(LEX_FAKEEOF_LOWLOGIC, flags);
 }
 
@@ -14698,8 +13248,6 @@ errors, however, will throw an exception immediately.
 OP *
 Perl_parse_fullexpr(pTHX_ U32 flags)
 {
-    PERL_ARGS_ASSERT_PARSE_FULLEXPR;
-
     return parse_expr(LEX_FAKEEOF_NONEXPR, flags);
 }
 
@@ -14734,10 +13282,8 @@ be zero.
 OP *
 Perl_parse_block(pTHX_ U32 flags)
 {
-    PERL_ARGS_ASSERT_PARSE_BLOCK;
-
     if (flags)
-        croak("Parsing code internal error (%s)", "parse_block");
+        Perl_croak(aTHX_ "Parsing code internal error (%s)", "parse_block");
     return parse_recdescent_for_op(GRAMBLOCK, LEX_FAKEEOF_NEVER);
 }
 
@@ -14774,10 +13320,8 @@ be zero.
 OP *
 Perl_parse_barestmt(pTHX_ U32 flags)
 {
-    PERL_ARGS_ASSERT_PARSE_BARESTMT;
-
     if (flags)
-        croak("Parsing code internal error (%s)", "parse_barestmt");
+        Perl_croak(aTHX_ "Parsing code internal error (%s)", "parse_barestmt");
     return parse_recdescent_for_op(GRAMBARESTMT, LEX_FAKEEOF_NEVER);
 }
 
@@ -14804,10 +13348,8 @@ level of parsing which covers all the compilation errors that occurred.
 SV *
 Perl_parse_label(pTHX_ U32 flags)
 {
-    PERL_ARGS_ASSERT_PARSE_LABEL;
-
     if (flags & ~PARSE_OPTIONAL)
-        croak("Parsing code internal error (%s)", "parse_label");
+        Perl_croak(aTHX_ "Parsing code internal error (%s)", "parse_label");
     if (PL_nexttoke) {
         PL_parser->yychar = yylex();
         if (PL_parser->yychar == LABEL) {
@@ -14827,8 +13369,7 @@ Perl_parse_label(pTHX_ U32 flags)
         t = s = PL_bufptr;
         if (!isIDFIRST_lazy_if_safe(s, PL_bufend, UTF))
             goto no_label;
-        t = scan_word(s, PL_tokenbuf, C_ARRAY_LENGTH(PL_tokenbuf),
-                      FALSE, &wlen);
+        t = scan_word(s, PL_tokenbuf, sizeof PL_tokenbuf, FALSE, &wlen);
         if (word_takes_any_delimiter(s, wlen))
             goto no_label;
         bufptr_pos = s - SvPVX(PL_linestr);
@@ -14847,7 +13388,7 @@ Perl_parse_label(pTHX_ U32 flags)
             if (flags & PARSE_OPTIONAL) {
                 return NULL;
             } else {
-                defer_error(mess("Parse error"));
+                qerror(Perl_mess(aTHX_ "Parse error"));
                 return newSVpvs("x");
             }
         }
@@ -14884,10 +13425,8 @@ be zero.
 OP *
 Perl_parse_fullstmt(pTHX_ U32 flags)
 {
-    PERL_ARGS_ASSERT_PARSE_FULLSTMT;
-
     if (flags)
-        croak("Parsing code internal error (%s)", "parse_fullstmt");
+        Perl_croak(aTHX_ "Parsing code internal error (%s)", "parse_fullstmt");
     return parse_recdescent_for_op(GRAMFULLSTMT, LEX_FAKEEOF_NEVER);
 }
 
@@ -14924,16 +13463,14 @@ be zero.
 OP *
 Perl_parse_stmtseq(pTHX_ U32 flags)
 {
-    PERL_ARGS_ASSERT_PARSE_STMTSEQ;
-
     OP *stmtseqop;
     I32 c;
     if (flags)
-        croak("Parsing code internal error (%s)", "parse_stmtseq");
+        Perl_croak(aTHX_ "Parsing code internal error (%s)", "parse_stmtseq");
     stmtseqop = parse_recdescent_for_op(GRAMSTMTSEQ, LEX_FAKEEOF_CLOSING);
     c = lex_peek_unichar(0);
     if (c != -1 && c != /*{*/'}')
-        defer_error(mess("Parse error"));
+        qerror(Perl_mess(aTHX_ "Parse error"));
     return stmtseqop;
 }
 
@@ -14964,84 +13501,9 @@ be zero.
 OP *
 Perl_parse_subsignature(pTHX_ U32 flags)
 {
-    PERL_ARGS_ASSERT_PARSE_SUBSIGNATURE;
-
     if (flags)
-        croak("Parsing code internal error (%s)", "parse_subsignature");
-    /* sub signatures might be empty, but perly.y can't cope with the
-     * ambiguity of an empty construction. We'll detect it manually and do
-     * something suitable in that case. */
-    lex_read_space(0);
-    if (lex_peek_unichar(0) == ')') {
-        /* pretend we saw an empty signature and do the same steps perly.y
-         * would have performed. */
-        subsignature_start();
-        OP *sigops = subsignature_finish();
-        CvSIGNATURE_on(PL_compcv);
-        return sigops;
-    }
+        Perl_croak(aTHX_ "Parsing code internal error (%s)", "parse_subsignature");
     return parse_recdescent_for_op(GRAMSUBSIGNATURE, LEX_FAKEEOF_NONEXPR);
-}
-
-/*
-=for apidoc      valid_identifier_pvn
-=for apidoc_item valid_identifier_pve
-=for apidoc_item valid_identifier_sv
-
-These each return true if the string given by their parameters would be
-considered valid as a Perl identifier.  That is, for non-UTF-8 strings, it must
-begin with a character matching C<L</isIDFIRST>>, followed by characters all
-matching C<L</isIDCONT>>.  For UTF-8 strings, the characters must match
-C<L</isIDFIRST_utf8>> and C<L</isIDCONT_utf8>>, respectively.
-
-An empty string will return false.
-
-They differ only in how the string is specified.
-
-In C<valid_identifier_sv>, the string is extracted from C<sv> using
-C<L</SvPV_const>>, without performing "get" magic.  The string is considered to be encoded in UTF-8 if and only if C<sv> is marked as being UTF-8.
-
-In the other two functions, the first byte of the string is pointed to by
-C<s>.  In C<valid_identifier_pvn> its length is given by C<len>.
-In C<valid_identifier_pve> the final byte of the string is the one before
-C<e>.  If C<flags> contains the C<SVf_UTF8> bit, then the string is presumed
-to be encoded in UTF-8, and suitable Unicode character test functions will be
-used.
-
-=cut
-*/
-
-bool
-Perl_valid_identifier_pve(pTHX_ const char *s, const char *end, U32 flags)
-{
-    PERL_ARGS_ASSERT_VALID_IDENTIFIER_PVE;
-
-    if(end <= s)
-        return false;
-
-    return end == parse_ident_no_copy(s, end, cBOOL(flags & SVf_UTF8),
-                                      NULL, IDFIRST_ONLY);
-}
-
-bool
-Perl_valid_identifier_pvn(pTHX_ const char *s, STRLEN len, U32 flags)
-{
-    PERL_ARGS_ASSERT_VALID_IDENTIFIER_PVN;
-
-    return valid_identifier_pve(s, s + len, flags);
-}
-
-bool
-Perl_valid_identifier_sv(pTHX_ SV *sv)
-{
-    PERL_ARGS_ASSERT_VALID_IDENTIFIER_SV;
-
-    if(!sv || !SvOK(sv))
-        return false;
-
-    STRLEN len;
-    const char *pv = SvPV_const(sv, len);
-    return valid_identifier_pve(pv, pv + len, SvUTF8(sv));
 }
 
 /*

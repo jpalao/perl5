@@ -11,22 +11,6 @@
 #ifndef H_PERL
 #define H_PERL 1
 
-#if defined(__HP_cc) || defined(__HP_aCC)
-/* The HPUX compiler for Itanium is very picky and warns about
- * things that gcc doesn't and that we would prefer it does not.
- * So on that platform silence certain warnings unlaterally. */
-
-/* silence "relational operator ">" always evaluates to 'false'"
- * warnings. We get a LOT of these from the memwrap checks. */
-#pragma diag_suppress 4276
-
-/* silence "may cause misaligned access" warnings from our "OO in C"
- * type logic. we do this a lot and if it was broken we would fail tests
- * all over the place */
-#pragma diag_suppress 4232
-
-#endif /* end HPUX warning disablement */
-
 #ifdef PERL_FOR_X2P
 /*
  * This file is being used for x2p stuff.
@@ -38,35 +22,15 @@
 #define USE_STDIO
 #endif /* PERL_FOR_X2P */
 
-/* Treat the SVs on the argument stack as having been reference counted.
- * (Experimental).
- */
-/* #define PERL_RC_STACK */
-
-#include "config.h"
-
-/* This fakes up using Mingw for locale handling.  In order to not define WIN32
- * in this file (and hence throughout the code that isn't expecting it), this
- * doesn't define that, but defines the appropriate things that would otherwise
- * be defined later in the file.  Hence those and here must be kept in sync */
-#ifdef WIN32_USE_FAKE_OLD_MINGW_LOCALES
-#  define UINT  unsigned int
-#  undef USE_THREAD_SAFE_LOCALE
-#  define NO_POSIX_2008_LOCALE
-#  undef HAS_NL_LANGINFO
-#  undef HAS_NL_LANGINFO_L
-#  undef _UCRT
-#  ifdef USE_LOCALE
-#    define TS_W32_BROKEN_LOCALECONV
-#    ifdef USE_THREADS
-#      define EMULATE_THREAD_SAFE_LOCALES
-#    endif
-#  endif
+#ifdef PERL_MICRO
+#   include "uconfig.h"
+#else
+#   include "config.h"
 #endif
 
 /*
 =for apidoc_section $debugging
-=for apidoc CmnW ||comma_aDEPTH
+=for apidoc CmnW ||_aDEPTH
 Some functions when compiled under DEBUGGING take an extra final argument named
 C<depth>, indicating the C stack depth.  This argument is omitted otherwise.
 This macro expands to either S<C<, depth>> under DEBUGGING, or to nothing at
@@ -74,33 +38,20 @@ all when not under DEBUGGING, reducing the number of C<#ifdef>'s in the code.
 
 The program is responsible for maintaining the correct value for C<depth>.
 
-=for apidoc CmnW ||comma_pDEPTH
-This is used in the prototype declarations for functions that take a
-L</C<comma_aDEPTH>> final parameter, much like L<C<pTHX_>|perlguts/Background
-and MULTIPLICITY> is used in functions that take a thread context initial
-parameter.
-
-=for apidoc CmnW ||debug_aDEPTH
-Same as L</C<comma_aDEPTH>> but with no leading argument. Intended for
-functions with no normal arguments, and used by L</C<comma_aDEPTH>> itself.
-
-=for apidoc CmnW ||debug_pDEPTH
-Same as L</C<comma_pDEPTH>> but with no leading argument. Intended for
-functions with no normal arguments, and used by L</C<comma_pDEPTH>> itself.
+=for apidoc CyW ||_pDEPTH
+This is used in the prototype declarations for functions that take a L</C<_aDEPTH>>
+final parameter, much like L<C<pTHX_>|perlguts/Background and MULTIPLICITY>
+is used in functions that take a thread context initial parameter.
 
 =cut
  */
 
 #ifdef DEBUGGING
-#  define debug_pDEPTH U32 depth
-#  define comma_pDEPTH ,debug_pDEPTH
-#  define debug_aDEPTH depth
-#  define comma_aDEPTH ,debug_aDEPTH
+#  define _pDEPTH ,U32 depth
+#  define _aDEPTH ,depth
 #else
-#  define debug_aDEPTH
-#  define comma_aDEPTH
-#  define debug_pDEPTH
-#  define comma_pDEPTH
+#  define _pDEPTH
+#  define _aDEPTH
 #endif
 
 /* NOTE 1: that with gcc -std=c89 the __STDC_VERSION__ is *not* defined
@@ -114,39 +65,27 @@ functions with no normal arguments, and used by L</C<comma_pDEPTH>> itself.
 #  define HAS_C99 1
 #endif
 
-/* -------------------------------------------------------------------------
- * The defines from here to the following ----- line are unfortunately
- * duplicated in makedef.pl, and changes here MUST also be made there */
-
 /* See L<perlguts/"The Perl API"> for detailed notes on
  * MULTIPLICITY and PERL_IMPLICIT_SYS */
 
-#ifdef USE_THREADS
+/* XXX NOTE that from here --> to <-- the same logic is
+ * repeated in makedef.pl, so be certain to update
+ * both places when editing. */
+
+#ifdef USE_ITHREADS
 #  if !defined(MULTIPLICITY)
 #    define MULTIPLICITY
 #  endif
 #endif
 
-/*
-=for apidoc_section $concurrency
-=for apidoc AB#||PERL_IMPLICIT_CONTEXT
-
-This is a legacy synonym for MULTIPLICITY
-
-=cut
-*/
-
-#if defined(MULTIPLICITY)               \
- && ! defined(PERL_CORE)                \
- && ! defined(PERL_IMPLICIT_CONTEXT)
-#  define PERL_IMPLICIT_CONTEXT
+/* PERL_IMPLICIT_CONTEXT is a legacy synonym for MULTIPLICITY */
+#ifdef MULTIPLICITY
+#  ifndef PERL_IMPLICIT_CONTEXT
+#    define PERL_IMPLICIT_CONTEXT
+#  endif
 #endif
 #if defined(PERL_IMPLICIT_CONTEXT) && !defined(MULTIPLICITY)
 #  define MULTIPLICITY
-#endif
-#if defined(PERL_CORE) && defined(PERL_IMPLICIT_CONTEXT)
-#  pragma message("PERL_IMPLICIT_CONTEXT was removed from core perl. It does not do anything. Undeffing it for compilation")
-#  undef PERL_IMPLICIT_CONTEXT
 #endif
 
 /* undef WIN32 when building on Cygwin (for libwin32) - gph */
@@ -158,12 +97,11 @@ This is a legacy synonym for MULTIPLICITY
 /* Use the reentrant APIs like localtime_r and getpwent_r */
 /* Win32 has naturally threadsafe libraries, no need to use any _r variants.
  * XXX KEEP makedef.pl copy of this code in sync */
-#if defined(MULTIPLICITY) && !defined(USE_REENTRANT_API) && !defined(WIN32)
+#if defined(USE_ITHREADS) && !defined(USE_REENTRANT_API) && !defined(WIN32)
 #   define USE_REENTRANT_API
 #endif
 
-/* end of makedef.pl logic duplication.  But there are other groups below.
- * ------------------------------------------------------------------------- */
+/* <--- here ends the logic shared by perl.h and makedef.pl */
 
 /*
 =for apidoc_section $directives
@@ -220,51 +158,17 @@ Otherwise ends a section of code already begun by a C<L</START_EXTERN_C>>.
 /*
 =for apidoc_section $concurrency
 =for apidoc AmU|void|dTHXa|PerlInterpreter * a
-On threaded perls, declare C<aTHX> (C<my_perl>) and set it to C<a>; on
-unthreaded perls, do nothing.
+On threaded perls, set C<pTHX> to C<a>; on unthreaded perls, do nothing
 
-=for apidoc Am|PerlInterpreter *|aTHXa|PerlInterpreter * a
-On threaded perls, set C<aTHX> (C<my_perl>) to C<a>; on unthreaded perls, do
-nothing.
-
-=for apidoc ABmU|void|dTHXoa|PerlInterpreter * a
+=for apidoc AmU|void|dTHXoa|PerlInterpreter * a
 Now a synonym for C<L</dTHXa>>.
-
-=for apidoc AmnU|U8|pTHX_1
-X<pTHX_2> X<pTHX_3> X<pTHX_4> X<pTHX_5> X<pTHX_6> X<pTHX_7> X<pTHX_8>
-X<pTHX_9> X<pTHX_10> X<pTHX_11> X<pTHX_12>
-Given an argument list that starts with C<L</pTHX_>>, returns the actual
-argument position number of the first non-pTHX_ argument.  On unthreaded
-builds, this will be 1; on threaded ones, 2.
-
-C<pTHX_2> .. C<pTHX_12> act correspondingly.
-
-These are typically used in constructs that communicate to the compiler
-something about the I<n>th argument, without the code having to take into
-account if this is a threaded or unthreaded build.
-
-For example,
-
- void my_func(pTHX_, int a, int b, int c, int d, int e)
- __attribute__nonnull__(pTHX_4);
-
-tells compilers that understand that directive that C<d> (the 4th non-pTHX_
-argument in the argument list) is not NULL.  (You can use this exact spelling in
-your code, and Perl will translate it to whatever equivalent form the compiler
-being used accepts (or nothing at all if it has no equivalent)).
 
 =cut
 */
 
 #ifdef MULTIPLICITY
 #  define tTHX	PerlInterpreter*
-                              /* Effectively this says not to warn even if the
-                               * context is unused.  This makes sense; we often
-                               * have functions where that is currently a
-                               * placeholder in case it is ever needed.  For
-                               * core, regen/embed.pl adds code for compilers
-                               * that don't understand this */
-#  define pTHX  tTHX my_perl  __attribute__unused__
+#  define pTHX  tTHX my_perl PERL_UNUSED_DECL
 #  define aTHX	my_perl
 #  define aTHXa(a) aTHX = (tTHX)a
 #  define dTHXa(a)	pTHX = (tTHX)a
@@ -280,25 +184,11 @@ being used accepts (or nothing at all if it has no equivalent)).
 #  define pTHX_7	8
 #  define pTHX_8	9
 #  define pTHX_9	10
-#  define pTHX_10	11
-#  define pTHX_11	12
 #  define pTHX_12	13
-
-/*
-=for apidoc_section $concurrency
-=for apidoc m||GET_aTHX_if_NULL
-
-Sets C<aTHX> to the current context value if C<aTHX> points to NULL on entry.
-Otherwise it has no effect.
-=cut
-*/
-#  define GET_aTHX_if_NULL                                                  \
-      STMT_START { if (UNLIKELY(aTHX == NULL)) aTHX = PERL_GET_THX; } STMT_END
 #  if defined(DEBUGGING) && !defined(PERL_TRACK_MEMPOOL)
 #    define PERL_TRACK_MEMPOOL
 #  endif
 #else
-#  define GET_aTHX_if_NULL
 #  undef PERL_TRACK_MEMPOOL
 #endif
 
@@ -307,6 +197,8 @@ Otherwise it has no effect.
 #else
 #  define dTHX_DEBUGGING dNOOP
 #endif
+
+#define STATIC static
 
 #ifndef PERL_CORE
 /* Do not use these macros. They were part of PERL_OBJECT, which was an
@@ -320,30 +212,8 @@ Otherwise it has no effect.
 =for apidoc AmD|void|CPERLscope|void x
 Now a no-op.
 
-=for apidoc ABmn||CPERLarg
-=for apidoc_item||CPERLarg_
-=for apidoc_item||_CPERLarg
-
-=for apidoc ABmn||PERL_OBJECT_THIS
-=for apidoc_item||_PERL_OBJECT_THIS
-=for apidoc_item||PERL_OBJECT_THIS_
-
-=for apidoc ABm||CALL_FPTR|*fptr
-=for apidoc ABm||MEMBER_TO_FPTR|name
-
-=for apidoc_section $compiler
-=for apidoc ABmn||STATIC
-
-This was used to declare a C variable C<static> in C compilers that
-understood that, and to do nothing in C compilers that did not, so that your
-program could compile, regardless.
-
-But such crippled compilers are long gone, so this always expands to
-C<static>, and you might as well just type the actual C keyword.
-
 =cut
  */
-#  define STATIC static
 #  define CPERLscope(x) x
 #  define CPERLarg void
 #  define CPERLarg_
@@ -355,11 +225,7 @@ C<static>, and you might as well just type the actual C keyword.
 #  define MEMBER_TO_FPTR(name) name
 #endif /* !PERL_CORE */
 
-#ifdef PERL_RC_STACK
-#  define CALLRUNOPS  Perl_runops_wrap
-#else
-#  define CALLRUNOPS  PL_runops
-#endif
+#define CALLRUNOPS  PL_runops
 
 #define CALLREGCOMP(sv, flags) Perl_pregcomp(aTHX_ (sv),(flags))
 
@@ -462,48 +328,47 @@ C<static>, and you might as well just type the actual C keyword.
  * have HASATTRIBUTE_FORMAT).
  */
 
-#if defined __GNUC__ && !defined(__INTEL_COMPILER)
-#  if PERL_GCC_VERSION_GE(3,1,0)
-#    define HASATTRIBUTE_DEPRECATED
-#  endif
-#  if PERL_GCC_VERSION_GE(3,0,0)  /* XXX Verify this version */
-#    define HASATTRIBUTE_FORMAT
-#    if defined __MINGW32__
-#      define PRINTF_FORMAT_NULL_OK
+#ifndef PERL_MICRO
+#  if defined __GNUC__ && !defined(__INTEL_COMPILER)
+#    if PERL_GCC_VERSION_GE(3,1,0)
+#      define HASATTRIBUTE_DEPRECATED
+#    endif
+#    if PERL_GCC_VERSION_GE(3,0,0)  /* XXX Verify this version */
+#      define HASATTRIBUTE_FORMAT
+#      if defined __MINGW32__
+#        define PRINTF_FORMAT_NULL_OK
+#      endif
+#    endif
+#    if PERL_GCC_VERSION_GE(3,0,0)
+#      define HASATTRIBUTE_MALLOC
+#    endif
+#    if PERL_GCC_VERSION_GE(3,3,0)
+#      define HASATTRIBUTE_NONNULL
+#    endif
+#    if PERL_GCC_VERSION_GE(2,5,0)
+#      define HASATTRIBUTE_NORETURN
+#    endif
+#    if PERL_GCC_VERSION_GE(3,0,0)
+#      define HASATTRIBUTE_PURE
+#    endif
+#    if PERL_GCC_VERSION_GE(3,4,0)
+#      define HASATTRIBUTE_UNUSED
+#    endif
+#    if __GNUC__ == 3 && __GNUC_MINOR__ == 3 && !defined(__cplusplus)
+#      define HASATTRIBUTE_UNUSED /* gcc-3.3, but not g++-3.3. */
+#    endif
+#    if PERL_GCC_VERSION_GE(3,4,0)
+#      define HASATTRIBUTE_WARN_UNUSED_RESULT
+#    endif
+     /* always_inline is buggy in gcc <= 4.6 and causes compilation errors */
+#    if PERL_GCC_VERSION_GE(4,7,0)
+#      define HASATTRIBUTE_ALWAYS_INLINE
+#    endif
+#    if PERL_GCC_VERSION_GE(3,3,0)
+#      define HASATTRIBUTE_VISIBILITY
 #    endif
 #  endif
-#  if PERL_GCC_VERSION_GE(3,0,0)
-#    define HASATTRIBUTE_MALLOC
-#  endif
-#  if PERL_GCC_VERSION_GE(3,3,0)
-#    define HASATTRIBUTE_NONNULL
-#  endif
-#  if PERL_GCC_VERSION_GE(2,5,0)
-#    define HASATTRIBUTE_NORETURN
-#  endif
-#  if PERL_GCC_VERSION_GE(3,0,0)
-#    define HASATTRIBUTE_PURE
-#  endif
-#  if PERL_GCC_VERSION_GE(3,4,0)
-#    define HASATTRIBUTE_UNUSED
-#  endif
-#  if __GNUC__ == 3 && __GNUC_MINOR__ == 3 && !defined(__cplusplus)
-#    define HASATTRIBUTE_UNUSED /* gcc-3.3, but not g++-3.3. */
-#  endif
-#  if PERL_GCC_VERSION_GE(3,4,0)
-#    define HASATTRIBUTE_WARN_UNUSED_RESULT
-#  endif
-   /* always_inline is buggy in gcc <= 4.6 and causes compilation errors */
-#  if PERL_GCC_VERSION_GE(4,7,0)
-#    define HASATTRIBUTE_ALWAYS_INLINE
-#  endif
-#  if PERL_GCC_VERSION_GE(3,3,0)
-#    define HASATTRIBUTE_VISIBILITY
-#  endif
-#  if PERL_GCC_VERSION_GE(12,0,0)
-#    define HASATTRIBUTE_UNINITIALIZED
-#  endif
-#endif
+#endif /* #ifndef PERL_MICRO */
 
 #ifdef HASATTRIBUTE_DEPRECATED
 #  define __attribute__deprecated__         __attribute__((deprecated))
@@ -518,18 +383,13 @@ C<static>, and you might as well just type the actual C keyword.
 #  define __attribute__nonnull__(a)         __attribute__((nonnull(a)))
 #endif
 #ifdef HASATTRIBUTE_NORETURN
-#  define __attribute__noreturn__           __attribute__((__noreturn__))
+#  define __attribute__noreturn__           __attribute__((noreturn))
 #endif
 #ifdef HASATTRIBUTE_PURE
 #  define __attribute__pure__               __attribute__((pure))
 #endif
 #ifdef HASATTRIBUTE_UNUSED
 #  define __attribute__unused__             __attribute__((unused))
-
-   /* If available, use the attribute instead of PERL_UNUSED_ARG */
-#  define PERL_UNUSED_ARG_FOR_ARGS_ASSERT(a)
-#else
-#  define PERL_UNUSED_ARG_FOR_ARGS_ASSERT(a)  PERL_UNUSED_ARG(a)
 #endif
 #ifdef HASATTRIBUTE_WARN_UNUSED_RESULT
 #  define __attribute__warn_unused_result__ __attribute__((warn_unused_result))
@@ -540,16 +400,9 @@ C<static>, and you might as well just type the actual C keyword.
 #    define __attribute__always_inline__      __attribute__((always_inline))
 #  endif
 #endif
-#if defined(HASATTRIBUTE_VISIBILITY) && !defined(_WIN32) && !defined(__CYGWIN__)
-/* On Windows instead of this, we use __declspec(dllexport) and a .def file
- * Cygwin works by exporting every global symbol, see the definition of ldflags
- * near the end of hints/cygwin.sh and the visibility attribute doesn't appear
- * to control that.
- */
+#if defined(HASATTRIBUTE_VISIBILITY) && !defined(_WIN32)
+/* On Windows, instead of this, we use __declspec(dllexport) and a .def file */
 #  define __attribute__visibility__(x) __attribute__((visibility(x)))
-#endif
-#ifdef HASATTRIBUTE_UNINITIALIZED
-#  define __attribute__uninitialized__ __attribute__((uninitialized))
 #endif
 
 /* If we haven't defined the attributes yet, define them to blank. */
@@ -583,72 +436,6 @@ C<static>, and you might as well just type the actual C keyword.
 #ifndef __attribute__visibility__
 #  define __attribute__visibility__(x)
 #endif
-#ifndef __attribute__uninitialized__
-#  define __attribute__uninitialized__
-#endif
-
-/*
-=for apidoc_section $compiler
-=for apidoc EmnU||UNUSED
-
-Add this symbol following a formal parameter in both a function's definition,
-and its F<embed.fnc> entry to indicate that, while this parameter is passed to
-the function, the function doesn't actually use it.
-
-Perl will arrange for the suppression of any warnings the compiler would
-otherwise raise about the parameter being present but not used, which it would
-if there are no code paths through the function that reference the parameter.
-
-If there are Configurations where the parameter actually does get used, it is
-better practice to not use this mechanism, but to instead use
-L<C<PERL_UNUSED_ARG>|perlapi/PERL_UNUSED_ARG> in the conditionally compiled
-sections that don't use it.
-
-You need to add C<UNUSED> in both places.  If you forget one, there are likely
-platforms on which the warning won't be suppressed.
-
-An example is:
- : embed.fnc entry
- Adpt|void|vfatal_warner|U32 err UNUSED|const char *pat|va_list *args
-
- // First line of function defintion
- Perl_vfatal_warner(pTHX_ U32 err UNUSED,const char*pat,va_list*args){
-
-=for apidoc EmnU||DEBUG_ONLY
-
-Add this symbol following a formal parameter in both a function's definition,
-and its F<embed.fnc> entry to indicate that, while this parameter is passed to
-the function, the function only uses it in DEBUGGING builds.
-
-Thus it is like C<L</UNUSED>>, but indicates the parameter actually is used in
-DEBUGGING builds.
-
-Perl will arrange for the suppression of any warnings the compiler would
-otherwise raise about the parameter being present but not used, which it would
-if there are no code paths through the function in non-DEBUGGING builds that
-reference the parameter.
-
-If there are conditions besides the DEBUGGING one where the parameter actually
-does get used, it is better practice to not use this mechanism, but to instead
-use L<C<PERL_UNUSED_ARG>|perlapi/PERL_UNUSED_ARG> in the conditionally compiled
-sections that don't use it.
-
-You need to add C<DEBUG_ONLY> in both places.  If you forget one, there are
-likely platforms on which the warning won't be suppressed.
-
-=cut
-*/
-#define UNUSED __attribute__unused__
-#ifndef DEBUGGING
-#  define DEBUG_ONLY  UNUSED
-#  define __attribute__unused_unless_debugging__  UNUSED
-#  define PERL_DEBUG_ONLY_ARG_FOR_ARGS_ASSERT(a)                            \
-                                        PERL_UNUSED_ARG_FOR_ARGS_ASSERT(a)
-#else
-#  define DEBUG_ONLY
-#  define __attribute__unused_unless_debugging__
-#  define PERL_DEBUG_ONLY_ARG_FOR_ARGS_ASSERT(a)
-#endif
 
 /* Some OS warn on NULL format to printf */
 #ifdef PRINTF_FORMAT_NULL_OK
@@ -666,20 +453,13 @@ likely platforms on which the warning won't be suppressed.
  * marking unused variables (they need e.g. a #pragma) and therefore
  * cpp macros like PERL_UNUSED_DECL cannot work for this purpose, even
  * if it were PERL_UNUSED_DECL(x), which it cannot be (see above).
- *
- * Nowadays, regen/embed.pl could easily be extended to deal with any such
- * remaining compilers.  But the C23 standard moves the language to using
- * postfix notation for this case.
-*/
 
-/*
 =for apidoc_section $directives
 =for apidoc AmnU||PERL_UNUSED_DECL
 Tells the compiler that the parameter in the function prototype just before it
 is not necessarily expected to be used in the function.  Not that many
 compilers understand this, so this should only be used in cases where
-C<L</PERL_UNUSED_ARG>> can't conveniently be used.  (It works for all
-compilers.)
+C<L</PERL_UNUSED_ARG>> can't conveniently be used.
 
 Example usage:
 
@@ -692,9 +472,9 @@ Example usage:
 =back
 
 =cut
-*/
+ */
 
-#if !defined(PERL_CORE) && !defined(PERL_UNUSED_DECL)
+#ifndef PERL_UNUSED_DECL
 #  define PERL_UNUSED_DECL __attribute__unused__
 #endif
 
@@ -702,46 +482,25 @@ Example usage:
  * for silencing unused variables that are actually used most of the time,
  * but we cannot quite get rid of, such as "ax" in PPCODE+noargs xsubs,
  * or variables/arguments that are used only in certain configurations.
- */
-/*
+
 =for apidoc Am;||PERL_UNUSED_ARG|void x
 This is used to suppress compiler warnings that a parameter to a function is
-not used.  This situation can arise for various reasons, among them:
-
-=over 4
-
-=item * The parameter is reserved for future use
-
-=item * The signature of this function must match another's
-
-And this implementation doesn't need this particular parameter.
-
-=item * The parameter is needed under just some configuration conditions
-
-Hence there are C preprocessor conditionals that cause the parameter be used
-just in some build Configurations.
-
-=back
-
-For the first two reasons, it results in cleaner code to not use this macro,
-but to instead use the mechanism described in L<C<UNUSED>|perlintern/UNUSED>.
+not used.  This situation can arise, for example, when a parameter is needed
+under some configuration conditions, but not others, so that C preprocessor
+conditional compilation causes it be used just some times.
 
 =for apidoc Amn;||PERL_UNUSED_CONTEXT
 This is used to suppress compiler warnings that the thread context parameter to
-a function is not used.  This situation can arise, for example, when a C
-preprocessor conditional compilation causes it be used just in some build
-Configurations, or when it is reserved for possible future use.
-
-Note that this warning is always suppressed for the gcc and clang compilers,
-even without the use of this macro.
+a function is not used.  This situation can arise, for example, when a
+C preprocessor conditional compilation causes it be used just some times.
 
 =for apidoc Am;||PERL_UNUSED_VAR|void x
 This is used to suppress compiler warnings that the variable I<x> is not used.
 This situation can arise, for example, when a C preprocessor conditional
-compilation causes it be used just in some build Configurations.
+compilation causes it be used just some times.
 
 =cut
-*/
+ */
 #ifndef PERL_UNUSED_ARG
 #  define PERL_UNUSED_ARG(x) ((void)sizeof(x))
 #endif
@@ -749,7 +508,7 @@ compilation causes it be used just in some build Configurations.
 #  define PERL_UNUSED_VAR(x) ((void)sizeof(x))
 #endif
 
-#if defined(MULTIPLICITY)
+#if defined(USE_ITHREADS)
 #  define PERL_UNUSED_CONTEXT PERL_UNUSED_ARG(my_perl)
 #else
 #  define PERL_UNUSED_CONTEXT
@@ -797,7 +556,7 @@ and use C<L</PERL_UNUSED_VAR>> on that.
 =cut
 
 The __typeof__() is used instead of typeof() since typeof() is not
-available under strict ISO C, and because of compilers masquerading
+available under strict C89, and because of compilers masquerading
 as gcc (clang and icc), we want exactly the gcc extension
 __typeof__ and nothing else.
 
@@ -887,7 +646,7 @@ code.
 
 =cut
 */
-#define NOOP ((void)0)
+#define NOOP /*EMPTY*/(void)0
 #define dNOOP struct Perl___notused_struct
 
 #ifndef pTHX
@@ -910,41 +669,28 @@ code.
 #  define pTHX_7	7
 #  define pTHX_8	8
 #  define pTHX_9	9
-#  define pTHX_10	10
-#  define pTHX_11	11
 #  define pTHX_12	12
 #endif
 
-#ifndef PERL_CORE
-
 /*
 =for apidoc_section $concurrency
-=for apidoc ABmnU||dVAR
-
-This is now a synonym for dNOOP: declare nothing.
-It used to be part of the PERL_GLOBAL_STRUCT(_PRIVATE) feature, which no longer
-exists
+=for apidoc AmnU||dVAR
+This is now a synonym for dNOOP: declare nothing
 
 =for apidoc_section $XS
-=for apidoc ABmn;||dMY_CXT_SV
+=for apidoc Amn;||dMY_CXT_SV
 Now a placeholder that declares nothing
-
-=for apidoc ABmn||pTHXo
-
-=for apidoc ABmn||pTHXo_
-
-=for apidoc ABmn||aTHXo
-
-=for apidoc ABmn||aTHXo_
-
-=for apidoc ABmn||dTHXo
 
 =cut
 */
 
-/* these are only defined for compatibility; should not be used internally. */
-
+#ifndef PERL_CORE
+    /* Backwards compatibility macro for XS code. It used to be part of the
+     * PERL_GLOBAL_STRUCT(_PRIVATE) feature, which no longer exists */
 #  define dVAR		dNOOP
+
+    /* these are only defined for compatibility; should not be used internally.
+     * */
 #  define dMY_CXT_SV    dNOOP
 #  ifndef pTHXo
 #    define pTHXo		pTHX
@@ -956,19 +702,6 @@ Now a placeholder that declares nothing
 #  endif
 #endif
 
-/* These appear to be part of cleaning up PERL_OBJECT, which was an
- * implementation of multiplicity using C++ objects.  Introduced in
- * 0cb9638729211ea71a75ae8756c03ba21553bd53
-=for apidoc ABmn|PerlInterpreter*|pTHXx
-=for apidoc_item|PerlInterpreter*|pTHXx_
-
-=for apidoc ABmn|PerlInterpreter*|aTHXx
-=for apidoc_item|PerlInterpreter*|aTHXx_
-
-=for apidoc ABmn|void|dTHXx
-
-=cut
-*/
 #ifndef pTHXx
 #  define pTHXx		PerlInterpreter *my_perl
 #  define pTHXx_	pTHXx,
@@ -994,8 +727,8 @@ Now a placeholder that declares nothing
 
 /*
 =for apidoc_section $directives
-=for apidoc AmnUu|void|STMT_START
-=for apidoc_item |    |STMT_END
+=for apidoc AmnUu|void|STMT_END
+=for apidoc_item |    |STMT_START
 
 These allow a series of statements in a macro to be used as a single statement,
 as in
@@ -1003,27 +736,110 @@ as in
  if (x) STMT_START { ... } STMT_END else ...
 
 Note that you can't return a value out of this construct and cannot use it as
-an operand to the comma operator.  These limit its utility.
+an operand to the comma operator, which limit its utility.  If you need
+those features, instead use C language C<static inline> functions.
+But those won't work where the types of the inputs can vary depending on where
+called from; you'd have to create a separate function for each combination of
+parameter types.
 
-But, a value could be returned by constructing the API so that a pointer is
-passed and the macro dereferences this to set the return.  If the value can be
-any of various types, depending on context, you can handle that situation in
-some situations by adding the type of the return as an extra accompanying
-parameter:
+Subtle bugs can occur due to this being a macro with names evaluated in
+the context of the caller, unlike a function.  These bugs can be eliminated by
+treating this more like a function.  This means that you must only use
+variables inside it that are either formal parameters or are declared
+internally within the construct.  Thus
 
- #define foo(param, type)  STMT_START {
-                              type * param; *param = do_calc; ...
-                           } STMT_END
+=over
 
-This could be awkward, so consider instead using a C language C<static inline>
-function.
+=item *
 
-If you do use this construct, it is easy to forget that it is a macro and not a
-function, and hence fall into traps that might not show up until someone
-someday writes code which contains names that clash with the ones you chose
-here, or calls it with a parameter which is an expression with side effects,
-the consequences of which you didn't think about.  See L<perlhacktips/Writing
-safer macros> for how to avoid these.
+B<All> references to outside-the-construct variables must be through formal
+parameters.
+
+=item *
+
+All formal parameters should be used only once.  If a value needs to be used in
+more than one place, instead declare a variable internally, initialized with
+the formal parameter.  Then use that internal variable freely.  For example
+
+ #define warn_if_odd(n)                                     \
+                STMT_START {                                \
+                    int n_ = n;                             \
+                                                            \
+                    if (n_ % 2 != 0) {                      \
+                        my_warn(aTHX_ "%d is odd\n", n_);   \
+                    }                                       \
+                } STMT_END
+
+This prevents issues when the macro is called with a parameter with side
+effects.
+
+Note that the internal variable must have a different name than the formal
+parameter one.  Using a trailing underscore is legal in C, and unobtrusive.
+C<But> see below for why you should choose a different naming convention if
+there are multiple parameters.
+
+=item *
+
+If there are multiple formal parameters, the names of the internal copies need
+to be something that won't clash with any names outside the macro.  This
+prevents subtle bugs when the caller uses one parameter in terms of another.
+
+ #define my_best_shot(a, b)                                 \
+                STMT_START {                                \
+                    UV     my_best_shot_a = a;              \
+                    UV     my_best_shot_b = b;              \
+                                                            \
+                    Size_t ix;                              \
+                                                            \
+                    ...                                     \
+                                                            \
+                } STMT_END
+
+ my_best_shot(a + b + ix, a - b - ix);
+
+Without the declarations, the macro call at the end of the example would be
+problematic.
+
+This example uses the macro name as part of each variable name that corresponds
+to a formal parameter.  If this convention is followed everywhere, there is no
+possibility of name collisions.
+
+Note that the C<ix> within the construct doesn't interfere with the outside
+C<ix>, but only because we have declared and initialized variables that are
+copies of all the formal parameters.
+
+Also note that if you forget and use plain C<a> or C<b> in some places, things
+may well compile, and have subtle run-time bugs.
+
+For a concrete example, see L<https://perlmonks.org/?node_id=11144355>.
+
+=item *
+
+Pass in the type for any declarations if it isn't known at macro definition
+time.  Suppose that the parameters to C<my_best_shot> in the example above
+didn't have to be UV.  This can be handled by changing the signature, something
+like this:
+
+ #define my_best_shot(a, a_type, b, b_type) STMT_START {    \
+                STMT_START {                                \
+                    a_type my_best_shot_a = a;              \
+                    b_type my_best_shot_b = b;              \
+                                                            \
+                    Size_t ix;                              \
+                                                            \
+                    ...                                     \
+                                                            \
+                } STMT_END
+
+ my_best_shot(a + b + ix, int, a - b - ix, long);
+
+You are out of luck if the signature can't be changed to include the types.
+Best then is to document that the macro cannot safely be called with parameters
+with side effects.  And any internally-declared variables should have names
+that won't clash with any outside names.  C<ix> should then be
+C<my_best_shot_ix>, for example.
+
+=back
 
 =for apidoc_section $genconfig
 =for apidoc Amn#||PERL_USE_GCC_BRACE_GROUPS
@@ -1102,45 +918,7 @@ symbol would not be defined on C<L</EBCDIC>> platforms.
 #define DOSISH 1
 #endif
 
-/* These exist only for back-compat with XS modules.
-=for apidoc_section $compiler
-=for apidoc ABmn||VOL
-
-This was used to declare a C variable C<volatile> in C compilers that
-understood that, and to do nothing in C compilers that did not, so that your
-program could at least compile, regardless.
-
-But such crippled compilers are long gone, so this always expands to
-C<volatile>, and you might as well just type the actual C keyword.
-
-=for apidoc AB#||CAN_PROTOTYPE
-
-This is defined if and only if the compiler being used understands function
-prototypes.  Nowadays it is always defined, since perl won't compile at all on
-compilers without that capability.
-
-=for apidoc ABT||_|...
-
-=for apidoc AB#||I_LIMITS
-
-This is defined if and only if the compiler being used has F<limits.h>.
-Nowadays it is always defined, since perl won't compile at all on compilers
-without that.
-
-=for apidoc AB#||I_STDARG
-
-This is defined if and only if the compiler being used has F<stdarg.h>.
-Nowadays it is always defined, since perl won't compile at all on compilers
-without that.
-
-=for apidoc AB#||STANDARD_C
-
-This is defined if and only if the compiler being used complies with an ANSI C
-standard.  Nowadays it is always defined, since perl only compiles on such
-compilers.
-
-=cut
-*/
+/* These exist only for back-compat with XS modules. */
 #ifndef PERL_CORE
 #define VOL volatile
 #define CAN_PROTOTYPE
@@ -1150,32 +928,6 @@ compilers.
 #define STANDARD_C
 #endif
 
-/* Don't compile 'code' if PERL_MEM_LOG is defined.  This is used for
- * constructs that don't play well when PERL_MEM_LOG is active, so that they
- * automatically don't get compiled without having to use extra #ifdef's */
-#ifndef PERL_MEM_LOG
-#  define UNLESS_PERL_MEM_LOG(code)  code
-#else
-#  define UNLESS_PERL_MEM_LOG(code)
-#endif
-
-/* Macros for valuemagic support */
-#if defined(PERL_USE_VALUEMAGIC)
-#  define VALUEMAGIC_CLEAR \
-    (UNLIKELY(PL_valuemagic_annotations && SvMAGICAL(PL_valuemagic_annotations)) && (valuemagic_clear(), false))
-#  define VALUEMAGIC_FROM(ssv) \
-    if (UNLIKELY(ssv && SvMAGICAL(ssv))) { valuemagic_from(ssv); }
-#  define VALUEMAGIC_APPLYTO(dsv) \
-    if (UNLIKELY(PL_valuemagic_annotations && SvMAGICAL(PL_valuemagic_annotations))) { valuemagic_applyto(dsv); }
-#  define sv_has_valuemagic(sv)    Perl_sv_has_valuemagic(aTHX_ sv)
-#else
-#  define VALUEMAGIC_CLEAR         NOOP
-#  define VALUEMAGIC_FROM(ssv)     NOOP
-#  define VALUEMAGIC_APPLYTO(dsv)  NOOP
-#  define sv_has_valuemagic(sv)    false
-#endif
-
-#ifndef PERL_USE_TAINT
 /* By compiling a perl with -DNO_TAINT_SUPPORT or -DSILENT_NO_TAINT_SUPPORT,
  * you get a perl without taint support, but doubtlessly with a lesser
  * degree of support. Do not do so unless you know exactly what it means
@@ -1191,9 +943,6 @@ compilers.
  * DANGER! Using NO_TAINT_SUPPORT or SILENT_NO_TAINT_SUPPORT
  *         voids your nonexistent warranty!
  */
-#  define SILENT_NO_TAINT_SUPPORT
-#endif
-
 #if defined(SILENT_NO_TAINT_SUPPORT) && !defined(NO_TAINT_SUPPORT)
 #  define NO_TAINT_SUPPORT 1
 #endif
@@ -1206,7 +955,6 @@ compilers.
 #   define TAINT		NOOP
 #   define TAINT_NOT		NOOP
 #   define TAINT_IF(c)		NOOP
-#   define TAINT_IF_SV(sv)	NOOP
 #   define TAINT_ENV()		NOOP
 #   define TAINT_PROPER(s)	NOOP
 #   define TAINT_set(s)		NOOP
@@ -1219,13 +967,13 @@ compilers.
 
 /*
 =for apidoc_section $tainting
-=for apidoc Cmn|void|TAINT
+=for apidoc Cm|void|TAINT
 
 If we aren't in taint checking mode, do nothing;
 otherwise indicate to L</C<TAINT_set>> and L</C<TAINT_PROPER>> that some
 unspecified element is tainted.
 
-=for apidoc Cmn|void|TAINT_NOT
+=for apidoc Cm|void|TAINT_NOT
 
 Remove any taintedness previously set by, I<e.g.>, C<TAINT>.
 
@@ -1234,13 +982,7 @@ Remove any taintedness previously set by, I<e.g.>, C<TAINT>.
 If C<c> evaluates to true, call L</C<TAINT>> to indicate that something is
 tainted; otherwise do nothing.
 
-=for apidoc Cm|void|TAINT_IF_SV|SV *sv
-
-If C<sv> is not NULL and is tainted, call L</C<TAINT>> to indicate that
-something is tainted; otherwise do nothing.  As a macro, it may evaluate the
-C<sv> expression more than once.
-
-=for apidoc Cm|void|TAINT_ENV
+=for apidoc Cmn|void|TAINT_ENV
 
 Looks at several components of L<C<%ENV>|perlvar/%ENV> for taintedness, and
 calls L</C<taint_proper>> if any are tainted.  The components it searches are
@@ -1257,11 +999,11 @@ tainting violation.  If such violations are fatal, it croaks.
 If C<s> is true, L</C<TAINT_get>> returns true;
 If C<s> is false, L</C<TAINT_get>> returns false;
 
-=for apidoc Cmn|bool|TAINT_get
+=for apidoc Cm|bool|TAINT_get
 
 Returns a boolean as to whether some element is tainted or not.
 
-=for apidoc Cmn|bool|TAINTING_get
+=for apidoc Cm|bool|TAINTING_get
 
 Returns a boolean as to whether taint checking is enabled or not.
 
@@ -1269,7 +1011,7 @@ Returns a boolean as to whether taint checking is enabled or not.
 
 Turn taint checking mode off/on
 
-=for apidoc Cmn|bool|TAINT_WARN_get
+=for apidoc Cm|bool|TAINT_WARN_get
 
 Returns false if tainting violations are fatal;
 Returns true if they're just warnings
@@ -1287,12 +1029,8 @@ violations are fatal.
     /* Set to tainted if we are running under tainting mode */
 #   define TAINT		(PL_tainted = PL_tainting)
 
-#   define TAINT_NOT	(PL_tainted = FALSE, VALUEMAGIC_CLEAR)        /* Untaint */
+#   define TAINT_NOT	(PL_tainted = FALSE)        /* Untaint */
 #   define TAINT_IF(c)	if (UNLIKELY(c)) { TAINT; } /* Conditionally taint */
-#   define TAINT_IF_SV(sv)	STMT_START { \
-        if (UNLIKELY(sv && SvTAINTED(sv))) { TAINT; } \
-        VALUEMAGIC_FROM(sv);                          \
-        } STMT_END
 #   define TAINT_ENV()	if (UNLIKELY(PL_tainting)) { taint_env(); }
                                 /* croak or warn if tainting */
 #   define TAINT_PROPER(s)	if (UNLIKELY(PL_tainting)) {                \
@@ -1333,6 +1071,9 @@ violations are fatal.
 #  define HAS_SETPGRP  /* Well, effectively it does . . . */
 #endif
 
+/* getpgid isn't POSIX, but at least Solaris and Linux have it, and it makes
+    our life easier :-) so we'll try it.
+*/
 #ifdef HAS_GETPGID
 #  define BSD_GETPGRP(pid)		getpgid((pid))
 #elif defined(HAS_GETPGRP) && defined(USE_BSD_GETPGRP)
@@ -1361,26 +1102,6 @@ violations are fatal.
  */
 #define PERL_USE_SAFE_PUTENV
 
-/* Control whether we set and test the stack high water mark.
- *
- * When enabled this checks that pp funcs and XSUBs properly EXTEND()
- * the stack.
- *
- * Debugging builds have HWM checks on by default, you can add
- * -DPERL_NO_HWM to ccflags to prevent those checks, or add
- * -DPERL_USE_HWM to ccflags to perform HWM checks even on
- * non-debugging builds.
- */
-
-#if defined PERL_NO_HWM
-#  undef PERL_USE_HWM
-#elif defined PERL_USE_HWM
-/* nothing to do here */
-#elif defined DEBUGGING && !defined DEBUGGING_RE_ONLY
-#  define PERL_USE_HWM
-#endif
-
-
 /* HP-UX 10.X CMA (Common Multithreaded Architecture) insists that
    pthread.h must be included before all other header files.
 */
@@ -1408,6 +1129,10 @@ violations are fatal.
 #undef METHOD
 #endif
 
+#ifdef PERL_MICRO
+#   define NO_LOCALE
+#endif
+
 #ifdef I_LOCALE
 #   include <locale.h>
 #endif
@@ -1416,15 +1141,12 @@ violations are fatal.
 #   include <xlocale.h>
 #endif
 
-/* -------------------------------------------------------------------------
- * The defines from here to the following ----- line are unfortunately
- * duplicated in makedef.pl, and changes here MUST also be made there */
-
 /* If not forbidden, we enable locale handling if either 1) the POSIX 2008
  * functions are available, or 2) just the setlocale() function.  This logic is
  * repeated in t/loc_tools.pl and makedef.pl;  The three should be kept in
  * sync. */
 #if   ! defined(NO_LOCALE)
+
 #  if ! defined(NO_POSIX_2008_LOCALE)           \
    &&   defined(HAS_NEWLOCALE)                  \
    &&   defined(HAS_USELOCALE)                  \
@@ -1440,228 +1162,190 @@ violations are fatal.
 #    define USE_LOCALE
 #  elif defined(HAS_SETLOCALE)
 #    define USE_LOCALE
-#  else
-#    undef USE_LOCALE
 #  endif
 #endif
-
-/* end of makedef.pl logic duplication.  But there are other groups below.
- * ------------------------------------------------------------------------- */
-
-/* Even if not using locales, this header should be #included so as to #define
- * some symbols which avoid #ifdefs to get things to compile.  But make sure
- * the macro it calls does nothing */
-#undef PERL_LOCALE_TABLE_ENTRY
-#define PERL_LOCALE_TABLE_ENTRY(name, call_back)
-#include "locale_table.h"
-
-#include "perl_langinfo.h"    /* Needed for _NL_LOCALE_NAME */
 
 #ifdef USE_LOCALE
 #   define HAS_SKIP_LOCALE_INIT /* Solely for XS code to test for this
                                    #define */
-#endif
+#   if !defined(NO_LOCALE_COLLATE) && defined(LC_COLLATE) \
+       && defined(HAS_STRXFRM)
+#	define USE_LOCALE_COLLATE
+#   endif
+#   if !defined(NO_LOCALE_CTYPE) && defined(LC_CTYPE)
+#	define USE_LOCALE_CTYPE
+#   endif
+#   if !defined(NO_LOCALE_NUMERIC) && defined(LC_NUMERIC)
+#	define USE_LOCALE_NUMERIC
+#   endif
+#   if !defined(NO_LOCALE_MESSAGES) && defined(LC_MESSAGES)
+#	define USE_LOCALE_MESSAGES
+#   endif
+#   if !defined(NO_LOCALE_MONETARY) && defined(LC_MONETARY)
+#	define USE_LOCALE_MONETARY
+#   endif
+#   if !defined(NO_LOCALE_TIME) && defined(LC_TIME)
+#	define USE_LOCALE_TIME
+#   endif
+#   if !defined(NO_LOCALE_ADDRESS) && defined(LC_ADDRESS)
+#	define USE_LOCALE_ADDRESS
+#   endif
+#   if !defined(NO_LOCALE_IDENTIFICATION) && defined(LC_IDENTIFICATION)
+#	define USE_LOCALE_IDENTIFICATION
+#   endif
+#   if !defined(NO_LOCALE_MEASUREMENT) && defined(LC_MEASUREMENT)
+#	define USE_LOCALE_MEASUREMENT
+#   endif
+#   if !defined(NO_LOCALE_PAPER) && defined(LC_PAPER)
+#	define USE_LOCALE_PAPER
+#   endif
+#   if !defined(NO_LOCALE_TELEPHONE) && defined(LC_TELEPHONE)
+#	define USE_LOCALE_TELEPHONE
+#   endif
+#   if !defined(NO_LOCALE_SYNTAX) && defined(LC_SYNTAX)
+#	define USE_LOCALE_SYNTAX
+#   endif
+#   if !defined(NO_LOCALE_TOD) && defined(LC_TOD)
+#	define USE_LOCALE_TOD
+#   endif
 
-/* XXX The Configure probe for categories must be updated when adding new
- * categories here */
-
-/* Create an enum that allows translation between the arbitrary locale category
- * integers that a platform has, and our desired values that range from 0..n
- * which makes array indexing feasible.
- *
- * In locale.c, there are a bunch of parallel arrays corresponding to this
- * enum.  The first element of each corresponds with the first enum value here,
- * and so on.  That means this enum must be in identical order with those
- * arrays.  This is guaranteed by using locale_table.h in all instances.
- * (There are also asserts in locale.c that should fail if this gets
- * out-of-sync.)  So, if the platform doesn't have LC_CTYPE, but does have
- * LC_NUMERIC, the code below will cause LC_NUMERIC_INDEX_ to be defined to be
- * 0.  That way the foo_INDEX_ values are contiguous non-negative integers,
- * regardless of how the platform defines the actual locale categories.
- *
- * It is possible to tell perl it is not to pay attention to certain categories
- * that exist on a platform (which means they are always kept in the "C"
- * locale).  For the ones perl is supposed to pay attention to, The hdr file
- * creates a 'USE_LOCALE_foo' #define.  If any are to be ignored by perl, it
- * #defines HAS_IGNORED_LOCALE_CATEGORIES_ */
-typedef enum {
-
-#ifdef USE_LOCALE
-#    undef PERL_LOCALE_TABLE_ENTRY
-#    define PERL_LOCALE_TABLE_ENTRY(name, call_back)  LC_ ## name ## _INDEX_,
-#    include "locale_table.h"
-#endif  /* USE_LOCALE */
-
-    LC_ALL_INDEX_   /* Always defined */
-
-} locale_category_index;
-
-#ifdef USE_LOCALE
-
-/* And a count of all the locale categories, mainly for use in array
- * declarations */
-#  define LOCALE_CATEGORIES_COUNT_        (LC_ALL_INDEX_ + 1)
-
-/* As a development aid for platforms that have LC_ALL name=value notation,
- * setting -Accflags=-DUSE_FAKE_LC_ALL_POSITIONAL_NOTATION, simulates a
- * platform that instead uses positional notation.  By doing this, you can find
- * many bugs without trying it out on a real such platform.  It would be
- * possible to create the reverse definitions for people who have ready access
- * to a positional notation box, but harder to get a name=value box */
-#  if defined(USE_FAKE_LC_ALL_POSITIONAL_NOTATION)            \
-   && defined(PERL_LC_ALL_USES_NAME_VALUE_PAIRS)
-#    undef  PERL_LC_ALL_USES_NAME_VALUE_PAIRS
-
-#    define  PERL_LC_ALL_CATEGORY_POSITIONS_INIT /* Assumes glibc categories */\
-                                  { 12, 11, 10, 9, 8, 7, 5, 4, 3, 2, 1, 0 }
-#    define  PERL_LC_ALL_SEPARATOR "/ = /"
+/* Now create LC_foo_INDEX_ #defines for just those categories on this system */
+#  ifdef USE_LOCALE_NUMERIC
+#    define LC_NUMERIC_INDEX_           0
+#    define PERL_DUMMY_NUMERIC_         LC_NUMERIC_INDEX_
+#  else
+#    define PERL_DUMMY_NUMERIC_         -1
 #  endif
-/* -------------------------------------------------------------------------
- * The defines from here to the following ----- line are unfortunately
- * duplicated in makedef.pl, and changes here MUST also be made there */
+#  ifdef USE_LOCALE_CTYPE
+#    define LC_CTYPE_INDEX_             PERL_DUMMY_NUMERIC_ + 1
+#    define PERL_DUMMY_CTYPE_           LC_CTYPE_INDEX_
+#  else
+#    define PERL_DUMMY_CTYPE_           PERL_DUMMY_NUMERIC_
+#  endif
+#  ifdef USE_LOCALE_COLLATE
+#    define LC_COLLATE_INDEX_           PERL_DUMMY_CTYPE_ + 1
+#    define PERL_DUMMY_COLLATE_         LC_COLLATE_INDEX_
+#  else
+#    define PERL_DUMMY_COLLATE_         PERL_DUMMY_CTYPE_
+#  endif
+#  ifdef USE_LOCALE_TIME
+#    define LC_TIME_INDEX_              PERL_DUMMY_COLLATE_ + 1
+#    define PERL_DUMMY_TIME_            LC_TIME_INDEX_
+#  else
+#    define PERL_DUMMY_TIME_            PERL_DUMMY_COLLATE_
+#  endif
+#  ifdef USE_LOCALE_MESSAGES
+#    define LC_MESSAGES_INDEX_          PERL_DUMMY_TIME_ + 1
+#    define PERL_DUMMY_MESSAGES_        LC_MESSAGES_INDEX_
+#  else
+#    define PERL_DUMMY_MESSAGES_        PERL_DUMMY_TIME_
+#  endif
+#  ifdef USE_LOCALE_MONETARY
+#    define LC_MONETARY_INDEX_          PERL_DUMMY_MESSAGES_ + 1
+#    define PERL_DUMMY_MONETARY_        LC_MONETARY_INDEX_
+#  else
+#    define PERL_DUMMY_MONETARY_        PERL_DUMMY_MESSAGES_
+#  endif
+#  ifdef USE_LOCALE_ADDRESS
+#    define LC_ADDRESS_INDEX_           PERL_DUMMY_MONETARY_ + 1
+#    define PERL_DUMMY_ADDRESS_         LC_ADDRESS_INDEX_
+#  else
+#    define PERL_DUMMY_ADDRESS_         PERL_DUMMY_MONETARY_
+#  endif
+#  ifdef USE_LOCALE_IDENTIFICATION
+#    define LC_IDENTIFICATION_INDEX_    PERL_DUMMY_ADDRESS_ + 1
+#    define PERL_DUMMY_IDENTIFICATION_  LC_IDENTIFICATION_INDEX_
+#  else
+#    define PERL_DUMMY_IDENTIFICATION_  PERL_DUMMY_ADDRESS_
+#  endif
+#  ifdef USE_LOCALE_MEASUREMENT
+#    define LC_MEASUREMENT_INDEX_       PERL_DUMMY_IDENTIFICATION_ + 1
+#    define PERL_DUMMY_MEASUREMENT_     LC_MEASUREMENT_INDEX_
+#  else
+#    define PERL_DUMMY_MEASUREMENT_    PERL_DUMMY_IDENTIFICATION_
+#  endif
+#  ifdef USE_LOCALE_PAPER
+#    define LC_PAPER_INDEX_             PERL_DUMMY_MEASUREMENT_ + 1
+#    define PERL_DUMMY_PAPER_           LC_PAPER_INDEX_
+#  else
+#    define PERL_DUMMY_PAPER_           PERL_DUMMY_MEASUREMENT_
+#  endif
+#  ifdef USE_LOCALE_TELEPHONE
+#    define LC_TELEPHONE_INDEX_         PERL_DUMMY_PAPER_ + 1
+#    define PERL_DUMMY_TELEPHONE_       LC_TELEPHONE_INDEX_
+#  else
+#    define PERL_DUMMY_TELEPHONE_       PERL_DUMMY_PAPER_
+#  endif
+#  ifdef USE_LOCALE_SYNTAX
+#    define LC_SYNTAX_INDEX_            PERL_DUMMY_TELEPHONE_ + 1
+#    define PERL_DUMMY_SYNTAX_          LC_SYNTAX_INDEX_
+#  else
+#    define PERL_DUMMY_SYNTAX_          PERL_DUMMY_TELEPHONE_
+#  endif
+#  ifdef USE_LOCALE_TOD
+#    define LC_TOD_INDEX_               PERL_DUMMY_SYNTAX_ + 1
+#    define PERL_DUMMY_TOD_             LC_TOD_INDEX_
+#  else
+#    define PERL_DUMMY_TOD_             PERL_DUMMY_SYNTAX_
+#  endif
+#  ifdef LC_ALL
+#    define LC_ALL_INDEX_               PERL_DUMMY_TOD_ + 1
+#  endif
 
-#  if defined(USE_THREADS) && ! defined(NO_LOCALE_THREADS)
+/* XXX The next few defines are unfortunately duplicated in makedef.pl, and
+ * changes here MUST also be made there */
+
+#  if defined(USE_ITHREADS) && ! defined(NO_LOCALE_THREADS)
 #    define USE_LOCALE_THREADS
 #  endif
-
-   /* Use POSIX 2008 locales if available, and no alternative exists
-    * ('setlocale()' is the alternative); or is threaded and not forbidden to
-    * use them */
-#  if (       defined(HAS_POSIX_2008_LOCALE)                                \
-       && (    ! defined(HAS_SETLOCALE)                                     \
-           || (     defined(USE_LOCALE_THREADS)                             \
-               && ! defined(NO_POSIX_2008_LOCALE)))                         \
-               && ! defined(NO_THREAD_SAFE_LOCALE))
-#    define USE_POSIX_2008_LOCALE
-#  endif
-
-   /* On threaded builds, use thread-safe locales if they are available and not
-    * forbidden.  Availability is when we are using POSIX 2008 locales, or
-    * Windows for any vintage recent enough to have _MSC_VER defined, or are
-    * using UCRT (principally MINGW in this latter case) */
-#  if defined(USE_LOCALE_THREADS) && ! defined(NO_THREAD_SAFE_LOCALE)
-#    if  defined(USE_POSIX_2008_LOCALE)                                     \
-     || (defined(WIN32) && (defined(_MSC_VER) || (defined(_UCRT))))
+#  if ! defined(HAS_SETLOCALE) && defined(HAS_POSIX_2008_LOCALE)
+#      define USE_POSIX_2008_LOCALE
+#      ifndef USE_THREAD_SAFE_LOCALE
+#        define USE_THREAD_SAFE_LOCALE
+#      endif
+                                   /* If compiled with
+                                    * -DUSE_THREAD_SAFE_LOCALE, will do so even
+                                    * on unthreaded builds */
+#  elif   (defined(USE_LOCALE_THREADS) || defined(USE_THREAD_SAFE_LOCALE))   \
+       && (    defined(HAS_POSIX_2008_LOCALE)                                \
+           || (defined(WIN32) && defined(_MSC_VER)))                         \
+       && ! defined(NO_THREAD_SAFE_LOCALE)
+#    ifndef USE_THREAD_SAFE_LOCALE
 #      define USE_THREAD_SAFE_LOCALE
 #    endif
-
-     /* Temporary during 5.45 development to find any bugs */
-#    if ! defined(USE_THREAD_SAFE_LOCALE) && ! defined(NO_EMULATE_THREAD_SAFE_LOCALES)
-#      define EMULATE_THREAD_SAFE_LOCALES
+#    ifdef HAS_POSIX_2008_LOCALE
+#      define USE_POSIX_2008_LOCALE
 #    endif
 #  endif
 
+/* Allow use of glib's undocumented querylocale() equivalent if asked for, and
+ * appropriate */
 #  ifdef USE_POSIX_2008_LOCALE
-#    if  defined(HAS_GETLOCALENAME_L)                                      \
-     ||  defined(HAS_QUERYLOCALE)                                           \
-              /* Use querylocale if has it, or has the glibc internal       \
-               * undocumented equivalent (if not forbidden). */             \
+#    if  defined(HAS_QUERYLOCALE)                                           \
+              /* Has this internal undocumented item for nl_langinfo() */   \
      || (     defined(_NL_LOCALE_NAME)                                      \
-         && ! defined(NO_USE_NL_LOCALE_NAME)                                \
-              /* nl_langinfo_l almost certainly will exist on systems that  \
-               * have _NL_LOCALE_NAME, so there is nothing lost by          \
-               * requiring it instead of also allowing plain nl_langinfo(). \
-               * And experience indicates that its glibc implementation is  \
-               * thread-safe, eliminating code complications */             \
-         &&   defined(HAS_NL_LANGINFO_L)                                    \
+              /* And asked for */                                           \
+         &&   defined(USE_NL_LOCALE_NAME)                                   \
+              /* We need the below because we will be calling it within a   \
+               * macro, can't have it get messed up by another thread. */   \
+         &&   defined(HAS_THREAD_SAFE_NL_LANGINFO_L)                        \
                /* On systems that accept any locale name, the real          \
                 * underlying locale is often returned by this internal      \
-                * langinfo item, so we can't use it */                      \
+                * item, so we can't use it */                               \
          && ! defined(SETLOCALE_ACCEPTS_ANY_LOCALE_NAME))
 #      define USE_QUERYLOCALE
 #    endif
 #  endif
 
-   /* POSIX 2008 has no means of finding out the current locale without a
-    * querylocale; so must keep track of it ourselves.  And for thread-safe
-    * emulation, we keep track because the system doesn't have per-thread
-    * information */
-#  if (defined(USE_POSIX_2008_LOCALE) && ! defined(USE_QUERYLOCALE))        \
-   ||  defined(EMULATE_THREAD_SAFE_LOCALES)
-#    define USE_PL_CURLOCALES
+/*  Microsoft documentation reads in the change log for VS 2015:
+ *     "The localeconv function declared in locale.h now works correctly when
+ *     per-thread locale is enabled. In previous versions of the library, this
+ *     function would return the lconv data for the global locale, not the
+ *     thread's locale."
+ */
+#  if defined(WIN32) && defined(USE_THREAD_SAFE_LOCALE) && _MSC_VER < 1900
+#  define TS_W32_BROKEN_LOCALECONV
 #  endif
-
-#  if defined(WIN32)
-
-      /* We need to be able to map the current value of what the tTHX context
-       * thinks LC_ALL is so as to inform the Windows libc when switching
-       * contexts. */
-#    if defined(USE_THREAD_SAFE_LOCALE)
-#      define USE_PL_CUR_LC_ALL
-#    endif
-
-     /* Assume MingW without UCRT has the broken localeconv() that Microsoft
-      * fixed in VS 2015 */
-#    if ! defined(_MSC_VER) && ! defined(_UCRT)
-#      define TS_W32_BROKEN_LOCALECONV
-#    endif
-#  endif
-
-   /* POSIX 2008 and Windows with thread-safe locales keep locale information
-    * in libc data.  Therefore we must inform their libc's when the context
-    * switches */
-#  if defined(MULTIPLICITY) && (   defined(USE_POSIX_2008_LOCALE)           \
-                                || (   defined(WIN32)                       \
-                                    && defined(USE_THREAD_SAFE_LOCALE)))
-#    define USE_PERL_SWITCH_LOCALE_CONTEXT
-#  endif
-#endif  /* End of USE_LOCALE */
-
-/* enable PERL_COPY_ON_WRITE by default */
-#if !defined(PERL_COPY_ON_WRITE) && !defined(PERL_NO_COW)
-#  define PERL_COPY_ON_WRITE
-#endif
-
-#ifdef PERL_COPY_ON_WRITE
-#  define PERL_ANY_COW
-#else
-# define PERL_SAWAMPERSAND
-#endif
-
-/* end of makedef.pl logic duplication
- * ------------------------------------------------------------------------- */
-
-#ifdef PERL_CORE
-
-/* These typedefs are used in locale.c only (and documented there), but defined
- * here so that embed.fnc can generate the proper prototypes. */
-
-typedef enum {  /* Is the locale UTF8? */
-    LOCALE_NOT_UTF8,
-    LOCALE_IS_UTF8,
-    LOCALE_UTF8NESS_UNKNOWN
-} locale_utf8ness_t;
-
-typedef struct {
-    const char *name;
-    size_t offset;
-} lconv_offset_t;
-
-typedef enum {
-    INTERNAL_FORMAT,
-    EXTERNAL_FORMAT_FOR_SET,
-    EXTERNAL_FORMAT_FOR_QUERY
-} calc_LC_ALL_format;
-
-typedef enum {
-    WANT_VOID,
-    WANT_TEMP_PV,
-    WANT_PL_setlocale_buf,
-} calc_LC_ALL_return;
-
-typedef enum {
-    no_override,
-    override_if_ignored,
-    check_that_overridden
-} parse_LC_ALL_STRING_action;
-
-typedef enum {
-    invalid,
-    no_array,
-    only_element_0,
-    full_array
-} parse_LC_ALL_string_return;
-
 #endif
 
 #include <setjmp.h>
@@ -1685,33 +1369,6 @@ typedef enum {
 
 /* Use all the "standard" definitions */
 #include <stdlib.h>
-
-/* Define PERL_ATOMIC as a type modifier which, on platforms which support
- * it, makes the type atomic: e.g.
- *
- *     PERL_ATOMIC(int) i = 0;
- *     i += 2; // thread-safe
- *
- * Not ready for production use, so currently only enabled manually rather
- * than via a Configure probe.
- */
-#ifdef PERL_USE_ATOMIC
-#  ifdef __cplusplus
-#    include <atomic>
-#    define PERL_ATOMIC(atype) std::atomic<atype>
-#  else
-#    include <stdatomic.h>
-   /* 2 indicates guaranteed to be lock-free */
-#    if ATOMIC_INT_LOCK_FREE == 2 && ATOMIC_POINTER_LOCK_FREE == 2
-#      define PERL_ATOMIC(atype) _Atomic(atype)
-#    endif
-#  endif
-#endif
-
-#ifndef PERL_ATOMIC
-#  define PERL_ATOMIC(atype) atype
-#endif
-
 
 /* If this causes problems, set i_unistd=undef in the hint file.  */
 #ifdef I_UNISTD
@@ -1745,6 +1402,49 @@ EXTERN_C int syscall(int, ...);
 EXTERN_C int usleep(unsigned int);
 #endif
 
+/* Macros for correct constant construction.  These are in C99 <stdint.h>
+ * (so they will not be available in strict C89 mode), but they are nice, so
+ * let's define them if necessary.
+=for apidoc_section $integer
+=for apidoc    Am|I16|INT16_C|number
+=for apidoc_item |I32|INT32_C|number
+=for apidoc_item |I64|INT64_C|number
+
+Returns a token the C compiler recognizes for the constant C<number> of the
+corresponding integer type on the machine.
+
+If the machine does not have a 64-bit type, C<INT64_C> is undefined.
+Use C<L</INTMAX_C>> to get the largest type available on the platform.
+
+=for apidoc    Am|U16|UINT16_C|number
+=for apidoc_item |U32|UINT32_C|number
+=for apidoc_item |U64|UINT64_C|number
+
+Returns a token the C compiler recognizes for the constant C<number> of the
+corresponding unsigned integer type on the machine.
+
+If the machine does not have a 64-bit type, C<UINT64_C> is undefined.
+Use C<L</UINTMAX_C>> to get the largest type available on the platform.
+
+
+=cut
+*/
+#ifndef UINT16_C
+#  if INTSIZE >= 2
+#    define UINT16_C(x) ((U16_TYPE)x##U)
+#  else
+#    define UINT16_C(x) ((U16_TYPE)x##UL)
+#  endif
+#endif
+
+#ifndef UINT32_C
+#  if INTSIZE >= 4
+#    define UINT32_C(x) ((U32_TYPE)x##U)
+#  else
+#    define UINT32_C(x) ((U32_TYPE)x##UL)
+#  endif
+#endif
+
 #ifdef I_STDINT
     typedef intmax_t  PERL_INTMAX_T;
     typedef uintmax_t PERL_UINTMAX_T;
@@ -1756,6 +1456,43 @@ EXTERN_C int usleep(unsigned int);
  * removing the undef. */
 
 #if defined(QUADKIND)
+#  undef PeRl_INT64_C
+#  undef PeRl_UINT64_C
+/* Prefer the native integer types (int and long) over long long
+ * (which is not C89) and Win32-specific __int64. */
+#  if QUADKIND == QUAD_IS_INT && INTSIZE == 8
+#    define PeRl_INT64_C(c)	(c)
+#    define PeRl_UINT64_C(c)	CAT2(c,U)
+#  endif
+#  if QUADKIND == QUAD_IS_LONG && LONGSIZE == 8
+#    define PeRl_INT64_C(c)	CAT2(c,L)
+#    define PeRl_UINT64_C(c)	CAT2(c,UL)
+#  endif
+#  if QUADKIND == QUAD_IS_LONG_LONG && defined(HAS_LONG_LONG)
+#    define PeRl_INT64_C(c)	CAT2(c,LL)
+#    define PeRl_UINT64_C(c)	CAT2(c,ULL)
+#  endif
+#  if QUADKIND == QUAD_IS___INT64
+#    define PeRl_INT64_C(c)	CAT2(c,I64)
+#    define PeRl_UINT64_C(c)	CAT2(c,UI64)
+#  endif
+#  ifndef PeRl_INT64_C
+#    define PeRl_INT64_C(c)	((I64)(c)) /* last resort */
+#    define PeRl_UINT64_C(c)	((U64TYPE)(c))
+#  endif
+/* In OS X the INT64_C/UINT64_C are defined with LL/ULL, which will
+ * not fly with C89-pedantic gcc, so let's undefine them first so that
+ * we can redefine them with our native integer preferring versions. */
+#  if defined(PERL_DARWIN) && defined(PERL_GCC_PEDANTIC)
+#    undef INT64_C
+#    undef UINT64_C
+#  endif
+#  ifndef INT64_C
+#    define INT64_C(c) PeRl_INT64_C(c)
+#  endif
+#  ifndef UINT64_C
+#    define UINT64_C(c) PeRl_UINT64_C(c)
+#  endif
 
 /*
 =for apidoc_section $integer
@@ -1766,6 +1503,8 @@ long>s, C<INTMAX_C(-1)> would yield
 
  -1LL
 
+See also, for example, C<L</INT32_C>>.
+
 Use L</IV> to declare variables of the maximum usable size on this platform.
 
 =for apidoc Am||UINTMAX_C|number
@@ -1774,6 +1513,8 @@ widest unsigned integer type on the machine.  For example, if the machine has
 C<long>s, C<UINTMAX_C(1)> would yield
 
  1UL
+
+See also, for example, C<L</UINT32_C>>.
 
 Use L</UV> to declare variables of the maximum usable size on this platform.
 
@@ -1855,12 +1596,17 @@ Use L</UV> to declare variables of the maximum usable size on this platform.
 #define PERL_MULTICONCAT_IX_PLAIN_LEN 2 /* non-utf8 constant string length */
 #define PERL_MULTICONCAT_IX_UTF8_PV   3 /* utf8 constant string */
 #define PERL_MULTICONCAT_IX_UTF8_LEN  4 /* utf8 constant string length */
-#define PERL_MULTICONCAT_IX_PADTMP0   5 /* up to 3 pad indexes for PADTMPs */
-#define PERL_MULTICONCAT_IX_PADTMP1   6
-#define PERL_MULTICONCAT_IX_PADTMP2   7
-#define PERL_MULTICONCAT_IX_LENGTHS   8 /* first of nargs+1 const segment lens */
-#define PERL_MULTICONCAT_HEADER_SIZE  8 /* The number of fields of a
+#define PERL_MULTICONCAT_IX_LENGTHS   5 /* first of nargs+1 const segment lens */
+#define PERL_MULTICONCAT_HEADER_SIZE 5 /* The number of fields of a
                                            multiconcat header */
+
+/* We no longer default to creating a new SV for GvSV.
+   Do this before embed.  */
+#ifndef PERL_CREATE_GVSV
+#  ifndef PERL_DONT_CREATE_GVSV
+#    define PERL_DONT_CREATE_GVSV
+#  endif
+#endif
 
 #if !defined(HAS_WAITPID) && !defined(HAS_WAIT4) || defined(HAS_WAITPID_RUNTIME)
 #define PERL_USES_PL_PIDSTATUS
@@ -1871,32 +1617,6 @@ Use L</UV> to declare variables of the maximum usable size on this platform.
 #endif
 
 #define MEM_SIZE Size_t
-
-/* av_extend and analogues enforce a minimum number of array elements.
- * This has been 4 elements (so a minimum key size of 3) for a long
- * time, but the rationale behind this seems to have been lost to the
- * mists of time. */
-#ifndef PERL_ARRAY_NEW_MIN_KEY
-#define PERL_ARRAY_NEW_MIN_KEY 3
-#endif
-
-/* Functions like Perl_sv_grow mandate a minimum string size.
- * This was 10 bytes for a long time, the rationale for which seems lost
- * to the mists of time. However, this does not correlate to what modern
- * malloc implementations will actually return, in particular the fact
- * that chunks are almost certainly some multiple of pointer size. The
- * default has therefore been revised to a more useful approximation.
- * Notes: The following is specifically conservative for 64 bit, since
- * most dlmalloc derivatives seem to serve a 3xPTRSIZE minimum chunk,
- * so the below perhaps should be:
- *     ((PTRSIZE == 4) ? 12 : 24)
- * Configure probes for malloc_good_size, malloc_actual_size etc.
- * could be revised to record the actual minimum chunk size, to which
- * PERL_STRLEN_NEW_MIN could then be set.
- */
-#ifndef PERL_STRLEN_NEW_MIN
-#define PERL_STRLEN_NEW_MIN ((PTRSIZE == 4) ? 12 : 16)
-#endif
 
 /* Round all values passed to malloc up, by default to a multiple of
    sizeof(size_t)
@@ -1913,30 +1633,6 @@ Use L</UV> to declare variables of the maximum usable size on this platform.
 #  define PERL_STRLEN_EXPAND_SHIFT 2
 #endif
 
-/* "expected_size" is a functional stub for building on in the future.
- * The intention is to pass it a number of bytes, prior to using that
- * number in a call to something like malloc() or realloc(), and a best-
- * guess at the size to be allocated will be returned. ("Best-guess"
- * may vary by platform and malloc implementation.)
- * This will be useful to (1) grow strings (or anything else) in a way
- * that results in SvLEN more accurately reflecting the usable space
- * that has been allocated, and (2) we don't try to shrink an
- * allocation that won't actually shrink in practice.
- * Right now, this macro just rounds up a given number to the nearest
- * multiple of PTRSIZE, for a minimum of PERL_STRLEN_NEW_MIN. This is
- * not entirely useless, just not terribly accurate.
- */
-#define expected_size(n) ( ((n) > PERL_STRLEN_NEW_MIN)                                     \
-                            ? (                                                            \
-                                (void)(                                                    \
-                                    (MEM_SIZE)(n) > MEM_SIZE_MAX - (PTRSIZE - 1)           \
-                                        ? (croak_memory_wrap(), 0)                         \
-                                        : 0                                                \
-                                ),                                                         \
-                                ((MEM_SIZE)(n) + (PTRSIZE - 1)) & ~(MEM_SIZE)(PTRSIZE - 1) \
-                            )                                                              \
-                            : PERL_STRLEN_NEW_MIN )
-
 /* This use of offsetof() requires /Zc:offsetof- for VS2017 (and presumably
  * onwards) when building Socket.xs, but we can just use a different definition
  * for STRUCT_OFFSET instead. */
@@ -1947,7 +1643,21 @@ Use L</UV> to declare variables of the maximum usable size on this platform.
 #  define STRUCT_OFFSET(s,m)  offsetof(s,m)
 #endif
 
-#include <string.h>
+/* ptrdiff_t is C11, so undef it under pedantic builds.  (Actually it is
+ * in C89, but apparently there are platforms where it doesn't exist.  See
+ * thread beginning at http://nntp.perl.org/group/perl.perl5.porters/251541.)
+ * */
+#ifdef PERL_GCC_PEDANTIC
+#   undef HAS_PTRDIFF_T
+#endif
+
+#ifdef HAS_PTRDIFF_T
+#  define Ptrdiff_t ptrdiff_t
+#else
+#  define Ptrdiff_t SSize_t
+#endif
+
+#  include <string.h>
 
 /* This comes after <stdlib.h> so we don't try to change the standard
  * library prototypes; we'll use our own in proto.h instead. */
@@ -1980,12 +1690,10 @@ Use L</UV> to declare variables of the maximum usable size on this platform.
                 if (newval) {					\
                   PERL_UNUSED_RESULT(panic_write2("panic: tainting with $ENV{PERL_MALLOC_OPT}\n"));\
                   exit(1); })
-#  define MALLOC_CHECK_TAINT(argc,argv,env)                     \
-    STMT_START {                                                \
-        if (doing_taint(argc,argv,env)) {                       \
-            MallocCfg_ptr[MallocCfg_skip_cfg_env] = 1;          \
-        }                                                       \
-    } STMT_END;
+#  define MALLOC_CHECK_TAINT(argc,argv,env)	STMT_START {	\
+        if (doing_taint(argc,argv,env)) {			\
+                MallocCfg_ptr[MallocCfg_skip_cfg_env] = 1;	\
+    }} STMT_END;
 #else  /* MYMALLOC */
 #  define safemalloc  safesysmalloc
 #  define safecalloc  safesyscalloc
@@ -2156,12 +1864,6 @@ was saved by C<dSAVE_ERRNO> or C<RESTORE_ERRNO>.
 # undef SETERRNO  /* SOCKS might have defined this */
 #endif
 
-#if defined(VMS) || defined(WIN32) || defined(OS2)
-#    define HAS_EXTENDED_OS_ERRNO
-#    define get_extended_os_errno()  Perl_get_extended_os_errno()
-#  else
-#    define get_extended_os_errno()  errno
-#  endif
 #ifdef VMS
 #   define SETERRNO(errcode,vmserrcode) \
         STMT_START {			\
@@ -2259,7 +1961,7 @@ any magic.
     SV ** const svp = &GvSV(PL_errgv);					\
     if (!*svp) {							\
         *svp = newSVpvs("");                                            \
-    } else if (SvREADONLY(*svp) || isGV_with_GP(*svp)) {		\
+    } else if (SvREADONLY(*svp)) {					\
         SvREFCNT_dec_NN(*svp);						\
         *svp = newSVpvs("");						\
     } else {								\
@@ -2556,9 +2258,9 @@ my_snprintf()
  * that should be true only if the snprintf()/vsnprintf() are true
  * to the standard. */
 
-#define PERL_SNPRINTF_CHECK(len, max, api) STMT_START { if ((max) > 0 && (Size_t)len > (max)) croak("panic: %s buffer overflow", STRINGIFY(api)); } STMT_END
+#define PERL_SNPRINTF_CHECK(len, max, api) STMT_START { if ((max) > 0 && (Size_t)len > (max)) Perl_croak_nocontext("panic: %s buffer overflow", STRINGIFY(api)); } STMT_END
 
-#if defined(USE_LOCALE_NUMERIC) || defined(USE_QUADMATH)
+#ifdef USE_QUADMATH
 #  define my_snprintf Perl_my_snprintf
 #  define PERL_MY_SNPRINTF_GUARDED
 #elif defined(HAS_SNPRINTF) && defined(HAS_C99_VARIADIC_MACROS) && !(defined(DEBUGGING) && !defined(PERL_USE_GCC_BRACE_GROUPS)) && !defined(PERL_GCC_PEDANTIC)
@@ -2575,16 +2277,9 @@ my_snprintf()
 
 /* There is no quadmath_vsnprintf, and therefore my_vsnprintf()
  * dies if called under USE_QUADMATH. */
-#if !  defined(USE_LOCALE_NUMERIC)                                  \
- &&    defined(HAS_VSNPRINTF)                                       \
- &&    defined(HAS_C99_VARIADIC_MACROS)                             \
- && ! (defined(DEBUGGING) && ! defined(PERL_USE_GCC_BRACE_GROUPS))  \
- && !  defined(PERL_GCC_PEDANTIC)
+#if defined(HAS_VSNPRINTF) && defined(HAS_C99_VARIADIC_MACROS) && !(defined(DEBUGGING) && !defined(PERL_USE_GCC_BRACE_GROUPS)) && !defined(PERL_GCC_PEDANTIC)
 #  ifdef PERL_USE_GCC_BRACE_GROUPS
-#      define my_vsnprintf(buffer, max, ...)                        \
-            ({ int len = vsnprintf(buffer, max, __VA_ARGS__);       \
-             PERL_SNPRINTF_CHECK(len, max, vsnprintf);              \
-             len; })
+#      define my_vsnprintf(buffer, max, ...) ({ int len = vsnprintf(buffer, max, __VA_ARGS__); PERL_SNPRINTF_CHECK(len, max, vsnprintf); len; })
 #      define PERL_MY_VSNPRINTF_GUARDED
 #  else
 #    define my_vsnprintf(buffer, max, ...) vsnprintf(buffer, max, __VA_ARGS__)
@@ -2710,29 +2405,9 @@ typedef UVTYPE UV;
 
 #define Size_t_MAX (~(Size_t)0)
 #define SSize_t_MAX (SSize_t)(~(Size_t)0 >> 1)
-#define STRLEN_MAX (~(STRLEN)0)
 
-/*
-=for apidoc_section $integer
-=for apidoc   Amn|unsigned|IV_BITS
-=for apidoc_item |unsigned|UV_BITS
-
-These return the number of bits in an IV and UV, respectively.  These values
-vary depending on platform capabilities and Configure options.
-
-=for apidoc   Amn|unsigned|IV_DIG
-=for apidoc_item |unsigned|UV_DIG
-
-These return the number of decimal digits required to represent any possible
-number of their respective types.  These values vary depending on platform
-capabilities and Configure options.
-
-=cut
-*/
-#define IV_BITS (IVSIZE * CHARBITS)
-#define IV_DIG (BIT_DIGITS(IV_BITS))
-#define UV_BITS (UVSIZE * CHARBITS)
-#define UV_DIG (BIT_DIGITS(UV_BITS))
+#define IV_DIG (BIT_DIGITS(IVSIZE * 8))
+#define UV_DIG (BIT_DIGITS(UVSIZE * 8))
 
 #ifndef NO_PERL_PRESERVE_IVUV
 #define PERL_PRESERVE_IVUV	/* We like our integers to stay integers. */
@@ -2770,8 +2445,7 @@ capabilities and Configure options.
 
 /*
 =for apidoc_section $casting
-=for apidoc Cmh|type|NUM2PTR|type|int value
-
+=for apidoc Cyh|type|NUM2PTR|type|int value
 You probably want to be using L<C</INT2PTR>> instead.
 
 =cut
@@ -2799,6 +2473,7 @@ You probably want to be using L<C</INT2PTR>> instead.
 #ifdef USE_LONG_DOUBLE
 #  if LONG_DOUBLESIZE == DOUBLESIZE
 #    define LONG_DOUBLE_EQUALS_DOUBLE
+#    undef USE_LONG_DOUBLE /* Ouch! */
 #  endif
 #endif
 
@@ -2818,7 +2493,22 @@ You probably want to be using L<C</INT2PTR>> instead.
 #  endif
 #endif
 
-typedef NVTYPE NV;
+/* On MS Windows,with 64-bit mingw-w64 compilers, we
+   need to attend to a __float128 alignment issue if
+   USE_QUADMATH is defined. Otherwise we simply:
+   typedef NVTYPE NV
+   32-bit mingw.org compilers might also require
+   aligned(32) - at least that's what I found with my
+   Math::Foat128 module. But this is as yet untested
+   here, so no allowance is being made for mingw.org
+   compilers at this stage. -- sisyphus January 2021
+*/
+#if (defined(USE_LONG_DOUBLE) || defined(USE_QUADMATH)) && defined(__MINGW64__)
+   /* 64-bit build, mingw-w64 compiler only */
+   typedef NVTYPE NV __attribute__ ((aligned(8)));
+#else
+   typedef NVTYPE NV;
+#endif
 
 #ifdef I_IEEEFP
 #   include <ieeefp.h>
@@ -2920,8 +2610,11 @@ extern long double Perl_my_frexpl(long double x, int *e);
 #       endif
 #   endif
 #   ifndef Perl_isnan
-        /* C99 requites that isnan() also support long double */
-#       define Perl_isnan(x) isnan(x)
+#       if defined(HAS_ISNANL) && !(defined(isnan) && defined(HAS_C99))
+#           define Perl_isnan(x) isnanl(x)
+#       elif defined(__sgi) && defined(__c99)  /* XXX Configure test needed */
+#           define Perl_isnan(x) isnan(x)
+#       endif
 #   endif
 #   ifndef Perl_isinf
 #       if defined(HAS_ISINFL) && !(defined(isinf) && defined(HAS_C99))
@@ -2971,7 +2664,7 @@ extern long double Perl_my_frexpl(long double x, int *e);
 #   define Perl_ldexp(x, y) ldexpq(x,y)
 #   define Perl_isinf(x) isinfq(x)
 #   define Perl_isnan(x) isnanq(x)
-#   define Perl_isfinite(x) (!(isnanq(x) || isinfq(x)))
+#   define Perl_isfinite(x) !(isnanq(x) || isinfq(x))
 #   define Perl_fp_class(x) ((x) == 0.0Q ? 0 : isinfq(x) ? 3 : isnanq(x) ? 4 : PERL_ABS(x) < FLT128_MIN ? 2 : 1)
 #   define Perl_fp_class_inf(x)    (Perl_fp_class(x) == 3)
 #   define Perl_fp_class_nan(x)    (Perl_fp_class(x) == 4)
@@ -3298,7 +2991,7 @@ extern long double Perl_my_frexpl(long double x, int *e);
 
 #ifndef Perl_isinf
 #   if defined(Perl_isfinite) && defined(Perl_isnan)
-#       define Perl_isinf(x) (!(Perl_isfinite(x)||Perl_isnan(x)))
+#       define Perl_isinf(x) !(Perl_isfinite(x)||Perl_isnan(x))
 #   endif
 #endif
 
@@ -3315,7 +3008,7 @@ extern long double Perl_my_frexpl(long double x, int *e);
 #    elif defined(HAS_FINITEL)
 #        define Perl_isfinitel(x) finitel(x)
 #    elif defined(HAS_ISINFL) && defined(HAS_ISNANL)
-#        define Perl_isfinitel(x) (!(isinfl(x)||isnanl(x)))
+#        define Perl_isfinitel(x) !(isinfl(x)||isnanl(x))
 #    else
 #        define Perl_isfinitel(x) ((x) * 0 == 0)  /* See Perl_isfinite. */
 #    endif
@@ -3354,7 +3047,10 @@ extern long double Perl_my_frexpl(long double x, int *e);
 #define my_atof2(a,b) my_atof3(a,b,0)
 
 /*
-=for apidoc_defn AmTR|NV|Atof|NN const char * const s
+=for apidoc AmTR|NV|Atof|NN const char * const s
+
+This is a synonym for L</C<my_atof>>.
+
 =cut
 
 */
@@ -3530,7 +3226,6 @@ typedef struct xpvcv XPVCV;
 typedef struct xpvbm XPVBM;
 typedef struct xpvfm XPVFM;
 typedef struct xpvio XPVIO;
-typedef struct xobject XPVOBJ;
 typedef struct mgvtbl MGVTBL;
 typedef union any ANY;
 typedef struct ptr_tbl_ent PTR_TBL_ENT_t;
@@ -3549,14 +3244,23 @@ typedef struct padname PADNAME;
 #  define PERL_OP_PARENT
 #endif
 
+/* enable PERL_COPY_ON_WRITE by default */
+#if !defined(PERL_COPY_ON_WRITE) && !defined(PERL_NO_COW)
+#  define PERL_COPY_ON_WRITE
+#endif
+
+#ifdef PERL_COPY_ON_WRITE
+#  define PERL_ANY_COW
+#else
+# define PERL_SAWAMPERSAND
+#endif
+
 #if defined(PERL_DEBUG_READONLY_OPS) && !defined(USE_ITHREADS)
 # error PERL_DEBUG_READONLY_OPS only works with ithreads
 #endif
 
 #include "handy.h"
-#if defined(PERL_IN_REGCOMP_C) || defined(PERL_IN_REGEXEC_C) || defined(PERL_IN_UTF8_C)
-#  include "charclass_invlists.inc"
-#endif
+#include "charclass_invlists.h"
 
 #if defined(USE_LARGE_FILES) && !defined(NO_64_BIT_RAWIO)
 #   if LSEEKSIZE == 8 && !defined(USE_64_BIT_RAWIO)
@@ -3762,7 +3466,7 @@ typedef struct padname PADNAME;
    and then they have the gall to warn that a value computed is not used. Hence
    cast to void.  */
 #    define PERL_FPU_INIT (void)fpsetmask(0)
-#  elif defined(SIGFPE) && defined(SIG_IGN)
+#  elif defined(SIGFPE) && defined(SIG_IGN) && !defined(PERL_MICRO)
 #    define PERL_FPU_INIT       PL_sigfpe_saved = (Sighandler_t) signal(SIGFPE, SIG_IGN)
 #    define PERL_FPU_PRE_EXEC   { Sigsave_t xfpe; rsignal_save(SIGFPE, PL_sigfpe_saved, &xfpe);
 #    define PERL_FPU_POST_EXEC    rsignal_restore(SIGFPE, &xfpe); }
@@ -3839,8 +3543,6 @@ freeing any remaining Perl interpreters.
 #define PERL_SYS_INIT(argc, argv)	Perl_sys_init(argc, argv)
 #define PERL_SYS_INIT3(argc, argv, env)	Perl_sys_init3(argc, argv, env)
 #define PERL_SYS_TERM()			Perl_sys_term()
-
-#define SHUTDOWN_TERM PL_shutdownhook();
 
 #ifndef PERL_WRITE_MSG_TO_CONSOLE
 #  define PERL_WRITE_MSG_TO_CONSOLE(io, msg, len) PerlIO_write(io, msg, len)
@@ -4010,9 +3712,6 @@ EXTERN_C int perl_tsa_mutex_lock(perl_mutex* mutex)
 EXTERN_C int perl_tsa_mutex_unlock(perl_mutex* mutex)
   PERL_TSA_RELEASE(*mutex)
   PERL_TSA_NO_TSA;
-#elif defined(USE_ITHREADS) && defined(I_PTHREAD)
-EXTERN_C int perl_tsa_mutex_lock(perl_mutex* mutex);
-EXTERN_C int perl_tsa_mutex_unlock(perl_mutex* mutex);
 #endif
 
 #if defined(WIN32)
@@ -4291,15 +3990,9 @@ EXTERN_C int perl_tsa_mutex_unlock(perl_mutex* mutex);
 #define PERL_EXIT_ABORT		0x08  /* Call abort() if Perl_my_exit() or Perl_my_failure_exit() called */
 
 #ifndef PERL_CORE
-/*
-=for apidoc_section $versioning
-=for apidoc ABmn|const char *|PERL_FS_VER_FMT
-Format to use for version numbers in file/directory names
-
-=cut
-
- * XXX move to Configure?
- * This was only ever used for the current version, and that can be done at
+/* format to use for version numbers in file/directory names */
+/* XXX move to Configure? */
+/* This was only ever used for the current version, and that can be done at
    compile time, as PERL_FS_VERSION, so should we just delete it?  */
 #  ifndef PERL_FS_VER_FMT
 #    define PERL_FS_VER_FMT	"%d.%d.%d"
@@ -4334,15 +4027,31 @@ out there, Solaris being the most prominent.
 #endif
 
 #ifndef PERL_WAIT_FOR_CHILDREN
-#  define PERL_WAIT_FOR_CHILDREN	NOOP
+#  if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+void Perl_ios_pseudofork_join_all(pTHX_ PerlInterpreter *);
+void Perl_ios_pseudofork_record_exit_status(I32);
+int Perl_ios_pseudofork_get_exit_status(I32 *);
+int Perl_ios_interpreter_kill(pTHX_ Pid_t, int);
+Pid_t Perl_ios_interpreter_getpid(void);
+Pid_t Perl_ios_interpreter_native_pid(void);
+Pid_t Perl_ios_interpreter_native_ppid(void);
+void Perl_ios_interpreter_set_inherited_pid(Pid_t);
+void Perl_ios_interpreter_clear_inherited_pid(void);
+void Perl_ios_interpreter_set_inherited_parent_pid(Pid_t);
+void Perl_ios_interpreter_clear_inherited_parent_pid(void);
+Pid_t Perl_ios_interpreter_getppid(void);
+int Perl_ios_interpreter_consume_termination(void);
+void Perl_ios_pseudofork_dispatch_parent_events(pTHX);
+#    define PERL_WAIT_FOR_CHILDREN \
+        Perl_ios_pseudofork_join_all(aTHX_ my_perl)
+#  else
+#    define PERL_WAIT_FOR_CHILDREN	NOOP
+#  endif
 #endif
 
 /* the traditional thread-unsafe notion of "current interpreter". */
 #ifndef PERL_SET_INTERP
-#  define PERL_SET_INTERP(i)                                            \
-            STMT_START { PL_curinterp = (PerlInterpreter*)(i);          \
-                         PERL_SET_NON_tTHX_CONTEXT(i);                  \
-            } STMT_END
+#  define PERL_SET_INTERP(i)		(PL_curinterp = (PerlInterpreter*)(i))
 #endif
 
 #ifndef PERL_GET_INTERP
@@ -4384,28 +4093,8 @@ out there, Solaris being the most prominent.
 
 #define SVfARG(p) ((void*)(p))
 
-/* Render an SV as a quoted and escaped string suitable for an error message.
- * Only shows the first PERL_QUOTEDPREFIX_LEN characters, and adds ellipses if the
- * string is too long.
- */
-#ifndef PERL_QUOTEDPREFIX_LEN
-# define PERL_QUOTEDPREFIX_LEN 256
-#endif
-#ifndef SVf_QUOTEDPREFIX
-#  define SVf_QUOTEDPREFIX "5p"
-#endif
-
-/* like %s but runs through the quoted prefix logic */
-#ifndef PVf_QUOTEDPREFIX
-#  define PVf_QUOTEDPREFIX "1p"
-#endif
-
 #ifndef HEKf
 #  define HEKf "2p"
-#endif
-
-#ifndef HEKf_QUOTEDPREFIX
-#  define HEKf_QUOTEDPREFIX "7p"
 #endif
 
 /* Not ideal, but we cannot easily include a number in an already-numeric
@@ -4414,32 +4103,19 @@ out there, Solaris being the most prominent.
 #  define HEKf256 "3p"
 #endif
 
-#ifndef HEKf256_QUOTEDPREFIX
-#  define HEKf256_QUOTEDPREFIX "8p"
-#endif
-
 #define HEKfARG(p) ((void*)(p))
 
 /* Documented in perlguts
  *
- * %4p and %9p are custom formats for handling UTF8 parameters.
- * They only occur when prefixed by specific other formats.
+ * %4p is a custom format
  */
 #ifndef UTF8f
 #  define UTF8f "d%" UVuf "%4p"
-#endif
-#ifndef UTF8f_QUOTEDPREFIX
-#  define UTF8f_QUOTEDPREFIX "d%" UVuf "%9p"
 #endif
 #define UTF8fARG(u,l,p) (int)cBOOL(u), (UV)(l), (void*)(p)
 
 #define PNf UTF8f
 #define PNfARG(pn) (int)1, (UV)PadnameLEN(pn), (void *)PadnamePV(pn)
-
-#define HvNAMEf "6p"
-#define HvNAMEf_QUOTEDPREFIX "10p"
-
-#define HvNAMEfARG(hv) ((void*)(hv))
 
 #ifdef PERL_CORE
 /* not used; but needed for backward compatibility with XS code? - RMB
@@ -4454,14 +4130,6 @@ Obsolete form of C<UVuf>, which you should convert to instead use
 #elif !defined(UVf)
 #  define UVf UVuf
 #endif
-
-/* Use this like:
- *  #define sv1_ PERL_UNIQUE_NAME(sv)
- * and it will expand to something very likely unique to your file, beginning
- * with 'PL_' which means there should be no name collision with the caller.
- * If two 'sv1_' are attempted to be defined, a compiler warning will get
- * raised, so you can change one of them. */
-#define PERL_UNIQUE_NAME(name)  CAT2(PL_, CAT2(name, __LINE__))
 
 #if !defined(DEBUGGING) && !defined(NDEBUG)
 #  define NDEBUG 1
@@ -4505,42 +4173,18 @@ hint to the compiler that this condition is likely to be false.
 /* placeholder */
 #endif
 
-/*
-=for apidoc   Am||STATIC_ASSERT_DECL|const_expr
-=for apidoc_item  STATIC_ASSERT_EXPR
-=for apidoc_item  STATIC_ASSERT_STMT
-
-These are like assert(), but for compile time invariants. That is, their
-argument must be a constant expression that can be verified by the compiler.
-This expression can contain anything that's known to the compiler, e.g. #define
-constants, enums, or sizeof (...). If the expression evaluates to 0,
-compilation fails.
-
-Because they generate no runtime code (i.e.  their use is "free"), they're
-always active, even under non-DEBUGGING builds.
-
-C<STATIC_ASSERT_STMT> expands to a statement and is suitable for use inside a
-function.
-
-C<STATIC_ASSERT_DECL> expands to a declaration and is suitable for use inside a
-function or at file scope (outside of any function).
-
-C<STATIC_ASSERT_EXPR> expands to an expression and is suitable anywhere an
-expression is usable.  It has some limitations compared to the other two when
-used on a platform without L</C<PERL_USE_GCC_BRACE_GROUPS>>.  On those
-platforms it expands to an ASSUME().  When called with a compile-time
-expression, the compiler should optimize out the expression, so that the use of
-this is "free", but constness is not enforced.  On non-DEBUGGING builds, this
-will expand to a no-op, so again it is "free", but no checking is done.
-
-Thus code that uses this macro can be ported to all platforms without needing
-to change, and it will work as well as is possible on that platform.
-Presumably it will get compiled at some point before release on a platform
-where it has parity with the other two forms.
-
-=cut
+/* STATIC_ASSERT_DECL/STATIC_ASSERT_STMT are like assert(), but for compile
+   time invariants. That is, their argument must be a constant expression that
+   can be verified by the compiler. This expression can contain anything that's
+   known to the compiler, e.g. #define constants, enums, or sizeof (...). If
+   the expression evaluates to 0, compilation fails.
+   Because they generate no runtime code (i.e.  their use is "free"), they're
+   always active, even under non-DEBUGGING builds.
+   STATIC_ASSERT_DECL expands to a declaration and is suitable for use at
+   file scope (outside of any function).
+   STATIC_ASSERT_STMT expands to a statement and is suitable for use inside a
+   function.
 */
-
 #if (! defined(__IBMC__) || __IBMC__ >= 1210)                               \
  && ((   defined(static_assert) && (   defined(_ISOC11_SOURCE)              \
                                     || (__STDC_VERSION__ - 0) >= 201101L))  \
@@ -4551,82 +4195,25 @@ where it has parity with the other two forms.
 */
 #  define STATIC_ASSERT_DECL(COND) static_assert(COND, #COND)
 #else
-
-/* This generates a struct with a bit field like so:
- *
- *      struct { unsigned int name#: size; } name#
- *
- * 'name#' is the name followed by the line number this is used on.  The
- * name is 'static_assertion_failed_', so that a typical name would be
- *
- *      static_assertion_failed_123
- *
- * The first name# will show up in the compiler's error message, clueing in the
- * reader as to the problem and where.  The second one makes sure that the
- * struct name is unique to the compilation unit.
- *
- * 'size' is expressed as a ternary: '((cond) ? 1 : -1)'
- *
- * If 'cond' is true the size is 1, which is legal; if false, the size is -1.
- * It is illegal to have a negatively-sized bit field, so the compilation will
- * abort iff 'cond' is false, giving an appropriate error message.
- *
- * The basic struct is used in different ways depending on whether the
- * application is for a declaration (typedef struct), or statement
- * (STMT_START { struct } STMT_END).
- *
- * We use a bit-field instead of an array because gcc accepts
-        typedef char x[n]
-   where n is not a compile-time constant.  We want to enforce constantness.
- */
-    /* Return the struct and element name */
-#  define STATIC_ASSERT_STRUCT_NAME_ PERL_UNIQUE_NAME(static_assertion_failed_)
-
-    /* Return the struct body */
-#  define STATIC_ASSERT_STRUCT_BODY_(COND, NAME)                            \
-                              struct { unsigned NAME : (COND) ? 1 : -1; }
-
-#  define STATIC_ASSERT_DECL(COND)                                          \
-     typedef STATIC_ASSERT_STRUCT_BODY_(COND, STATIC_ASSERT_STRUCT_NAME_)   \
-                    STATIC_ASSERT_STRUCT_NAME_ __attribute__unused__
-
+/* We use a bit-field instead of an array because gcc accepts
+   'typedef char x[n]' where n is not a compile-time constant.
+   We want to enforce constantness.
+*/
+#  define STATIC_ASSERT_2(COND, SUFFIX) \
+    typedef struct { \
+        unsigned int _static_assertion_failed_##SUFFIX : (COND) ? 1 : -1; \
+    } _static_assertion_failed_##SUFFIX PERL_UNUSED_DECL
+#  define STATIC_ASSERT_1(COND, SUFFIX) STATIC_ASSERT_2(COND, SUFFIX)
+#  define STATIC_ASSERT_DECL(COND)    STATIC_ASSERT_1(COND, __LINE__)
 #endif
-
 /* We need this wrapper even in C11 because 'case X: static_assert(...);' is an
    error (static_assert is a declaration, and only statements can have labels).
 */
-#define STATIC_ASSERT_STMT(COND)                                            \
-                        STMT_START { STATIC_ASSERT_DECL(COND); } STMT_END
-
-#ifdef PERL_USE_GCC_BRACE_GROUPS
-#  define STATIC_ASSERT_EXPR(COND) ({ STATIC_ASSERT_DECL(COND); })
-#else
-#  define STATIC_ASSERT_EXPR(COND)  ASSUME(COND)
-#endif
+#define STATIC_ASSERT_STMT(COND)      STMT_START { STATIC_ASSERT_DECL(COND); } STMT_END
 
 #ifndef __has_builtin
 #  define __has_builtin(x) 0 /* not a clang style compiler */
 #endif
-
-/*
-=for apidoc_section $io_formats
-=for apidoc AmnD||STACK_OFFdf
-
-This symbol defines the format string used for printing a stack offset
-as a signed decimal integer.
-
-=cut
-*/
-#ifdef PERL_STACK_OFFSET_SSIZET
-  typedef SSize_t Stack_off_t;
-#  define Stack_off_t_MAX SSize_t_MAX
-#  define STACK_OFFdf "zd"
-#else
-  typedef I32 Stack_off_t;
-#  define Stack_off_t_MAX I32_MAX
-#  define STACK_OFFdf I32df
-#endif
-#define PERL_STACK_OFFSET_DEFINED
 
 /*
 =for apidoc Am||ASSUME|bool expr
@@ -4649,14 +4236,6 @@ intrinsic function, see its documents for more details.
 
 #ifdef DEBUGGING
 #  define ASSUME(x) assert(x)
-#elif __has_builtin(__builtin_assume)
-#  if defined(__clang__) || defined(__clang)
-#    define ASSUME(x)  CLANG_DIAG_IGNORE(-Wassume)      \
-                       __builtin_assume (x)             \
-                       CLANG_DIAG_RESTORE
-#  else
-#    define ASSUME(x)  __builtin_assume(x)
-#  endif
 #elif defined(_MSC_VER)
 #  define ASSUME(x) __assume(x)
 #elif defined(__ARMCC_VERSION) /* untested */
@@ -4720,21 +4299,15 @@ intrinsic function, see its documents for more details.
             cBOOL(PerlLIO_setmode(fileno(fp), mode) != -1)
 #endif
 
-#if defined(__CYGWIN__) || defined(__MVS__)
-
+#ifdef __CYGWIN__
 void init_os_extras(void);
-
-#endif
-#if defined(__MVS__)
-#  ifdef EBCDIC
-#    define __setfdccsid(to_fd,  bits)  0
-#  else
-#    include <zos.h>
-#  endif
 #endif
 
+#ifdef UNION_ANY_DEFINITION
+UNION_ANY_DEFINITION;
+#else
 union any {
-    void*       any_ptr;
+    void*	any_ptr;
     SV*         any_sv;
     SV**        any_svp;
     GV*         any_gv;
@@ -4743,18 +4316,16 @@ union any {
     OP*         any_op;
     char*       any_pv;
     char**      any_pvp;
-    I32         any_i32;
-    U32         any_u32;
-    IV          any_iv;
-    UV          any_uv;
-    long        any_long;
-    bool        any_bool;
-    Size_t      any_size;
-    SSize_t     any_ssize;
-    STRLEN      any_strlen;
-    void        (*any_dptr) (void*);
-    void        (*any_dxptr) (pTHX_ void*);
+    I32		any_i32;
+    U32		any_u32;
+    IV		any_iv;
+    UV		any_uv;
+    long	any_long;
+    bool	any_bool;
+    void	(*any_dptr) (void*);
+    void	(*any_dxptr) (pTHX_ void*);
 };
+#endif
 
 typedef I32 (*filter_t) (pTHX_ int, SV *, int);
 
@@ -4795,18 +4366,11 @@ typedef        struct crypt_data {     /* straight from /usr/include/crypt.h */
 #    define PERL_CALLCONV_NO_RET PERL_CALLCONV
 #endif
 
-/* Some platforms require special handling of functions that don't return, but
- * are declared as having a return value that isn't 'void'.  Use whatever
- * they've set, or if nothing, just use the normal handling. */
-#ifndef PERL_CALLCONV_NON_VOID_NO_RET
-#    define PERL_CALLCONV_NON_VOID_NO_RET(ret_type)  PERL_CALLCONV_NO_RET
-#endif
-
-/* PERL_STATIC_NO_RET is supposed to be equivalent to static on builds that
+/* PERL_STATIC_NO_RET is supposed to be equivalent to STATIC on builds that
    dont have a noreturn as a declaration specifier
 */
 #ifndef PERL_STATIC_NO_RET
-#  define PERL_STATIC_NO_RET static
+#  define PERL_STATIC_NO_RET STATIC
 #endif
 
 /* PERL_STATIC_INLINE_NO_RET is supposed to be equivalent to PERL_STATIC_INLINE
@@ -4834,7 +4398,7 @@ typedef        struct crypt_data {     /* straight from /usr/include/crypt.h */
 #define FAKE_BIT_BUCKET
 #endif
 
-/* [perl #22371] Algorithmic Complexity Attack on Perl 5.6.1, 5.8.0.
+/* [perl #22371] Algorimic Complexity Attack on Perl 5.6.1, 5.8.0.
  * Note that the USE_HASH_SEED and similar defines are *NOT* defined by
  * Configure, despite their names being similar to other defines like
  * USE_ITHREADS.  Configure in fact knows nothing about the randomised
@@ -4846,8 +4410,6 @@ typedef        struct crypt_data {     /* straight from /usr/include/crypt.h */
 
 #include "perly.h"
 
-/* opaque struct type used to communicate between xop_dump and opdump_printf */
-struct Perl_OpDumpContext;
 
 /* macros to define bit-fields in structs. */
 #ifndef PERL_BITFIELD8
@@ -4873,7 +4435,8 @@ struct Perl_OpDumpContext;
 #endif
 
 #include "sv.h"
-#include "perl_util.h"
+#include "regexp.h"
+#include "util.h"
 #include "form.h"
 #include "gv.h"
 #include "pad.h"
@@ -4882,30 +4445,27 @@ struct Perl_OpDumpContext;
 #include "op.h"
 #include "hv.h"
 #include "cop.h"
-#include "regexp.h"
 #include "av.h"
 #include "mg.h"
 #include "scope.h"
 #include "warnings.h"
 #include "utf8.h"
 
-/* Trie transitions use encoded octets rather than codepoints. */
-#define PERL_REGEX_OCTET_TRIE 1
-
 /* these would be in doio.h if there was such a file */
 #define my_stat()  my_stat_flags(SV_GMAGIC)
 #define my_lstat() my_lstat_flags(SV_GMAGIC)
 
 /* defined in sv.c, but also used in [ach]v.c */
-#undef XPV_HEAD_
-#undef XPVMG_HEAD_
-#undef XPVCV_COMMON_
+#undef _XPV_HEAD
+#undef _XPVMG_HEAD
+#undef _XPVCV_COMMON
 
 #include "parser.h"
 
 typedef struct magic_state MGS;	/* struct magic_state defined in mg.c */
 
-#if defined(PERL_IN_REGEX_ENGINE) || defined(PERL_EXT_RE_BUILD)
+#if defined(PERL_IN_REGCOMP_C) || defined(PERL_IN_REGEXEC_C) \
+ || defined(PERL_EXT_RE_BUILD)
 
 /* These have to be predeclared, as they are used in proto.h which is #included
  * before their definitions in regcomp.h. */
@@ -4920,8 +4480,7 @@ typedef struct regnode_charclass_posixl regnode_charclass_posixl;
 
 typedef struct regnode_ssc regnode_ssc;
 typedef struct RExC_state_t RExC_state_t;
-struct reg_trie_data_;
-typedef struct scan_data_t scan_data_t;
+struct _reg_trie_data;
 
 #endif
 
@@ -4974,15 +4533,13 @@ struct ptr_tbl {
    htonl etc they will clash with the declarations in the Win32 headers.  */
 
 PERL_STATIC_INLINE U32
-my_swap32(const U32 x)
-{
+my_swap32(const U32 x) {
     return ((x & 0xFF) << 24) | ((x >> 24) & 0xFF)
         | ((x & 0x0000FF00) << 8) | ((x & 0x00FF0000) >> 8);
 }
 
 PERL_STATIC_INLINE U16
-my_swap16(const U16 x)
-{
+my_swap16(const U16 x) {
     return ((x & 0xFF) << 8) | ((x >> 8) & 0xFF);
 }
 
@@ -5104,11 +4661,6 @@ The largest signed integer that fits in an IV on this platform.
 The negative signed integer furthest away from 0 that fits in an IV on this
 platform.
 
-It is easy to get undefined C behavior with this value.  The macros (currently
-only available for internal use) L<perlintern/C<NEGATE_2UV>>,
-L<perlintern/C<ABS_IV_MIN>>, and L<perlintern/C<NEGATE_2IV>> avoid
-undefined behavior when finding the opposite signed equivalent value.
-
 =for apidoc Amn|UV|UV_MAX
 The largest unsigned integer that fits in a UV on this platform.
 
@@ -5191,8 +4743,7 @@ Gid_t getegid (void);
 #define DEBUG_L_FLAG		0x04000000 /*67108864*/
 #define DEBUG_i_FLAG		0x08000000 /*134217728*/
 #define DEBUG_y_FLAG		0x10000000 /*268435456*/
-#define DEBUG_K_FLAG		0x20000000 /*536870912*/
-#define DEBUG_MASK		0x2EFFEFFF /* mask of all the standard flags */
+#define DEBUG_MASK		0x1FFFEFFF /* mask of all the standard flags */
 
 #define DEBUG_DB_RECURSE_FLAG	0x40000000
 #define DEBUG_TOP_FLAG		0x80000000 /* -D was given --> PL_debug |= FLAG */
@@ -5227,7 +4778,6 @@ Gid_t getegid (void);
 #  define DEBUG_A_TEST_ UNLIKELY(PL_debug & DEBUG_A_FLAG)
 #  define DEBUG_q_TEST_ UNLIKELY(PL_debug & DEBUG_q_FLAG)
 #  define DEBUG_M_TEST_ UNLIKELY(PL_debug & DEBUG_M_FLAG)
-#  define DEBUG_K_TEST_ UNLIKELY(PL_debug & DEBUG_K_FLAG)
 #  define DEBUG_B_TEST_ UNLIKELY(PL_debug & DEBUG_B_FLAG)
 
 /* Locale initialization comes earlier than PL_debug gets set,
@@ -5245,7 +4795,6 @@ Gid_t getegid (void);
 #  define DEBUG_y_TEST_ UNLIKELY(PL_debug & DEBUG_y_FLAG)
 #  define DEBUG_Xv_TEST_ DEBUG_BOTH_FLAGS_TEST_(DEBUG_X_FLAG, DEBUG_v_FLAG)
 #  define DEBUG_Uv_TEST_ DEBUG_BOTH_FLAGS_TEST_(DEBUG_U_FLAG, DEBUG_v_FLAG)
-#  define DEBUG_Kv_TEST_ DEBUG_BOTH_FLAGS_TEST_(DEBUG_K_FLAG, DEBUG_v_FLAG)
 #  define DEBUG_Pv_TEST_ DEBUG_BOTH_FLAGS_TEST_(DEBUG_P_FLAG, DEBUG_v_FLAG)
 #  define DEBUG_yv_TEST_ DEBUG_BOTH_FLAGS_TEST_(DEBUG_y_FLAG, DEBUG_v_FLAG)
 
@@ -5276,7 +4825,6 @@ Gid_t getegid (void);
 #  define DEBUG_A_TEST DEBUG_A_TEST_
 #  define DEBUG_q_TEST DEBUG_q_TEST_
 #  define DEBUG_M_TEST DEBUG_M_TEST_
-#  define DEBUG_K_TEST DEBUG_K_TEST_
 #  define DEBUG_B_TEST DEBUG_B_TEST_
 #  define DEBUG_L_TEST DEBUG_L_TEST_
 #  define DEBUG_i_TEST DEBUG_i_TEST_
@@ -5285,7 +4833,6 @@ Gid_t getegid (void);
 #  define DEBUG_Uv_TEST DEBUG_Uv_TEST_
 #  define DEBUG_Pv_TEST DEBUG_Pv_TEST_
 #  define DEBUG_Lv_TEST DEBUG_Lv_TEST_
-#  define DEBUG_Kv_TEST DEBUG_Kv_TEST_
 #  define DEBUG_yv_TEST DEBUG_yv_TEST_
 
 #  define PERL_DEB(a)                  a
@@ -5323,15 +4870,15 @@ Gid_t getegid (void);
  * #define DEBUG_POST_STMTS  RESTORE_ERRNO;
  *
  * Other potential things include displaying timestamps, location information,
- * which thread, etc.  Here's an example with both errno and location info:
+ * which thread, etc.  Heres an example with both errno and location info:
  *
  * #define DEBUG_PRE_STMTS   dSAVE_ERRNO;  \
  *              PerlIO_printf(Perl_debug_log, "%s:%d: ", __FILE__, __LINE__);
  * #define DEBUG_POST  RESTORE_ERRNO;
  *
- * All DEBUG statements in the compiled scope will have these extra statements
- * compiled in; they will be executed only for the DEBUG statements whose flags
- * are turned on.
+ * All DEBUG statements in the compiled scope will be have these extra
+ * statements compiled in; they will be executed only for the DEBUG statements
+ * whose flags are turned on.
  */
 #ifndef DEBUG_PRE_STMTS
 #  define DEBUG_PRE_STMTS
@@ -5342,9 +4889,9 @@ Gid_t getegid (void);
 
 #  define DEBUG__(t, a)                                                 \
         STMT_START {                                                    \
-            if (t) {                                                    \
+            if (t) STMT_START {                                         \
                 DEBUG_PRE_STMTS a; DEBUG_POST_STMTS                     \
-            }                                                           \
+            } STMT_END;                                                 \
         } STMT_END
 
 #  define DEBUG_f(a) DEBUG__(DEBUG_f_TEST, a)
@@ -5367,7 +4914,6 @@ Gid_t getegid (void);
 #  define DEBUG_Uv(a) DEBUG__(DEBUG_Uv_TEST, a)
 #  define DEBUG_Pv(a) DEBUG__(DEBUG_Pv_TEST, a)
 #  define DEBUG_Lv(a) DEBUG__(DEBUG_Lv_TEST, a)
-#  define DEBUG_Kv(a) DEBUG__(DEBUG_Kv_TEST, a)
 #  define DEBUG_yv(a) DEBUG__(DEBUG_yv_TEST, a)
 
 #  define DEBUG_S(a) DEBUG__(DEBUG_S_TEST, a)
@@ -5378,11 +4924,6 @@ Gid_t getegid (void);
 #  define DEBUG_A(a) DEBUG__(DEBUG_A_TEST, a)
 #  define DEBUG_q(a) DEBUG__(DEBUG_q_TEST, a)
 #  define DEBUG_M(a) DEBUG__(DEBUG_M_TEST, a)
-#  ifdef PERL_DEBUG_MUTEXES
-#    define DEBUG_K(a) UNLESS_PERL_MEM_LOG(DEBUG__(DEBUG_K_TEST, a))
-#  else
-#    define DEBUG_K(a)
-#  endif
 #  define DEBUG_B(a) DEBUG__(DEBUG_B_TEST, a)
 #  define DEBUG_L(a) DEBUG__(DEBUG_L_TEST, a)
 #  define DEBUG_i(a) DEBUG__(DEBUG_i_TEST, a)
@@ -5415,7 +4956,6 @@ Gid_t getegid (void);
 #  define DEBUG_A_TEST (0)
 #  define DEBUG_q_TEST (0)
 #  define DEBUG_M_TEST (0)
-#  define DEBUG_K_TEST (0)
 #  define DEBUG_B_TEST (0)
 #  define DEBUG_L_TEST (0)
 #  define DEBUG_i_TEST (0)
@@ -5424,7 +4964,6 @@ Gid_t getegid (void);
 #  define DEBUG_Uv_TEST (0)
 #  define DEBUG_Pv_TEST (0)
 #  define DEBUG_Lv_TEST (0)
-#  define DEBUG_Kv_TEST (0)
 #  define DEBUG_yv_TEST (0)
 
 #  define PERL_DEB(a)
@@ -5453,7 +4992,6 @@ Gid_t getegid (void);
 #  define DEBUG_A(a)
 #  define DEBUG_q(a)
 #  define DEBUG_M(a)
-#  define DEBUG_K(a)
 #  define DEBUG_B(a)
 #  define DEBUG_L(a)
 #  define DEBUG_i(a)
@@ -5462,89 +5000,35 @@ Gid_t getegid (void);
 #  define DEBUG_Uv(a)
 #  define DEBUG_Pv(a)
 #  define DEBUG_Lv(a)
-#  define DEBUG_Kv(a)
 #  define DEBUG_yv(a)
 #endif /* DEBUGGING */
 
-#define PERL_K_PREFIXf(name)                                                \
-                "%s: %" LINE_Tf ": Thread 0x%p: Mutex '" name "' (0x%p): "
-#define PERL_K_PREFIXa(mutex)                                               \
-                         __FILE__, (line_t) __LINE__, aTHX, mutex
-#define PERL_K_SUFFIXf                                                      \
-        " %s%zd threads have read locks on it, xcounter=%d, rcounter=%d\n"
-/* Adds a '?' if the readers_count is not completely reliable, i.e., there
- * could be a race */
-#define PERL_K_SUFFIXa(locked, m, x, r)                                     \
-                            ((locked) ? "" : "?"), (m)->readers_count, x, r
 
 #define DEBUG_SCOPE(where) \
     DEBUG_l( \
-    deb("%s scope %ld (savestack=%ld) at %s:%" LINE_Tf "\n",    \
-        where, (long)PL_scopestack_ix, (long)PL_savestack_ix,   \
-        __FILE__, (line_t) __LINE__));
-/*
-=for apidoc_section $directives
-=for apidoc    ABTmp|void|assert_|bool expr
-=for apidoc_item BTm|    |__ASSERT_
-
-These are synonymous, used to wrap the libc C<assert()> call in comma
-expressions in macro expansions, but you probably don't want to use them nor
-plain C<assert>; read on.
-
-In DEBUGGING builds, each expands to an assert of its argument, followed by
-a comma.  (That is what the trailing underscore signifies.)
-
-In non-DEBUGGING builds, each expands to nothing.
-
-They thus can be used to string together a bunch of asserts in a comma
-expression that is syntactically valid in either type of build.
-
-NOTE, however, use of these (and plain C<assert()>) is discouraged in a macro.
-This is because their usual use is to validate some of the arguments to that
-macro.  That will likely lead to the evaluation of those arguments more than
-once during the macro expansion.  If such an argument is an expression with
-side effects, the behavior of the macro will differ between DEBUGGING and
-non-DEBUGGING builds.
-
-And, they are necessary only on platforms where the libc C<assert()> expands to
-nothing when not in a DEBUGGING build.  There should be no such platforms now
-in existence, as the C89 standard forbids that, and Perl requires at least C99.
-So, you can just use plain C<assert>, and say  S<C<assert(...), assert(...),>>
-and everything will compile (and will work if none of the arguments to the
-asserts is an expression with side effects).
-
-These macros are retained for backward compatibility.
-
-Do NOT use C<__ASSERT_>.  A name with two leading underscores followed by a
-capital letter is reserved for the use of the compiler and libc in some
-contexts in C, and in all contexts in C++.
-
-=cut
-*/
+    Perl_deb(aTHX_ "%s scope %ld (savestack=%ld) at %s:%d\n",	\
+                    where, (long)PL_scopestack_ix, (long)PL_savestack_ix, \
+                    __FILE__, __LINE__));
 
 /* Keep the old croak based assert for those who want it, and as a fallback if
    the platform is so heretically non-ANSI that it can't assert.  */
 
-#ifndef assert
-#  define assert(what)  Perl_assert(what)
-#endif
+#define Perl_assert(what)	PERL_DEB2( 				\
+        ((what) ? ((void) 0) :						\
+            (Perl_croak_nocontext("Assertion %s failed: file \"" __FILE__ \
+                        "\", line %d", STRINGIFY(what), __LINE__),	\
+             (void) 0)), ((void)0))
 
-#if   defined DEBUGGING                     \
- && ! defined(__COVERITY__)                 \
- && ! defined(PERL_SMALL_MACRO_BUFFER)
-#  define Perl_assert(what)                                                 \
-        ((what)                                                             \
-         ? ((void) 0)                                                       \
-         : (croak("Assertion %s failed: file \"" __FILE__ "\", line %"      \
-                  LINE_Tf, STRINGIFY(what), (line_t) __LINE__),             \
-            (void) 0))
-#  define Perl_assert_(what)    assert(what),
-#else
-#  define Perl_assert(what)  ((void) 0)
-#  define Perl_assert_(what)
+/* assert() gets defined if DEBUGGING.
+ * If no DEBUGGING, the <assert.h> has not been included. */
+#ifndef assert
+#  define assert(what)	Perl_assert(what)
 #endif
-#define assert_(what)         Perl_assert_(what)
-#define __ASSERT_(statement)  Perl_assert_(statement)
+#ifdef DEBUGGING
+#  define assert_(what)	assert(what),
+#else
+#  define assert_(what)
+#endif
 
 struct ufuncs {
     I32 (*uf_val)(pTHX_ IV, SV*);
@@ -5636,7 +5120,7 @@ typedef Sighandler_t Sigsave_t;
 #define SCAN_TR 1
 #define SCAN_REPL 2
 
-#if defined DEBUGGING || defined PERL_USE_HWM
+#ifdef DEBUGGING
 # ifndef register
 #  define register
 # endif
@@ -5647,7 +5131,7 @@ typedef Sighandler_t Sigsave_t;
 
 #if defined(USE_PERLIO)
 EXTERN_C void PerlIO_teardown(void);
-# ifdef USE_THREADS
+# ifdef USE_ITHREADS
 #  define PERLIO_INIT MUTEX_INIT(&PL_perlio_mutex)
 #  define PERLIO_TERM 				\
         STMT_START {				\
@@ -5774,9 +5258,8 @@ typedef int  (*thrhook_proc_t) (pTHX);
 typedef OP* (*PPADDR_t[]) (pTHX);
 typedef bool (*destroyable_proc_t) (pTHX_ SV *sv);
 typedef void (*despatch_signals_proc_t) (pTHX);
-typedef void (*shutdown_proc_t)();
 
-#if defined(__DYNAMIC__) && defined(PERL_DARWIN) && defined(PERL_CORE)
+#if defined(__DYNAMIC__) && defined(PERL_DARWIN) && defined(PERL_CORE) && !PERL_IOS
 #  include <crt_externs.h>	/* for the env array */
 #  define environ (*_NSGetEnviron())
 #elif defined(USE_ENVIRON_ARRAY) && !defined(environ)
@@ -5795,9 +5278,6 @@ EXTERN_C char **environ;  /* environment variables supplied via exec */
 #define PERL_API_VERSION_STRING	STRINGIFY(PERL_API_REVISION) "." \
                                 STRINGIFY(PERL_API_VERSION) "." \
                                 STRINGIFY(PERL_API_SUBVERSION)
-#if PERL_VERSION_GE(5,45,9)
-#  error Revert the commit that created this line
-#endif
 
 START_EXTERN_C
 
@@ -5829,6 +5309,8 @@ EXTCONST char PL_no_helem_sv[]
   INIT("Modification of non-creatable hash value attempted, subscript \"%" SVf "\"");
 EXTCONST char PL_no_modify[]
   INIT("Modification of a read-only value attempted");
+EXTCONST char PL_no_mem[sizeof("Out of memory!\n")]
+  INIT("Out of memory!\n");
 EXTCONST char PL_no_security[]
   INIT("Insecure dependency in %s%s");
 EXTCONST char PL_no_sock_func[]
@@ -5855,7 +5337,7 @@ EXTCONST char PL_Zero[]
 
 /*
 =for apidoc_section $numeric
-=for apidoc A@T|const char *|PL_hexdigit|U8 value
+=for apidoc AmTuU|const char *|PL_hexdigit|U8 value
 
 This array, indexed by an integer, converts that value into the character that
 represents it.  For example, if the input is 8, the return will be a string
@@ -5864,16 +5346,16 @@ string.  All you are interested in is the first character of that string.  To
 get uppercase letters (for the values 10..15), add 16 to the index.  Hence,
 C<PL_hexdigit[11]> is C<'b'>, and C<PL_hexdigit[11+16]> is C<'B'>.  Adding 16
 to an index whose representation is '0'..'9' yields the same as not adding 16.
-Indices outside the range 0..31 result in (bad) undefined behavior.
+Indices outside the range 0..31 result in (bad) undedefined behavior.
 
 =cut
 */
 EXTCONST char PL_hexdigit[]
   INIT("0123456789abcdef0123456789ABCDEF");
 
-EXT char PL_WARN_ALL
+EXTCONST STRLEN PL_WARN_ALL
   INIT(0);
-EXT char PL_WARN_NONE
+EXTCONST STRLEN PL_WARN_NONE
   INIT(0);
 
 /* This is constant on most architectures, a global on OS/2 */
@@ -5910,29 +5392,39 @@ EXTCONST char PL_isa_DOES[]
 
 #ifdef DOINIT
 EXTCONST char PL_uudmap[256] =
-#  include "uudmap.h"
+#  ifdef PERL_MICRO
+#    include "uuudmap.h"
+#  else
+#    include "uudmap.h"
+#  endif
 ;
 EXTCONST char PL_bitcount[256] =
-#  include "bitcount.h"
+#  ifdef PERL_MICRO
+#    include "ubitcount.h"
+#else
+#    include "bitcount.h"
+#  endif
 ;
+EXTCONST char* const PL_sig_name[] = { SIG_NAME };
+EXTCONST int         PL_sig_num[]  = { SIG_NUM };
 #else
 EXTCONST char PL_uudmap[256];
 EXTCONST char PL_bitcount[256];
+EXTCONST char* const PL_sig_name[];
+EXTCONST int         PL_sig_num[];
 #endif
-
-EXTCONST char* const PL_sig_name[]  INIT( { SIG_NAME } );
-EXTCONST int         PL_sig_num[]   INIT( { SIG_NUM } );
 
 /* fast conversion and case folding tables.  The folding tables complement the
  * fold, so that 'a' maps to 'A' and 'A' maps to 'a', ignoring more complicated
  * folds such as outside the range or to multiple characters. */
 
-#ifndef EBCDIC
+#ifdef DOINIT
+#  ifndef EBCDIC
 
 /* The EBCDIC fold table depends on the code page, and hence is found in
  * ebcdic_tables.h */
 
-EXTCONST  unsigned char PL_fold[]  INIT({
+EXTCONST  unsigned char PL_fold[] = {
         0,	1,	2,	3,	4,	5,	6,	7,
         8,	9,	10,	11,	12,	13,	14,	15,
         16,	17,	18,	19,	20,	21,	22,	23,
@@ -5965,11 +5457,11 @@ EXTCONST  unsigned char PL_fold[]  INIT({
         232,	233,	234,	235,	236,	237,	238,	239,
         240,	241,	242,	243,	244,	245,	246,	247,
         248,	249,	250,	251,	252,	253,	254,	255
-});
+};
 
-EXTCONST  unsigned char PL_fold_latin1[]  INIT ({
+EXTCONST  unsigned char PL_fold_latin1[] = {
     /* Full latin1 complement folding, except for three problematic code points:
-     *	Micro sign (181 = 0xB5) and y with diaeresis (255 = 0xFF) have their
+     *	Micro sign (181 = 0xB5) and y with diearesis (255 = 0xFF) have their
      *	fold complements outside the Latin1 range, so can't match something
      *	that isn't in utf8.
      *	German lower case sharp s (223 = 0xDF) folds to two characters, 'ss',
@@ -6009,11 +5501,11 @@ EXTCONST  unsigned char PL_fold_latin1[]  INIT ({
         240-32,	241-32,	242-32,	243-32,	244-32,	245-32,	246-32,	247,
         248-32,	249-32,	250-32,	251-32,	252-32,	253-32,	254-32,
         255 /* y with diaeresis */
-});
+};
 
 /* If these tables are accessed through ebcdic, the access will be converted to
  * latin1 first */
-EXTCONST  unsigned char PL_latin1_lc[]  INIT({  /* lowercasing */
+EXTCONST  unsigned char PL_latin1_lc[] = {  /* lowercasing */
         0,	1,	2,	3,	4,	5,	6,	7,
         8,	9,	10,	11,	12,	13,	14,	15,
         16,	17,	18,	19,	20,	21,	22,	23,
@@ -6046,9 +5538,7 @@ EXTCONST  unsigned char PL_latin1_lc[]  INIT({  /* lowercasing */
         232,	233,	234,	235,	236,	237,	238,	239,
         240,	241,	242,	243,	244,	245,	246,	247,
         248,	249,	250,	251,	252,	253,	254,	255
-});
-
-#  ifdef DOINIT
+};
 
 /* upper and title case of latin1 characters, modified so that the three tricky
  * ones are mapped to 255 (which is one of the three) */
@@ -6093,31 +5583,39 @@ EXTCONST  unsigned char PL_mod_latin1_uc[] = {
         240-32,	241-32,	242-32,	243-32,	244-32,	245-32,	246-32,	247,
         248-32,	249-32,	250-32,	251-32,	252-32,	253-32,	254-32,	255
 };
-#  else	/* ! DOINIT */
+#  endif  /* !EBCDIC, but still in DOINIT */
+#else	/* ! DOINIT */
+#  ifndef EBCDIC
+EXTCONST unsigned char PL_fold[];
+EXTCONST unsigned char PL_fold_latin1[];
 EXTCONST unsigned char PL_mod_latin1_uc[];
-#  endif
-#endif /* ! EBCDIC */
+EXTCONST unsigned char PL_latin1_lc[];
+#   endif
+#endif
 
 /* Although only used for debugging, these constants must be available in
  * non-debugging builds too, since they're used in ext/re/re_exec.c,
  * which has DEBUGGING enabled always */
-EXTCONST char* const PL_block_type[]  INIT({
-                                                "NULL",
-                                                "WHEN",
-                                                "BLOCK",
-                                                "GIVEN",
-                                                "LOOP_ARY",
-                                                "LOOP_LAZYSV",
-                                                "LOOP_LAZYIV",
-                                                "LOOP_LIST",
-                                                "LOOP_PLAIN",
-                                                "SUB",
-                                                "FORMAT",
-                                                "EVAL",
-                                                "SUBST",
-                                                "DEFER"
-                                          }
-                                         );
+#ifdef DOINIT
+EXTCONST char* const PL_block_type[] = {
+        "NULL",
+        "WHEN",
+        "BLOCK",
+        "GIVEN",
+        "LOOP_ARY",
+        "LOOP_LAZYSV",
+        "LOOP_LAZYIV",
+        "LOOP_LIST",
+        "LOOP_PLAIN",
+        "SUB",
+        "FORMAT",
+        "EVAL",
+        "SUBST",
+        "DEFER"
+};
+#else
+EXTCONST char* PL_block_type[];
+#endif
 
 /* These are all the compile time options that affect binary compatibility.
    Other compile time options that are binary compatible are in perl.c
@@ -6144,9 +5642,6 @@ EXTCONST char PL_bincompat_options[] =
 #  ifdef MYMALLOC
                              " MYMALLOC"
 #  endif
-#  ifdef NO_HASH_SEED
-                             " NO_HASH_SEED"
-#  endif
 #  ifdef PERLIO_LAYERS
                              " PERLIO_LAYERS"
 #  endif
@@ -6156,18 +5651,11 @@ EXTCONST char PL_bincompat_options[] =
 #  ifdef PERL_DEBUG_READONLY_OPS
                              " PERL_DEBUG_READONLY_OPS"
 #  endif
-#  ifdef PERL_HASH_FUNC_DEFINE
-/* note that this is different from the others, PERL_HASH_FUNC_DEFINE
- * is a string which says which define was defined. */
-                             " " PERL_HASH_FUNC_DEFINE
-#  endif
-#  ifdef PERL_HASH_USE_SBOX32
-                             " PERL_HASH_USE_SBOX32"
-#  else
-                             " PERL_HASH_NO_SBOX32"
-#  endif
 #  ifdef PERL_IMPLICIT_SYS
                              " PERL_IMPLICIT_SYS"
+#  endif
+#  ifdef PERL_MICRO
+                             " PERL_MICRO"
 #  endif
 #  ifdef PERL_POISON
                              " PERL_POISON"
@@ -6220,13 +5708,16 @@ EXTCONST char PL_bincompat_options[] =
 #  ifdef USE_SOCKS
                              " USE_SOCKS"
 #  endif
+#  ifdef VMS_DO_SOCKETS
+                             " VMS_DO_SOCKETS"
+#  endif
 #  ifdef VMS_SHORTEN_LONG_SYMBOLS
                              " VMS_SHORTEN_LONG_SYMBOLS"
 #  endif
 #  ifdef VMS_WE_ARE_CASE_SENSITIVE
                              " VMS_SYMBOL_CASE_AS_IS"
 #  endif
-    ""; /* keep this on a line by itself, WITH the empty string */
+  "";
 #else
 EXTCONST char PL_bincompat_options[];
 #endif
@@ -6249,16 +5740,19 @@ enum perl_phase {
     PERL_PHASE_DESTRUCT		= 6
 };
 
-EXTCONST char *const PL_phase_names[]  INIT( {
-                                                "CONSTRUCT",
-                                                "START",
-                                                "CHECK",
-                                                "INIT",
-                                                "RUN",
-                                                "END",
-                                                "DESTRUCT"
-                                             }
-                                           );
+#ifdef DOINIT
+EXTCONST char *const PL_phase_names[] = {
+    "CONSTRUCT",
+    "START",
+    "CHECK",
+    "INIT",
+    "RUN",
+    "END",
+    "DESTRUCT"
+};
+#else
+EXTCONST char *const PL_phase_names[];
+#endif
 
 /*
 =for apidoc_section $utility
@@ -6279,21 +5773,9 @@ interpreter phase you might do:
 #define phase_name(phase) (PL_phase_names[phase])
 
 #ifndef PERL_CORE
-/*
-=for apidoc_section $globals
-=for apidoc ABm|bool|PL_dirty
-Do not use this macro. It only exists for extensions that rely on PL_dirty
-instead of using the newer PL_phase, which provides everything PL_dirty
-provided, and more.
-
-=for apidoc ABmn|STRLEN|PL_amagic_generation
-Now a synonym for C<L</PL_na>>.
-
-=for apidoc ABmn|SV*|PL_encoding
-Now returns a Null SV pointer.
-
-=cut
-*/
+/* Do not use this macro. It only exists for extensions that rely on PL_dirty
+ * instead of using the newer PL_phase, which provides everything PL_dirty
+ * provided, and more. */
 #  define PL_dirty cBOOL(PL_phase == PERL_PHASE_DESTRUCT)
 
 #  define PL_amagic_generation PL_na
@@ -6343,13 +5825,18 @@ typedef enum {
    special and there is no need for HINT_PRIVATE_MASK for COPs.
 
     NOTE: The typical module using these has the bit value hard-coded, so don't
-    blindly change the values of these. */
+    blindly change the values of these.
 
+   If we run out of bits, the 2 locale ones could be combined.  The PARTIAL one
+   is for "use locale 'FOO'" which excludes some categories.  It requires going
+   to %^H to find out which are in and which are out.  This could be extended
+   for the normal case of a plain HINT_LOCALE, so that %^H would be used for
+   any locale form. */
 #define HINT_INTEGER		0x00000001 /* integer pragma */
 #define HINT_STRICT_REFS	0x00000002 /* strict pragma */
 #define HINT_LOCALE		0x00000004 /* locale pragma */
 #define HINT_BYTES		0x00000008 /* bytes pragma */
-#define HINT_ASCII_ENCODING     0x00000010 /* source::encoding */
+#define HINT_LOCALE_PARTIAL	0x00000010 /* locale, but a subset of categories */
 
 #define HINT_EXPLICIT_STRICT_REFS	0x00000020 /* strict.pm */
 #define HINT_EXPLICIT_STRICT_SUBS	0x00000040 /* strict.pm */
@@ -6461,38 +5948,10 @@ typedef void (*XSINIT_t) (pTHX);
 typedef void (*ATEXIT_t) (pTHX_ void*);
 typedef void (*XSUBADDR_t) (pTHX_ CV *);
 
-enum Perl_custom_infix_precedence {
-    /* These numbers are spaced out to give room to insert new values as
-     * required. They form part of the ABI contract with XS::Parse::Infix so
-     * they should not be changed within a stable release cycle, but they can
-     * be freely altered during a development cycle because no ABI guarantees
-     * are made at that time */
-    INFIX_PREC_LOW             =  10, /* non-associative */
-    INFIX_PREC_LOGICAL_OR_LOW  =  30, /* left-associative, as `or` */
-    INFIX_PREC_LOGICAL_AND_LOW =  40, /* left-associative, as `and` */
-    INFIX_PREC_ASSIGN          =  50, /* right-associative, as `=` */
-    INFIX_PREC_LOGICAL_OR      =  70, /* left-associative, as `||` */
-    INFIX_PREC_LOGICAL_AND     =  80, /* left-associative, as `&&` */
-    INFIX_PREC_REL             =  90, /* non-associative, just below `==` */
-    INFIX_PREC_ADD             = 110, /* left-associative, as `+` */
-    INFIX_PREC_MUL             = 130, /* left-associative, as `*` */
-    INFIX_PREC_POW             = 150, /* right-associative, as `**` */
-    INFIX_PREC_HIGH            = 170, /* non-associative */
-    /* Try to keep within the range of a U8 in case we need to split the field
-     * and add flags */
-};
-struct Perl_custom_infix;
-struct Perl_custom_infix {
-    enum Perl_custom_infix_precedence prec;
-    void (*parse)(pTHX_ SV **opdata, struct Perl_custom_infix *);  /* optional */
-    OP *(*build_op)(pTHX_ SV **opdata, OP *lhs, OP *rhs, struct Perl_custom_infix *);
-};
-
 typedef OP* (*Perl_ppaddr_t)(pTHX);
 typedef OP* (*Perl_check_t) (pTHX_ OP*);
 typedef void(*Perl_ophook_t)(pTHX_ OP*);
 typedef int (*Perl_keyword_plugin_t)(pTHX_ char*, STRLEN, OP**);
-typedef STRLEN (*Perl_infix_plugin_t)(pTHX_ char*, STRLEN, struct Perl_custom_infix **);
 typedef void(*Perl_cpeep_t)(pTHX_ OP *, OP *);
 
 typedef void(*globhook_t)(pTHX);
@@ -6692,46 +6151,61 @@ EXTCONST runops_proc_t PL_runops_dbg
 
 #include "mg_vtable.h"
 
-EXTCONST U8 PL_magic_data[256]
 #ifdef DOINIT
-=
-#  include "mg_data.h"
-#endif
+EXTCONST U8 PL_magic_data[256] =
+#  ifdef PERL_MICRO
+#    include "umg_data.h"
+#  else
+#    include "mg_data.h"
+#  endif
 ;
+#else
+EXTCONST U8 PL_magic_data[256];
+#endif
 
-                        /* NL IV NV PV INV PI PN MG RX GV LV AV HV CV FM IO OBJ */
+#ifdef DOINIT
+                        /* NL IV NV PV INV PI PN MG RX GV LV AV HV CV FM IO */
 EXTCONST bool
-PL_valid_types_IVX[] INIT({ 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0 });
+PL_valid_types_IVX[]    = { 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0 };
 EXTCONST bool
-PL_valid_types_NVX[] INIT({ 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0 });
+PL_valid_types_NVX[]    = { 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0, 0, 0, 0 };
 EXTCONST bool
-PL_valid_types_PVX[] INIT({ 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 0 });
+PL_valid_types_PVX[]    = { 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1 };
 EXTCONST bool
-PL_valid_types_RV[]  INIT({ 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0 });
+PL_valid_types_RV[]     = { 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1 };
 EXTCONST bool
-PL_valid_types_IV_set[]
-                     INIT({ 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0 });
+PL_valid_types_IV_set[] = { 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1 };
 EXTCONST bool
-PL_valid_types_NV_set[]
-                     INIT({ 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0 });
+PL_valid_types_NV_set[] = { 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0 };
 
 EXTCONST U8
-PL_deBruijn_bitpos_tab32[]
-INIT({
+PL_deBruijn_bitpos_tab32[] = {
     /* https://graphics.stanford.edu/~seander/bithacks.html#IntegerLogDeBruijn */
     0,   1, 28,  2, 29, 14, 24,  3, 30, 22, 20, 15, 25, 17,  4,  8,
     31, 27, 13, 23, 21, 19, 16,  7, 26, 12, 18,  6, 11,  5, 10,  9
-});
+};
 
 EXTCONST U8
-PL_deBruijn_bitpos_tab64[]
-INIT({
+PL_deBruijn_bitpos_tab64[] = {
     /* https://stackoverflow.com/questions/11376288/fast-computing-of-log2-for-64-bit-integers */
     63,  0, 58,  1, 59, 47, 53,  2, 60, 39, 48, 27, 54, 33, 42,  3,
     61, 51, 37, 40, 49, 18, 28, 20, 55, 30, 34, 11, 43, 14, 22,  4,
     62, 57, 46, 52, 38, 26, 32, 41, 50, 36, 17, 19, 29, 10, 13, 21,
     56, 45, 25, 31, 35, 16,  9, 12, 44, 24, 15,  8, 23,  7,  6,  5
-});
+};
+
+#else
+
+EXTCONST bool PL_valid_types_IVX[];
+EXTCONST bool PL_valid_types_NVX[];
+EXTCONST bool PL_valid_types_PVX[];
+EXTCONST bool PL_valid_types_RV[];
+EXTCONST bool PL_valid_types_IV_set[];
+EXTCONST bool PL_valid_types_NV_set[];
+EXTCONST U8   PL_deBruijn_bitpos_tab32[];
+EXTCONST U8   PL_deBruijn_bitpos_tab64[];
+
+#endif
 
 /* The constants for using PL_deBruijn_bitpos_tab */
 #define PERL_deBruijnMagic32_  0x077CB531
@@ -6754,24 +6228,6 @@ INIT({
 #  define PERL_SET_CONTEXT(i)		PERL_SET_INTERP(i)
 #endif
 
-#ifdef USE_PERL_SWITCH_LOCALE_CONTEXT
-#  define PERL_SET_LOCALE_CONTEXT(i)                                             \
-      STMT_START {                                                               \
-          if (LIKELY(! ((PerlInterpreter *)(i))->Iveto_switch_non_tTHX_context)) \
-              Perl_switch_locale_context(i);                                     \
-      } STMT_END
-
-    /* In some Configurations there may be per-thread information that is
-     * carried in a library instead of perl's tTHX structure.  This macro is to
-     * be used to handle those when tTHX is changed.  Only locale handling is
-     * currently known to be affected. */
-#  define PERL_SET_NON_tTHX_CONTEXT(i)                                      \
-            STMT_START { if (i) PERL_SET_LOCALE_CONTEXT(i); } STMT_END
-#else
-#  define PERL_SET_LOCALE_CONTEXT(i)   NOOP
-#  define PERL_SET_NON_tTHX_CONTEXT(i) NOOP
-#endif
-
 #ifndef PERL_GET_CONTEXT
 #  define PERL_GET_CONTEXT		PERL_GET_INTERP
 #endif
@@ -6783,372 +6239,6 @@ INIT({
 #ifndef PERL_SET_THX
 #  define PERL_SET_THX(t)		NOOP
 #endif
-
-/* Perl has recursive locking for both exclusive access to a resource, and
- * read-only access where other readers may simultaneously be using it.  These
- * macros define that.  They should not be used directly.  Instead
- * perl_lock_definitions.h contains lock/unlock definitions specific to every
- * libc function that we know about that can benefit from locking, and are
- * amenable to such locks.  Those have been crafted to avoid deadlock as long
- * as you don't have more than one of those locks in effect at the same time.
- *
- * These macros simulate a general (or recursive) semaphore on 'mutex' whose
- * name will be displayed as 'name' in any messages.  Thus they can be used on
- * platforms lacking recursive mutexes.  They also gracefully handle cases that
- * platforms with recursive mutexes likely won't, such as recursively asking
- * for a read lock when an exclusive one is already owned by the thread.
- *
- * 'cond_to_panic_if_already_locked' should be set to '0' for a fully reentrant
- * semaphore.  Otherwise set it to a bit of code which will be evaluated if the
- * macro is called recursively.  If it evaluates to 'true', it means something
- * is seriously wrong, and the process panics.
- *
- * The way it works is that there are three counters for every thread,
-
- * One is global to the whole process, stored in a field in the mutex
- * structure, and is a count of the number of threads that currently have
- * non-exclusive access to this mutex.  This counter is not to be accessed by
- * the caller of these macros.  This is called the R counter in the comments
- * below, but in the code below it is named '(mutex)->readers_count'.
- *
- * The other two counters, xcounter and rcounter, are local to the thread and
- * are passed to the macros, so are visible to the caller, but attempts to
- * change their contents would be disastrous.  The API-level macros hide these
- * from outside callers.  Each is initialized to 0 upon thread creation, and
- * count how many nested exclusive locks (xcounter) and read locks (rcounter)
- * this thread has on this mutex (1 = a single lock).
- *
- * These two counters are used to simulate recursive semaphores, so the
- * way things works is standardized even on systems that have some form of
- * them.
- *
- * 'xcounter' counts the depth of exclusive locks on the mutex from this
- * thread.  PERL_REENTRANT_LOCK locks the mutex if xcounter is zero, and
- * then increments xcounter.  If called when xcounter is not zero, the macro
- * knows it already has an exclusive lock on the mutex, and merely increments
- * xcounter.  It does not need to examine the R counter.  Each corresponding
- * PERL_REENTRANT_UNLOCK decrements xcounter until it is 0, at which point it
- * actually unlocks the mutex.  Since the variable is per-thread, there is no
- * race with other threads.
- *
- * 'rcounter' similarly counts the depth of read locks from this thread.
- *
- * The high level description is that there is a single mutex for each
- * resource.  A thread wanting access to that resource should lock the mutex
- * using one of these macros.  There is nothing here to prevent a rogue thread
- * from accessing the resource wrongly.  This all falls apart without the
- * cooperation of all threads.
- *
- * If the thread wants exclusive (write) access to the mutex, the macro locks
- * the mutex until done.  All other threads that attempt to access the mutex
- * are denied it by the system, and hang until it is released.  A mutex wanting
- * read-only access to the mutex also locks it, but only long enough to
- * increment the R counter.  Any other threads attempting to access the mutex
- * are locked out for the duration of that increment.  Another thread that also
- * wants read-only access will similarly lock, increment the R counter, unlock,
- * and proceed with its reading.  Thus the R counter always specifies how many
- * threads have read-only access to the resource.  It is 0 if any thread has
- * write-access.  It is never looked at nor changed unless the calling thread
- * has exclusive access to it.  If a thread asks for exclusive access while
- * other threads have read access, it will be able to lock the mutex, but these
- * macros cause it to look at the R counter, and if that is non-zero, to
- * immediately unlock the mutex and put itself on a list of threads waiting for
- * all the readers to unlock.  That happens when the R counter goes to 0, and
- * at that time the macros cause the system to awaken the waiting threads, who
- * then will try again.
- *
- * Here are the cases in detail:
- *
- * PERL_REENTRANT_READ_LOCK: Requesting a read lock:
- *
- *      xcounter == 0; rcounter == 0
- *
- *          The thread locks the mutex.  If another thread has a lock on the
- *          mutex, the system will block this thread until that is released.
- *          If that lock is for a read lock, the wait will be brief, as all
- *          that is done in the other thread is to increment the R counter
- *          field of the mutex structure, then release the lock.  If the other
- *          thread has an exclusive lock, this thread will hang for however
- *          long that takes.
- *
- *          Once this thread has the mutex, it increments the R counter field,
- *          then releases the mutex.
- *
- *          rcounter is set to 1.
- *
- *          Note that in this and all cases below, the R counter in the mutex
- *          structure field is only accessed while the mutex is locked.
- *
- *          The R counter gives the number of threads that have read locks on
- *          this mutex
- *
- *      xcounter == 0; rcounter > 0
- *
- *          rcounter is incremented, thus giving the number of nested
- *          read-locks this thread has on the mutex.
- *
- *      xcounter > 0; rcounter is anything
- *
- *          rcounter is incremented, thus giving the number of nested
- *          read-locks this thread has on the mutex.
- *
- *          This happens when the thread already owns the mutex for exclusive
- *          access.  Adding a nested read-lock just changes that counter.
- *
- * PERL_REENTRANT_READ_UNLOCK: Releasing a read lock:
- *
- *      xcounter is anything; rcounter == 0
- *
- *          panics.  You can't release a non-existent lock.
- *
- *      xcounter is anything; rcounter > 0
- *
- *          rcounter is decremented, thus giving the number of remaining nested
- *          read-locks this thread has on the mutex.
- *
- * PERL_REENTRANT_LOCK: Requesting an exclusive lock:
- *
- *      xcounter == 0; rcounter == 0
- *
- *          The thread locks the mutex.  The system will block this thread
- *          until any existing lock from another thread is released.
- *
- *          (The locking macro, PERL_WRITE_LOCK, once it owns the lock,
- *          examines the R counter field in the mutex struct.  If it is
- *          non-zero, another thread has a read lock on this mutex.  If so,
- *          the macro causes the system to suspend this thread until an
- *          unlocking event happens.  Eventually we proceed to the next steps.)
- *
- *          xcounter is set to 1.
- *
- *          The system prevents any other thread from locking this mutex.
- *
- *      xcounter >  0; rcounter is anything
- *
- *          This means this thread already owns an exclusive lock on this
- *          mutex.  xcounter is simply incremented, making it be the number
- *          of nested exclusive locks this thread owns.
- *
- *          No attempt is made to re-lock the mutex.  Doing so would hang
- *          forever if the system mutex is a binary one.
- *
- *          The system continues to prevent any other thread from locking this
- *          mutex.
- *
- *      xcounter == 0; rcounter > 0
- *
- *          This panics; otherwise this scenario could lead to deadlock.  If
- *          another thread has a read lock, this thread would hang until that
- *          one is released.  If that one instead requests an exclusive lock,
- *          it will hang until this thread releases its read lock, which it
- *          will never do because it is suspended.
- *
- *          Your code needs to be structured so as to not attempt this.  The
- *          panic is to greatly increase the odds of this happening during
- *          development, so that it can be fixed before the code is released.
- *
- * PERL_REENTRANT_UNLOCK: Releasing an exclusive lock:
- *
- *      xcounter <= 0; rcounter is anything
- *
- *          This panics; you can't release a mutex you don't own.
- *
- *      xcounter >  1; rcounter is anything
- *
- *          xcounter is decremented, meaning there is one less nesting level of
- *          exclusive lock.
- *
- *      xcounter == 1; rcounter == 0
- *
- *          xcounter is set to 0 and the mutex released.
- *
- *      xcounter == 1; rcounter > 0
- *
- *          xcounter is set to 0 and the mutex released.  That rcounter is
- *          non-zero is not really relevant.  It means that after the exclusive
- *          access is gone, this thread still has a read-only lock that should
- *          be reflected in the R counter.
- *
- * Note that if xcounter is non-zero, rcounter is not looked at; if a new read
- * lock/unlock request comes in, the mutex struct R counter is changed, and
- * not rcounter.
- *
- * Clang improperly gives warnings for this, if not silenced:
- * https://clang.llvm.org/docs/ThreadSafetyAnalysis.html#conditional-locks
- */
-#define PERL_REENTRANT_LOCK(name, mutex, xcounter, rcounter,                \
-                            cond_to_panic_if_already_locked)                \
-    STMT_START {                                                            \
-        CLANG_DIAG_IGNORE(-Wthread-safety)                                  \
-        if (LIKELY(xcounter == 0)) {                                        \
-            if (UNLIKELY(rcounter != 0)) {                                  \
-                if (rcounter > 0) {                                         \
-                    /* diag_listed_as: SKIPME */                            \
-                    croak("panic: " PERL_K_PREFIXf(name) "Attempting to"    \
-                          " convert non-exclusive lock to exclusive; "      \
-                          PERL_K_SUFFIXf,                                   \
-                          PERL_K_PREFIXa(mutex),                            \
-                          PERL_K_SUFFIXa(0, mutex, xcounter, rcounter));    \
-                }                                                           \
-                else {                                                      \
-                    /* diag_listed_as: SKIPME */                            \
-                    croak("panic: " PERL_K_PREFIXf(name) "This thread's"    \
-                          " read lock count < 0; " PERL_K_SUFFIXf,          \
-                          PERL_K_PREFIXa(mutex),                            \
-                          PERL_K_SUFFIXa(0, mutex, xcounter, rcounter));    \
-                }                                                           \
-            }                                                               \
-                                                                            \
-            /* If this thread has no read locks on this mutex, it is a      \
-             * simple exclusive lock */                                     \
-            DEBUG_K(PerlIO_printf(Perl_debug_log,                           \
-                    PERL_K_PREFIXf(name) "Trying to lock exclusively;"      \
-                    " waiting to lock mutex; " PERL_K_SUFFIXf,              \
-                    PERL_K_PREFIXa(mutex),                                  \
-                    PERL_K_SUFFIXa(0, mutex, xcounter, rcounter)));         \
-            PERL_WRITE_LOCK(mutex);                                         \
-            assert ((mutex)->readers_count == 0);                           \
-            DEBUG_K(PerlIO_printf(Perl_debug_log,                           \
-                    PERL_K_PREFIXf(name) "Now locked; continuing to hold"   \
-                    " it; " PERL_K_SUFFIXf,                                 \
-                    PERL_K_PREFIXa(mutex),                                  \
-                    PERL_K_SUFFIXa(1, mutex, xcounter, rcounter)));         \
-                                                                            \
-            xcounter = 1;                                                   \
-        }                                                                   \
-        else if (LIKELY(xcounter > 0)) {                                    \
-            /* This thread already owns this mutex exclusively */           \
-            xcounter++;                                                     \
-            DEBUG_K(PerlIO_printf(Perl_debug_log,                           \
-                    PERL_K_PREFIXf(name) "Incremented nested exclusive"     \
-                    " lock; " PERL_K_SUFFIXf,                               \
-                    PERL_K_PREFIXa(mutex),                                  \
-                    PERL_K_SUFFIXa(1, mutex, xcounter, rcounter)));         \
-            if (cond_to_panic_if_already_locked) {                          \
-                    /* diag_listed_as: SKIPME */                            \
-                croak("panic: " PERL_K_PREFIXf(name) "Increment failed"     \
-                      " because %s is true; " PERL_K_SUFFIXf,               \
-                      PERL_K_PREFIXa(mutex),                                \
-                      STRINGIFY(cond_to_panic_if_already_locked),           \
-                      PERL_K_SUFFIXa(1, mutex, xcounter, rcounter));        \
-            }                                                               \
-        }                                                                   \
-        else {                                                              \
-                    /* diag_listed_as: SKIPME */                            \
-            croak("panic: " PERL_K_PREFIXf(name) "This thread's write lock" \
-                  " count < 0; " PERL_K_SUFFIXf,                            \
-                  PERL_K_PREFIXa(mutex),                                    \
-                  PERL_K_SUFFIXa(0, mutex, xcounter, rcounter));            \
-        }                                                                   \
-        CLANG_DIAG_RESTORE                                                  \
-    } STMT_END
-
-#define PERL_REENTRANT_UNLOCK(name, mutex, xcounter, rcounter)              \
-    STMT_START {                                                            \
-        if (LIKELY(xcounter == 1)) {  /* Only a single level lock */        \
-            DEBUG_K(PerlIO_printf(Perl_debug_log,                           \
-                    PERL_K_PREFIXf(name) "Unlocking exclusive lock; "       \
-                    PERL_K_SUFFIXf,                                         \
-                    PERL_K_PREFIXa(mutex),                                  \
-                    PERL_K_SUFFIXa(1, mutex, xcounter, rcounter)));         \
-            PERL_WRITE_UNLOCK(mutex);                                       \
-            xcounter = 0;                                                   \
-            DEBUG_K(PerlIO_printf(Perl_debug_log,                           \
-                    PERL_K_PREFIXf(name) "No longer locked; "               \
-                    PERL_K_SUFFIXf, PERL_K_PREFIXa(mutex),                  \
-                    PERL_K_SUFFIXa(0, mutex, xcounter, rcounter)));         \
-        }                                                                   \
-        else if (LIKELY(xcounter > 1)) {                                    \
-            xcounter--;                                                     \
-            DEBUG_K(PerlIO_printf(Perl_debug_log,                           \
-                    PERL_K_PREFIXf(name) "Decremented nested exclusive"     \
-                    " lock; " PERL_K_SUFFIXf,                               \
-                    PERL_K_PREFIXa(mutex),                                  \
-                    PERL_K_SUFFIXa(1, mutex, xcounter, rcounter)));         \
-        }                                                                   \
-        else {                                                              \
-                    /* diag_listed_as: SKIPME */\
-            croak("panic: " PERL_K_PREFIXf(name) "Attempting to unlock"     \
-                  " unowned mutex; " PERL_K_SUFFIXf,                        \
-                  PERL_K_PREFIXa(mutex),                                    \
-                  PERL_K_SUFFIXa(0, mutex, xcounter, rcounter));            \
-        }                                                                   \
-    } STMT_END
-
-#define PERL_REENTRANT_READ_LOCK(name, mutex, xcounter, rcounter)           \
-    STMT_START {                                                            \
-        CLANG_DIAG_IGNORE(-Wthread-safety)                                  \
-        if (LIKELY(xcounter == 0 && rcounter == 0)) {                       \
-            DEBUG_K(PerlIO_printf(Perl_debug_log,                           \
-                    PERL_K_PREFIXf(name) "Trying to lock for read; "        \
-                    PERL_K_SUFFIXf,                                         \
-                    PERL_K_PREFIXa(mutex),                                  \
-                    PERL_K_SUFFIXa(0, mutex, xcounter, rcounter)));         \
-            PERL_READ_LOCK(mutex);                                          \
-            (rcounter)++;                                                   \
-            DEBUG_K(PerlIO_printf(Perl_debug_log,                           \
-                    PERL_K_PREFIXf(name) "locked for read; " PERL_K_SUFFIXf,\
-                    PERL_K_PREFIXa(mutex),                                  \
-                    PERL_K_SUFFIXa(0, mutex, xcounter, rcounter)));         \
-        }                                                                   \
-        else if (LIKELY(xcounter > 0 || rcounter > 0)) {                    \
-            /* This thread already has a lock on this mutex.                \
-             * Just increment the number of readers it has */               \
-            (rcounter)++;                                                   \
-            DEBUG_K(PerlIO_printf(Perl_debug_log,                           \
-                    PERL_K_PREFIXf(name) "locking for read, but already"    \
-                    " owned exclusively; incremented reader lock count; "   \
-                    PERL_K_SUFFIXf,                                         \
-                    PERL_K_PREFIXa(mutex),                                  \
-                    PERL_K_SUFFIXa(1, mutex, xcounter, rcounter)));         \
-        }                                                                   \
-        else {                                                              \
-                    /* diag_listed_as: SKIPME */                            \
-            croak("panic: " PERL_K_PREFIXf(name) "This thread's xcounter"   \
-                  " < 0; " PERL_K_SUFFIXf,                                  \
-                  PERL_K_PREFIXa(mutex),                                    \
-                  PERL_K_SUFFIXa(0, mutex, xcounter, rcounter));            \
-        }                                                                   \
-        CLANG_DIAG_RESTORE                                                  \
-    } STMT_END
-
-#define PERL_REENTRANT_READ_UNLOCK(name, mutex, xcounter, rcounter)         \
-    STMT_START {                                                            \
-        CLANG_DIAG_IGNORE(-Wthread-safety)                                  \
-        if (LIKELY(rcounter == 1)) {                                        \
-            rcounter = 0;                                                   \
-            DEBUG_K(PerlIO_printf(Perl_debug_log,                           \
-                    PERL_K_PREFIXf(name) "unlocking for read; decremented"  \
-                    " rcounter; " PERL_K_SUFFIXf,                           \
-                    PERL_K_PREFIXa(mutex),                                  \
-                    PERL_K_SUFFIXa(0, mutex, xcounter, rcounter)));         \
-            if (LIKELY(xcounter == 0)) {                                    \
-                PERL_READ_UNLOCK(mutex);                                    \
-            }                                                               \
-            DEBUG_K(PerlIO_printf(Perl_debug_log,                           \
-                    PERL_K_PREFIXf(name) "unlocked for read; "              \
-                    PERL_K_SUFFIXf,                                         \
-                    PERL_K_PREFIXa(mutex),                                  \
-                    PERL_K_SUFFIXa(0, mutex, xcounter, rcounter)));         \
-        }                                                                   \
-        else if (LIKELY(rcounter > 1)) {                                    \
-            (rcounter)--;                                                   \
-            DEBUG_K(PerlIO_printf(Perl_debug_log,                           \
-                    PERL_K_PREFIXf(name) "decremented rcounter; "           \
-                    PERL_K_SUFFIXf,                                         \
-                    PERL_K_PREFIXa(mutex),                                  \
-                    PERL_K_SUFFIXa(0, mutex, xcounter, rcounter)));         \
-        }                                                                   \
-        else {                                                              \
-                    /* diag_listed_as: SKIPME */                            \
-            croak("panic: " PERL_K_PREFIXf(name) "This thread's rcounter"   \
-                  " <= 0; " PERL_K_SUFFIXf,                                 \
-                  PERL_K_PREFIXa(mutex),                                    \
-                  PERL_K_SUFFIXa(0, mutex, xcounter, rcounter));            \
-        }                                                                   \
-        CLANG_DIAG_RESTORE                                                  \
-    } STMT_END
-
 
 #ifndef EBCDIC
 
@@ -7178,9 +6268,10 @@ SOFTWARE.
 
 */
 
-#  if 0       /* This is the original table given in
+#  ifdef DOINIT
+#    if 0       /* This is the original table given in
                    https://bjoern.hoehrmann.de/utf-8/decoder/dfa/ */
-static U8 utf8d_C9[]  INIT( {
+static U8 utf8d_C9[] = {
   /* The first part of the table maps bytes to character classes that
    * to reduce the size of the transition table and create bitmasks. */
    0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,  0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, /*-1F*/
@@ -7199,10 +6290,9 @@ static U8 utf8d_C9[]  INIT( {
   12,12,12,12,12,12,12,24,12,12,12,12, 12,24,12,12,12,12,12,12,12,24,12,12,
   12,12,12,12,12,12,12,36,12,36,12,12, 12,36,12,12,12,12,12,36,12,36,12,12,
   12,36,12,12,12,12,12,12,12,12,12,12
-});
+};
 
-#  endif
-#  ifdef DOINIT
+#    endif
 
 /* This is a version of the above table customized for Perl that doesn't
  * exclude surrogates and accepts start bytes up through FD (FE on 64-bit
@@ -7222,7 +6312,15 @@ static U8 utf8d_C9[]  INIT( {
  *          arbitrary class number chosen to not conflict with the above
  *          classes, and to index into the remaining table
  *
- *      byte          class
+ * It would make the code simpler if start byte FF could also be handled, but
+ * doing so would mean adding two more classes (one from splitting 80 from 81,
+ * and one for FF), and nodes for each of 6 new continuation bytes.  The
+ * current table has 436 entries; the new one would require 140 more = 576 (2
+ * additional classes for each of the 10 existing nodes, and 20 for each of 6
+ * new nodes.  The array would have to be made U16 instead of U8, not worth it
+ * for this rarely encountered case
+ *
+ * The classes are
  *      00-7F           0   Always legal, single byte sequence
  *      80-81           7   Not legal immediately after start bytes E0 F0 F8 FC
  *                          FE
@@ -7243,7 +6341,7 @@ static U8 utf8d_C9[]  INIT( {
  *      FD              6   Legal start byte for six byte sequences
  *      FE             17   Some sequences are overlong; others legal
  *                          (is 1 on 32-bit machines, since it overflows)
- *      FF              1   Need to handle specially  (explained below)
+ *      FF              1   Need to handle specially
  */
 
 EXTCONST U8 PL_extended_utf8_dfa_tab[] = {
@@ -7325,54 +6423,7 @@ EXTCONST U8 PL_extended_utf8_dfa_tab[] = {
 /*N10*/  1, 1, 1, 1, 1, 1, 1, 1,N5,N5,N5,N5,N5, 1, 1, 1, 1, 1,
 };
 
-/* The first portion of the table is 256 bytes.  To keep the table declarable
- * as U8, 256 is added to the index when accessing this portion at runtime.
- * That addition could be eliminated if we were willing to declare the table
- * U16 and adjust the numbers accordingly.
- *
- * FF is handled specially because otherwise the table would need to contain
- * elements that occupy more than 8 bits and so the table would have to be
- * declared as U16, so not worth it for this rarely encountered case.  If you
- * are tempted anyway, here is a sketch of what the nodes would look like:
- * N0     The initial state, and final accepting one.
- * N1     Any one continuation byte (80-BF) left.  This is transitioned to
- *        immediately when the start byte indicates a two-byte sequence
- * N2     Any two continuation bytes left.
- * N3     Any three continuation bytes left.
- * N4     Any four continuation bytes left.
- * N5     Any five continuation bytes left.
- * N6     Any six continuation bytes left.
- * N7     Any seven continuation bytes left.
- * N8     Any eight continuation bytes left.
- * N9     Any nine continuation bytes left.
- * N10    Any ten continuation bytes left.
- * N11    Start byte is E0.  Continuation bytes 80-9F are illegal (overlong);
- *        the other continuations transition to N1
- * N12    Start byte is F0.  Continuation bytes 80-8F are illegal (overlong);
- *        the other continuations transition to N2
- * N13    Start byte is F8.  Continuation bytes 80-87 are illegal (overlong);
- *        the other continuations transition to N3
- * N14    Start byte is FC.  Continuation bytes 80-83 are illegal (overlong);
- *        the other continuations transition to N4
- * N15    Start byte is FE.  Continuation bytes 80-81 are illegal (overlong);
- * N16    Start byte is FF.  Continuation byte 80 transitions to N17;
- *        the other continuations are illegal (overflow)
- * N17    sequence so far is FF 80; continuation byte 80 transitions to N18;
- *        81-9F to N10; the other continuations are illegal (overflow)
- * N18    sequence so far is FF 80 80; continuation byte 80 transitions to N19;
- *        the other continuations transition to N9
- * N19    sequence so far is FF 80 80 80; continuation byte 80 transitions to
- *        N20; the other continuations transition to N8
- * N20    sequence so far is FF 80 80 80 80; continuation byte 80 transitions to
- *        N21; the other continuations transition to N7
- * N21    sequence so far is FF 80 80 80 80 80; continuation bytes 81-BF
- *        transition to N6; 80 is illegal (overlong)
- *
- * A new class, the 19th, would have to be created for FF.  Then the nodes
- * portion of the table would have 21 * 19 = 399 slots.  The current table has
- * 18 classes and 10 nodes = 180 slots for the nodes portion. */
-
-/* Below is a version of the above table that accepts only strict UTF-8.
+/* And below is a version of the above table that accepts only strict UTF-8.
  * Hence no surrogates nor non-characters, nor non-Unicode.  Thus, if the input
  * passes this dfa, it will be for a well-formed, non-problematic code point
  * that can be returned immediately.
@@ -7406,7 +6457,7 @@ EXTCONST U8 PL_extended_utf8_dfa_tab[] = {
  * classes" in the linked-to document for further explanation of the original
  * dfa.)
  *
- *      byte          class
+ * The classes are
  *      00-7F           0
  *      80-8E           9
  *      8F             10
@@ -7480,7 +6531,7 @@ EXTCONST U8 PL_strict_utf8_dfa_tab[] = {
  *        Continuation bytes BE and BF are illegal (non-characters); the other
  *        continuations transition to N0.
  * 1      Reject.  All transitions not mentioned above (except the single
- *        byte ones (as they are always legal)) are to this state.
+ *        byte ones (as they are always legal) are to this state.
  */
 
 #      undef N0
@@ -7525,11 +6576,11 @@ EXTCONST U8 PL_strict_utf8_dfa_tab[] = {
 };
 
 /* And below is yet another version of the above tables that accepts only UTF-8
- * as defined by Corrigendum #9.  Hence no surrogates nor non-Unicode, but
+ * as defined by Corregidum #9.  Hence no surrogates nor non-Unicode, but
  * it allows non-characters.  This is isomorphic to the original table
  * in https://bjoern.hoehrmann.de/utf-8/decoder/dfa/
  *
- *      byte          class
+ * The classes are
  *      00-7F           0
  *      80-8F           9
  *      90-9F          10
@@ -7726,41 +6777,7 @@ typedef struct am_table_short AMTS;
 
 #define PERLDB_LINE_OR_SAVESRC (PL_perldb & (PERLDBf_LINE | PERLDBf_SAVESRC))
 
-/* Any process-wide changeable value, such as the environment, is potentially
- * an issue for thread-safe access to it.  In most cases, this can be solved by
- * executing those changes in an uninteruptible critical section, controlled by
- * a mutex.  Doing this precludes the possibility that the value will get
- * zapped by one thread at just the wrong time for another thread.
- *
- * There are cases where mutexes won't solve the problem.  Neither the POSIX
- * Standard nor the Linux man pages list any.  But any thread executing
- * chdir(), for example, is likely to screw up any other thread which cares
- * about this value.  https://stackoverflow.com/questions/78056645
- * Perl doesn't try to solve this kind of issue.  But it does have mutexes for
- * the other cases. */
-
-#ifndef USE_THREADS
-#  define KEYWORD_PLUGIN_MUTEX_INIT    NOOP
-#  define KEYWORD_PLUGIN_MUTEX_LOCK    NOOP
-#  define KEYWORD_PLUGIN_MUTEX_UNLOCK  NOOP
-#  define KEYWORD_PLUGIN_MUTEX_TERM    NOOP
-#  define USER_PROP_MUTEX_INIT    NOOP
-#  define USER_PROP_MUTEX_LOCK    NOOP
-#  define USER_PROP_MUTEX_UNLOCK  NOOP
-#  define USER_PROP_MUTEX_TERM    NOOP
-#  define ENV_LOCK        NOOP
-#  define ENV_UNLOCK      NOOP
-#  define ENV_READ_LOCK   NOOP
-#  define ENV_READ_UNLOCK NOOP
-#  define ENV_INIT        NOOP
-#  define ENV_TERM        NOOP
-#  define LOCALE_INIT     NOOP
-#  define LOCALE_TERM     NOOP
-#  define LOCALE_LOCK_(cond)        NOOP
-#  define LOCALE_UNLOCK_            NOOP
-#  define LOCALE_READ_LOCK          NOOP
-#  define LOCALE_READ_UNLOCK        NOOP
-#else
+#ifdef USE_ITHREADS
 #  define KEYWORD_PLUGIN_MUTEX_INIT    MUTEX_INIT(&PL_keyword_plugin_mutex)
 #  define KEYWORD_PLUGIN_MUTEX_LOCK    MUTEX_LOCK(&PL_keyword_plugin_mutex)
 #  define KEYWORD_PLUGIN_MUTEX_UNLOCK  MUTEX_UNLOCK(&PL_keyword_plugin_mutex)
@@ -7769,607 +6786,31 @@ typedef struct am_table_short AMTS;
 #  define USER_PROP_MUTEX_LOCK    MUTEX_LOCK(&PL_user_prop_mutex)
 #  define USER_PROP_MUTEX_UNLOCK  MUTEX_UNLOCK(&PL_user_prop_mutex)
 #  define USER_PROP_MUTEX_TERM    MUTEX_DESTROY(&PL_user_prop_mutex)
-
-/* The above mutexes are for perl's internal state only.  Accessing the
- * environment and locale is more complicated, as they are exposed to XS code,
- * and there are cases where both need to be constant at the same time, along
- * with possibly other resources.  We make them simulate general mutexes to be
- * able to handle this complexity better */
-#  define ENV_LOCK            PERL_REENTRANT_LOCK("env",                    \
-                                                  &PL_env_mutex,            \
-                                                  PL_env_mutex_depth,       \
-                                                  PL_env_mutex_readers,     \
-                                                  1)
-#  define ENV_UNLOCK          PERL_REENTRANT_UNLOCK("env",                  \
-                                                    &PL_env_mutex,          \
-                                                    PL_env_mutex_depth,     \
-                                                    PL_env_mutex_readers)
-#  define ENV_READ_LOCK       PERL_REENTRANT_READ_LOCK("env",               \
-                                                       &PL_env_mutex,       \
-                                                       PL_env_mutex_depth,  \
-                                                       PL_env_mutex_readers)
-#  define ENV_READ_UNLOCK     PERL_REENTRANT_READ_UNLOCK("env",             \
-                                                         &PL_env_mutex,     \
-                                                         PL_env_mutex_depth,\
-                                                         PL_env_mutex_readers)
-
-#  define ENV_INIT            PERL_RW_MUTEX_INIT(&PL_env_mutex)
-#  define ENV_TERM            PERL_RW_MUTEX_DESTROY(&PL_env_mutex)
-
-#  define LOCALE_INIT           PERL_RW_MUTEX_INIT(&PL_locale_mutex)
-#  define LOCALE_TERM           STMT_START {                                  \
-                                    LOCALE_TERM_POSIX_2008_;                  \
-                                    PERL_RW_MUTEX_DESTROY(&PL_locale_mutex);  \
-                                } STMT_END
-
-    /* The locale mutex is required on all threaded builds, even if there is no
-     * locale handling enabled, because it gets repurposed for other uses
-     * below.  This base lock that handles these has a trailing underscore in
-     * the name */
-#  define LOCALE_LOCK_(cond_to_panic_if_already_locked)                     \
-       PERL_REENTRANT_LOCK("locale",                                        \
-                           &PL_locale_mutex,                                \
-                           PL_locale_mutex_depth,                           \
-                           PL_locale_mutex_readers,                         \
-                           cond_to_panic_if_already_locked)
-#  define LOCALE_UNLOCK_                                                    \
-       PERL_REENTRANT_UNLOCK("locale",                                      \
-                             &PL_locale_mutex,                              \
-                             PL_locale_mutex_depth,                         \
-                             PL_locale_mutex_readers)
-
-#  define LOCALE_READ_LOCK    PERL_REENTRANT_READ_LOCK("locale",            \
-                                                    &PL_locale_mutex,       \
-                                                    PL_locale_mutex_depth,  \
-                                                    PL_locale_mutex_readers)
-#  define LOCALE_READ_UNLOCK  PERL_REENTRANT_READ_UNLOCK("locale",          \
-                                                    &PL_locale_mutex,       \
-                                                    PL_locale_mutex_depth,  \
-                                                    PL_locale_mutex_readers)
-#  ifdef WIN32_USE_FAKE_OLD_MINGW_LOCALES
-    /* This function is coerced by this Configure option into cleaning up
-     * memory that is static to locale.c.  So we call it at termination.  Doing
-     * it this way is kludgy but confines having to deal with this
-     * Configuration to a bare minimum number of places. */
-#      define LOCALE_TERM_POSIX_2008_  Perl_thread_locale_term(NULL)
-#  elif ! defined(USE_POSIX_2008_LOCALE)
-#      define LOCALE_TERM_POSIX_2008_  NOOP
-#  else
-     /* We have a locale object holding the 'C' locale for Posix 2008 */
-#    define LOCALE_TERM_POSIX_2008_                                         \
-                    STMT_START {                                            \
-                        if (PL_C_locale_obj) {                              \
-                            /* Make sure we aren't using the locale         \
-                             * space we are about to free */                \
-                            uselocale(LC_GLOBAL_LOCALE);                    \
-                            freelocale(PL_C_locale_obj);                    \
-                            PL_C_locale_obj = (locale_t) NULL;              \
-                        }                                                   \
-                    } STMT_END
-#  endif
-#  ifdef USE_LOCALE_NUMERIC
-#    define LC_NUMERIC_LOCK(cond_to_panic_if_already_locked)                \
-                 LOCALE_LOCK_(cond_to_panic_if_already_locked)
-#    define LC_NUMERIC_UNLOCK  LOCALE_UNLOCK_
-#  endif
-#endif  /* USE_THREADS */
-
-#ifndef LC_NUMERIC_LOCK
-#  define LC_NUMERIC_LOCK(cond)     NOOP
-#  define LC_NUMERIC_UNLOCK         NOOP
-#endif
-
-/* The POSIX Standard says:
- *
- *    "... any function dependent on any environment variable is not thread-safe
- *     if another thread is modifying the environment"
- *
- * Perl accesses the environment at will, so there is a need to make such
- * accesses thread safe.
- *
- * Perl also frequently changes the locale under 'use locale'.  Linux glibc
- * requires the locale to be held constant for more than a few libc function
- * calls.  This is not explicitly in the 2017 Standard, but khw thinks that
- * may be mostly an oversight.  Those functions in the Standard are listed as
- * not needing to be thread-safe.  It makes sense in most such functions, that
- * if the locale changed in the middle of executing it, an implementation could
- * reasonably get confused.  This should be a problem, though, only if the
- * locale is currently the global process-wide one.  A per-thread locale isn't
- * changed by another thread, so there should be no race.
- *
- * There are functions that have other potential races.  Perl has a mutex to
- * handle these.  It uses the same mutex, named GEN or generic below, for all
- * of them.  The advantage of this is it becomes possible to completely avoid
- * deadlock.  The downside is that functions can get held up needlessly because
- * another thread is accessing an unrelated resource, but there is only one
- * mutex between them.  Each race of this type affects relatively fewer
- * functions than the environment and locale races.  And the functions are more
- * specialized.  This solution is likely adequate for most purposes.
- *
- * Some of these functions also require the environment and locale to be locked
- * as well.  It becomes a problem to lock up to three resources without
- * potential deadlock.  The solutions to this are isolated to the code below,
- * and this header file: */
-#include "perl_lock_definitions.h" /* Thread synchronization macros */
-
-/* The header file documents every function known to have issues with
- * thread-safety, and additionally generates locking/unlocking macros for all
- * the ones for which it thinks it can solve those issues.  It maps C library
- * function names into their appropriate locks.
- *
- * Most libc functions are thread-safe, and so no macro is generated for them.
- * The others need to lock any combination of the three mutexes: environment
- * (marked as ENV below), locale (LC), and generic (GEN).  There are three
- * possible states for each of those mutexes:
- *  1) unused by this function
- *  2) the function accesses the corresponding resource read-only
- *  3  the function can modify the resource.
- *
- * Since there are 3 mutexes, that leads to 3 cubed combinations, but the one
- * where all three mutexes aren't used is empty, leaving 26.  The above header
- * defines a bunch of macros, each of which expands to one of the 26 macros.
- * Those macros aren't defined in the header, but are below.  The 26 macros are
- * exclusively for use by that header; all other code should refer to the
- * macros defined in it.
- *
- * The definitions of the 26 macros depend on the platform's capabilities and
- * the current Configuration.  The general form of the macro names is
- *
- *  PERL_GENa_ENVb_LCc_LOCK_(m)
- *  PERL_GENa_ENVb_LCc_UNLOCK_(m)
- *
- * where the 'a', 'b', and 'c' suffixes each can take on one of the two values
- * 'x' and 'r'.  Each of the underscore-separated components indicates a mutex
- * that needs to be locked either exclusively (if that component's suffix is
- * 'x', or for read-only access (the suffix is 'r').  The components are always
- * in the order specified by the example.  There are many cases where something
- * doesn't need to be locked with all three mutexes; that is indicated by
- * simply not including the unneeded component in the name.  PERL_LCx_LOCK(m),
- * for example requests an exclusive lock on just the LOCALE mutex.  The
- * parameter 'm' is needed for future use, but only on macros that have the LC
- * component.  So, GENx_ENVr_LOCK_ requests an exclusive lock on the generic
- * mutex, and a read lock on the ENV one, and nothing at all for the locale
- * one.
- *
- * Perl assumes that other platforms follow POSIX and Linux.  Change the code
- * if experience shows this to be wrong.  Too often, the vendor man pages omit
- * such details.  POSIX has a list of the functions that are allowed to not be
- * thread-safe, reproduced at the bottom of regen/lock_definitions.pl.
- * This is unfortunately incomplete.  It doesn't include the ones that just
- * access environment variables, for example.  Linux documents some more as
- * well; some of those might just be documenting that the Linux implementation
- * is non-compliant; or it might be it is an oversight in POSIX.
- *
- * The macros only work when you unlock before requesting another lock.
- * Otherwise, deadlock is possible.  The macros are crafted so that they safely
- * will lock all the resources needed for their corresponding function, without
- * the possibility of deadlock.
- *
- * Suppose thread 1 holds mutex A, then requests mutex B; and at the same time
- * thread 2 holds B, then requests A.  Deadlock happens.  But this is avoided
- * if either:
- *
- *  1)  you never request A while holding B
- *          Once you hold a mutex, do your business and release it without
- *          seeking to lock another mutex.
- *
- *  2)  you never request B without first holding A
- *          The above scenario would not happen because thread 2 would never
- *          hold B without also first holding A.
- *
- * The perl core does some of each strategy.  Most mutexes are acquired, the
- * libc function is called, and the mutex immediately released.  Hence strategy
- * 1) works for these cases.
- *
- * But the combination of both the locale and environment needing to be held
- * constant occurs over and over in the Linux man pages, sometimes with one or
- * the other also being written to.  Strategy 1) is insufficient for these
- * cases.  So strategy 2) is called for, also handling the case where another
- * resource needs to be locked.  The macros defined in perl_lock_definitions.h
- * know which strategy is needed for which function.
- *
- * It is actually not true that there is a third GEN mutex.  The macros cause
- * either the ENV or LOCALE mutex to simulate it.  That is, a request to lock
- * it is instead mapped into a request to lock one of the two real mutexes.
- * Which is chosen depends on the macro, the platform, and the Configuration.
- * This is not as scary as it sounds.  On some platforms, the locale mutex may
- * be needed only during process start up.  There is no performance issue at
- * all on these.  On the others, we assume the environment is rarely changed.
- * Most environment accesses are read-only, which means they don't lock out
- * other read-only accesses.  The macros that could adversely affect
- * performance are hence limited to the ones that contain GENx, and not ENVx
- * nor LCx.  Many of these are for older functions for which better
- * alternatives are now available, such as getnameinfo() is better than
- * gethostbyaddr(); or many of the encryption/randomness ones which have been
- * superceded by better algorithms; or rarely used ones, such as the gamma()
- * group; or unlikely to be used with Perl, such as hash manimpulation ones,
- * like hcreate().  The two most likely to occur in Perl programs are
- * strftime() and readdir().  (Posix 2024 requires readdir() to be thread-safe
- * unless called from different threads with the same stream, which would mean
- * that the application somehow is sharing the return of opendir() across
- * multiple threads.  We shouldn't have to guard against this reckless coding
- * practice.  The Linux man page says that most modern implementations of
- * readdir() anticipate the Posix 2024 requirements, so that failure to lock
- * readdir() calls is harmless.)
- *
- * The 26 macros are:
- *
- *      LCr_LOCK       LCx_LOCK
- *      ENVr_LOCK      ENVx_LOCK
- *      GENr_LOCK      GENx_LOCK
- *
- *      ENVr_LCr_LOCK   ENVr_LCx_LOCK     ENVx_LCr_LOCK   ENVx_LCx_LOCK
- *      GENr_LCr_LOCK   GENr_LCx_LOCK     GENx_LCr_LOCK   GENx_LCx_LOCK
- *      GENr_ENVr_LOCK  GENr_ENVx_LOCK    GENx_ENVr_LOCK  GENx_ENVx_LOCK
- *
- *      GENr_ENVr_LCr_LOCK     GENr_ENVr_LCx_LOCK
- *      GENr_ENVx_LCr_LOCK     GENr_ENVx_LCx_LOCK
- *      GENx_ENVr_LCr_LOCK     GENx_ENVr_LCx_LOCK
- *      GENx_ENVx_LCr_LOCK     GENx_ENVx_LCx_LOCK
- *
- * (Each actually has 'PERL_' prefixed to its name)
- *
- * There are two pairs of macros that are the same across all implementations
- * */
-#define PERL_ENVr_LOCK                          ENV_READ_LOCK
-#define PERL_ENVr_UNLOCK                        ENV_READ_UNLOCK
-
-#define PERL_ENVx_LOCK                          ENV_LOCK
-#define PERL_ENVx_UNLOCK                        ENV_UNLOCK
-
-/* And this is a no-op unless overridden when Emulating Thread-Safe Locales */
-#define PERL_ETSL_TOGGLE(m)                     NOOP
-#define PERL_ETSL_UNTOGGLE(m)                   NOOP
-
-#if defined(USE_THREAD_SAFE_LOCALE) || ! defined(USE_LOCALE)
-
-     /* Without locale handling at all, the locale mutex is completely unused;
-      * with thread-safe locales, it is unused except for interacting with the
-      * global locale.  The only libc function that accesses that is
-      * setlocale(), generally called by perl only once, at startup, or should
-      * a thread call switch_to_global_locale().  Therefore repurpose the
-      * locale mutex to be used as the generic mutex.
-      *
-      * What that means is that for this implementation:
-      *     All GEN components of a lock macro use the LOCALE mutex
-      *     Any LCr component of a lock macro is a no-op
-      *     Any LCx component of a lock macro maps into GENx
-      *
-      * All macros that need to lock the two mutexes first lock the generic
-      * (locale) mutex, then the environment one.  This prevents deadlock.
-      */
-
-#  define PERL_LCr_LOCK(m)                      NOOP
-#  define PERL_LCr_UNLOCK(m)                    NOOP
-
-#  define PERL_LCx_LOCK(m)                      LOCALE_LOCK_(0)
-#  define PERL_LCx_UNLOCK(m)                    LOCALE_UNLOCK_
-
-#  define PERL_GENr_LOCK                        LOCALE_READ_LOCK
-#  define PERL_GENr_UNLOCK                      LOCALE_READ_UNLOCK
-
-#  define PERL_GENx_LOCK                        PERL_LCx_LOCK(0)
-#  define PERL_GENx_UNLOCK                      PERL_LCx_UNLOCK(0)
-
-#  define PERL_ENVr_LCr_LOCK(m)                 PERL_ENVr_LOCK
-#  define PERL_ENVr_LCr_UNLOCK(m)               PERL_ENVr_UNLOCK
-
-#  define PERL_ENVr_LCx_LOCK(m)                 PERL_ENVr_LOCK
-#  define PERL_ENVr_LCx_UNLOCK(m)               PERL_ENVr_UNLOCK
-
-#  define PERL_ENVx_LCr_LOCK(m)                 PERL_ENVx_LOCK
-#  define PERL_ENVx_LCr_UNLOCK(m)               PERL_ENVx_UNLOCK
-
-#  define PERL_ENVx_LCx_LOCK(m)                 PERL_ENVx_LOCK
-#  define PERL_ENVx_LCx_UNLOCK(m)               PERL_ENVx_UNLOCK
-
-#  define PERL_GENr_LCr_LOCK(m)                 PERL_GENr_LOCK
-#  define PERL_GENr_LCr_UNLOCK(m)               PERL_GENr_UNLOCK
-
-#  define PERL_GENr_LCx_LOCK(m)                 PERL_GENx_LOCK
-#  define PERL_GENr_LCx_UNLOCK(m)               PERL_GENx_UNLOCK
-
-#  define PERL_GENx_LCr_LOCK(m)                 PERL_GENx_LOCK
-#  define PERL_GENx_LCr_UNLOCK(m)               PERL_GENx_UNLOCK
-
-#  define PERL_GENx_LCx_LOCK(m)                 PERL_GENx_LOCK
-#  define PERL_GENx_LCx_UNLOCK(m)               PERL_GENx_UNLOCK
-
-#  define PERL_GENr_ENVr_LOCK               STMT_START {                    \
-                                                PERL_GENr_LOCK;             \
-                                                PERL_ENVr_LOCK;             \
-                                            } STMT_END
-#  define PERL_GENr_ENVr_UNLOCK             STMT_START {                    \
-                                                PERL_ENVr_UNLOCK;           \
-                                                PERL_GENr_UNLOCK;           \
-                                            } STMT_END
-
-#  define PERL_GENr_ENVx_LOCK               STMT_START {                    \
-                                                PERL_GENr_LOCK;             \
-                                                PERL_ENVx_LOCK;             \
-                                            } STMT_END
-#  define PERL_GENr_ENVx_UNLOCK             STMT_START {                    \
-                                                PERL_ENVx_UNLOCK;           \
-                                                PERL_GENr_UNLOCK;           \
-                                            } STMT_END
-#  define PERL_GENx_ENVr_LOCK               STMT_START {                    \
-                                                PERL_GENx_LOCK;             \
-                                                PERL_ENVr_LOCK;             \
-                                            } STMT_END
-#  define PERL_GENx_ENVr_UNLOCK             STMT_START {                    \
-                                                PERL_ENVr_UNLOCK;           \
-                                                PERL_GENx_UNLOCK;           \
-                                            } STMT_END
-#  define PERL_GENx_ENVx_LOCK               STMT_START {                    \
-                                                PERL_GENx_LOCK;             \
-                                                PERL_ENVx_LOCK;             \
-                                            } STMT_END
-#  define PERL_GENx_ENVx_UNLOCK             STMT_START {                    \
-                                                PERL_ENVx_UNLOCK;           \
-                                                PERL_GENx_UNLOCK;           \
-                                            } STMT_END
-
-#  define PERL_GENr_ENVr_LCr_LOCK(m)            PERL_GENr_ENVr_LOCK
-#  define PERL_GENr_ENVr_LCr_UNLOCK(m)          PERL_GENr_ENVr_UNLOCK
-
-#  define PERL_GENr_ENVr_LCx_LOCK(m)            PERL_GENr_ENVr_LOCK
-#  define PERL_GENr_ENVr_LCx_UNLOCK(m)          PERL_GENr_ENVr_UNLOCK
-
-#  define PERL_GENr_ENVx_LCr_LOCK(m)            PERL_GENr_ENVx_LOCK
-#  define PERL_GENr_ENVx_LCr_UNLOCK(m)          PERL_GENr_ENVx_UNLOCK
-
-#  define PERL_GENr_ENVx_LCx_LOCK(m)            PERL_GENr_ENVx_LOCK
-#  define PERL_GENr_ENVx_LCx_UNLOCK(m)          PERL_GENr_ENVx_UNLOCK
-
-#  define PERL_GENx_ENVr_LCr_LOCK(m)            PERL_GENx_ENVr_LOCK
-#  define PERL_GENx_ENVr_LCr_UNLOCK(m)          PERL_GENx_ENVr_UNLOCK
-
-#  define PERL_GENx_ENVr_LCx_LOCK(m)            PERL_GENx_ENVr_LOCK
-#  define PERL_GENx_ENVr_LCx_UNLOCK(m)          PERL_GENx_ENVr_UNLOCK
-
-#  define PERL_GENx_ENVx_LCr_LOCK(m)            PERL_GENx_ENVx_LOCK
-#  define PERL_GENx_ENVx_LCr_UNLOCK(m)          PERL_GENx_ENVx_UNLOCK
-
-#  define PERL_GENx_ENVx_LCx_LOCK(m)            PERL_GENx_ENVx_LOCK
-#  define PERL_GENx_ENVx_LCx_UNLOCK(m)          PERL_GENx_ENVx_UNLOCK
-
 #else
-
-    /* In contrast, on platforms without thread-safe locales, the generic lock
-     * uses the env mutex.  This is mainly because the core perl code is
-     * structured so that the ENV mutex is most often locked just around a
-     * single libc call, whereas the locale mutex can be locked around
-     * recursive calls.  That means we can't do a locale read-lock.  Otherwise,
-     * we could try to convert a read lock into an exclusive lock, which we
-     * forbid because it could lead to deadlock.  So the read lock must
-     * actually do an exclusive lock */
-
-#  define PERL_LCr_LOCK(m)                      PERL_LCx_LOCK(m)
-#  define PERL_LCr_UNLOCK(m)                    PERL_LCx_UNLOCK(m)
-
-#  define PERL_LCx_LOCK(m)                      LOCALE_LOCK_(0)
-#  define PERL_LCx_UNLOCK(m)                    LOCALE_UNLOCK_
-
-    /* GENr_ENV? converts to ENV? for either value of '?'
-     * GENx_ENV? converts to ENVx for either value of '?'
-     */
-
-#  define PERL_GENr_LOCK                        PERL_ENVr_LOCK
-#  define PERL_GENr_UNLOCK                      PERL_ENVr_UNLOCK
-
-#  define PERL_GENx_LOCK                        PERL_ENVx_LOCK
-#  define PERL_GENx_UNLOCK                      PERL_ENVx_UNLOCK
-
-    /* All macros that need to lock the two mutexes first lock the environment
-     * one, then the locale one.  This prevents deadlock.  It is unclear to khw
-     * if this order is best. */
-
-#  define PERL_ENVr_LCr_LOCK(m)             STMT_START {                    \
-                                                PERL_ENVr_LOCK;             \
-                                                PERL_LCr_LOCK(m);           \
-                                            } STMT_END
-#  define PERL_ENVr_LCr_UNLOCK(m)           STMT_START {                    \
-                                                PERL_LCr_UNLOCK(m);         \
-                                                PERL_ENVr_UNLOCK;           \
-                                            } STMT_END
-#  define PERL_ENVr_LCx_LOCK(m)             STMT_START {                    \
-                                                PERL_ENVr_LOCK;             \
-                                                PERL_LCx_LOCK(m);           \
-                                            } STMT_END
-#  define PERL_ENVr_LCx_UNLOCK(m)           STMT_START {                    \
-                                                PERL_LCx_UNLOCK(m);         \
-                                                PERL_ENVr_UNLOCK;           \
-                                            } STMT_END
-#  define PERL_ENVx_LCr_LOCK(m)             STMT_START {                    \
-                                                PERL_ENVx_LOCK;             \
-                                                PERL_LCr_LOCK(m);           \
-                                            } STMT_END
-#  define PERL_ENVx_LCr_UNLOCK(m)           STMT_START {                    \
-                                                PERL_LCr_UNLOCK(m);         \
-                                                PERL_ENVx_UNLOCK ;          \
-                                            } STMT_END
-#  define PERL_ENVx_LCx_LOCK(m)             STMT_START {                    \
-                                                PERL_ENVx_LOCK;             \
-                                                PERL_LCx_LOCK(m);           \
-                                            } STMT_END
-#  define PERL_ENVx_LCx_UNLOCK(m)           STMT_START {                    \
-                                                PERL_LCx_UNLOCK(m);         \
-                                                PERL_ENVx_UNLOCK;           \
-                                            } STMT_END
-
-#  define PERL_GENr_LCr_LOCK(m)                 PERL_ENVr_LCr_LOCK(m)
-#  define PERL_GENr_LCr_UNLOCK(m)               PERL_ENVr_LCr_UNLOCK(m)
-
-#  define PERL_GENr_LCx_LOCK(m)                 PERL_ENVr_LCx_LOCK(m)
-#  define PERL_GENr_LCx_UNLOCK(m)               PERL_ENVr_LCx_UNLOCK(m)
-
-#  define PERL_GENx_LCr_LOCK(m)                 PERL_ENVx_LCr_LOCK(m)
-#  define PERL_GENx_LCr_UNLOCK(m)               PERL_ENVx_LCr_UNLOCK(m)
-
-#  define PERL_GENx_LCx_LOCK(m)                 PERL_ENVx_LCx_LOCK(m)
-#  define PERL_GENx_LCx_UNLOCK(m)               PERL_ENVx_LCx_UNLOCK(m)
-
-#  define PERL_GENr_ENVr_LOCK                   PERL_ENVr_LOCK
-#  define PERL_GENr_ENVr_UNLOCK                 PERL_ENVr_UNLOCK
-
-#  define PERL_GENx_ENVr_LOCK                   PERL_ENVx_LOCK
-#  define PERL_GENx_ENVr_UNLOCK                 PERL_ENVx_UNLOCK
-
-#  define PERL_GENr_ENVx_LOCK                   PERL_ENVx_LOCK
-#  define PERL_GENr_ENVx_UNLOCK                 PERL_ENVx_UNLOCK
-
-#  define PERL_GENx_ENVx_LOCK                   PERL_ENVx_LOCK
-#  define PERL_GENx_ENVx_UNLOCK                 PERL_ENVx_UNLOCK
-
-#  define PERL_GENr_ENVr_LCr_LOCK(m)            PERL_ENVr_LCr_LOCK(m)
-#  define PERL_GENr_ENVr_LCr_UNLOCK(m)          PERL_ENVr_LCr_UNLOCK(m)
-
-#  define PERL_GENr_ENVr_LCx_LOCK(m)            PERL_ENVr_LCx_LOCK(m)
-#  define PERL_GENr_ENVr_LCx_UNLOCK(m)          PERL_ENVr_LCx_UNLOCK(m)
-
-#  define PERL_GENr_ENVx_LCr_LOCK(m)            PERL_ENVx_LCr_LOCK(m)
-#  define PERL_GENr_ENVx_LCr_UNLOCK(m)          PERL_ENVx_LCr_UNLOCK(m)
-
-#  define PERL_GENr_ENVx_LCx_LOCK(m)            PERL_ENVx_LCx_LOCK(m)
-#  define PERL_GENr_ENVx_LCx_UNLOCK(m)          PERL_ENVx_LCx_UNLOCK(m)
-
-#  define PERL_GENx_ENVr_LCr_LOCK(m)            PERL_ENVx_LCr_LOCK(m)
-#  define PERL_GENx_ENVr_LCr_UNLOCK(m)          PERL_ENVx_LCr_UNLOCK(m)
-
-#  define PERL_GENx_ENVr_LCx_LOCK(m)            PERL_ENVx_LCx_LOCK(m)
-#  define PERL_GENx_ENVr_LCx_UNLOCK(m)          PERL_ENVx_LCx_UNLOCK(m)
-
-#  define PERL_GENx_ENVx_LCr_LOCK(m)            PERL_ENVx_LCr_LOCK(m)
-#  define PERL_GENx_ENVx_LCr_UNLOCK(m)          PERL_ENVx_LCr_UNLOCK(m)
-
-#  define PERL_GENx_ENVx_LCx_LOCK(m)            PERL_ENVx_LCx_LOCK(m)
-#  define PERL_GENx_ENVx_LCx_UNLOCK(m)          PERL_ENVx_LCx_UNLOCK(m)
-
-#  ifdef EMULATE_THREAD_SAFE_LOCALES
-
-     /* Here, are emulating safe locales.  This is a specialized form of where
-      * we use the ENV lock for the GEN one.  Hence most of the locks are the
-      * same.  We #undef the ones that are different and redefine them. */
-
-     /* We have a special routine to handle the write locks */
-#    undef  PERL_LCx_LOCK
-#    define PERL_LCx_LOCK(m)           category_lock(  m, __FILE__, __LINE__)
-
-#    undef  PERL_LCx_UNLOCK
-#    define PERL_LCx_UNLOCK(m)         category_unlock(m, __FILE__, __LINE__)
-
-     /* In the other implementations, once a category's locale is set, it
-      * remains so, but in this implementation the locale is essentially random
-      * until ready to use, and must be toggled into the correct state */
-#    undef  PERL_ETSL_TOGGLE
-#    define PERL_ETSL_TOGGLE(m)                 PERL_LCx_LOCK(m)
-
-#    undef  PERL_ETSL_UNTOGGLE
-#    define PERL_ETSL_UNTOGGLE(m)               PERL_LCx_UNLOCK(m)
-
-#    undef LC_NUMERIC_LOCK
-#    define LC_NUMERIC_LOCK(cond_to_panic_if_already_locked)                \
-            STMT_START {    \
-                /*LOCALE_LOCK_(cond_to_panic_if_already_locked);*/          \
-                PERL_ENVr_LCx_LOCK(PERL_LC_NUMERICb);                       \
-            } STMT_END
-
-#    undef LC_NUMERIC_UNLOCK
-#    define LC_NUMERIC_UNLOCK                                               \
-            STMT_START {                                                    \
-                PERL_ENVr_LCx_UNLOCK(PERL_LC_NUMERICb);                     \
-                /*LOCALE_UNLOCK_;*/                                         \
-            } STMT_END
-#  endif
+#  define KEYWORD_PLUGIN_MUTEX_INIT    NOOP
+#  define KEYWORD_PLUGIN_MUTEX_LOCK    NOOP
+#  define KEYWORD_PLUGIN_MUTEX_UNLOCK  NOOP
+#  define KEYWORD_PLUGIN_MUTEX_TERM    NOOP
+#  define USER_PROP_MUTEX_INIT    NOOP
+#  define USER_PROP_MUTEX_LOCK    NOOP
+#  define USER_PROP_MUTEX_UNLOCK  NOOP
+#  define USER_PROP_MUTEX_TERM    NOOP
 #endif
-
-/* This will be a no-op iff the perl is unthreaded. 'gw' stands for 'global
- * write', to indicate the caller wants to be able to access memory that isn't
- * thread specific, either to write to itself, or to prevent anyone else from
- * writing. */
-#define gwLOCALE_LOCK           PERL_GENx_LCr_LOCK(PERL_LC_ALLb)
-#define gwLOCALE_UNLOCK         PERL_GENx_LCr_UNLOCK(PERL_LC_ALLb)
-
-/* Similar to gwLOCALE_LOCK, there are functions that require both the locale
- * and environment to be constant during their execution, and don't change
- * either of those things, but do write to some sort of shared global space.
- * They require some sort of exclusive lock against similar functions, and a
- * read lock on both the locale and environment. */
-#define gwENVr_LOCALEr_LOCK     PERL_GENx_ENVr_LCr_LOCK(PERL_LC_ALLb)
-#define gwENVr_LOCALEr_UNLOCK   PERL_GENx_ENVr_LCr_UNLOCK(PERL_LC_ALLb)
-
-/* posix_setlocale() is used internally to mean the setlocale() libc function
- * defined in C89 and the POSIX Standard.  Windows implementations have
- * extended behavior in which if you are operating with thread-safe locales is
- * changeable at runtime.
- *
- * WSETLOCALE_LOCK is defined on those machines to take advantage of that
- * extended behavior, and it can be used around calls to _wsetlocale() as well.
- * It remains undefined on machines without that behavior, to catch mistakes in
- * using it wrongly. */
-#if defined(WIN32) || defined(WIN32_USE_FAKE_OLD_MINGW_LOCALES)
-#  ifndef USE_THREADS
-#    define WSETLOCALE_LOCK    NOOP
-#    define WSETLOCALE_UNLOCK  NOOP
-#  else
-     /* No locking is necessary when operating in thread-safe mode */
-#    define WSETLOCALE_LOCK                                                 \
-            STMT_START {                                                    \
-                if (_configthreadlocale(0) == _DISABLE_PER_THREAD_LOCALE)   \
-                    PERL_SETLOCALE_LOCK;                                    \
-            } STMT_END
-#    define WSETLOCALE_UNLOCK                                               \
-            STMT_START {                                                    \
-                if (_configthreadlocale(0) == _DISABLE_PER_THREAD_LOCALE)   \
-                    PERL_SETLOCALE_UNLOCK;                                  \
-            } STMT_END
-#  endif
-#endif
-
-/* XS code should be using Perl_setlocale() which provides many services.
- * Internal code close to the metal should use POSIX_SETLOCALE_LOCK to
- * interface with libc setlocale-like functions. */
-#if defined(WIN32) || defined(WIN32_USE_FAKE_OLD_MINGW_LOCALES)
-#  define POSIX_SETLOCALE_LOCK    WSETLOCALE_LOCK
-#  define POSIX_SETLOCALE_UNLOCK  WSETLOCALE_UNLOCK
-#else
-#  define POSIX_SETLOCALE_LOCK    PERL_SETLOCALE_LOCK
-#  define POSIX_SETLOCALE_UNLOCK  PERL_SETLOCALE_UNLOCK
-#endif
-
-/* These spellings are retained for backwards compatibility */
-#define ENVr_LOCALEr_LOCK    PERL_ENVr_LCr_LOCK(PERL_LC_ALLb)
-#define ENVr_LOCALEr_UNLOCK  PERL_ENVr_LCr_UNLOCK(PERL_LC_ALLb)
-#define gwLOCALEr_LOCK       PERL_GENx_LCr_LOCK(PERL_LC_ALLb)
-#define gwLOCALEr_UNLOCK     PERL_GENx_LCr_UNLOCK(PERL_LC_ALLb)
-#define LC_COLLATE_LOCK      LOCALE_LOCK
-#define LC_COLLATE_UNLOCK    LOCALE_UNLOCK
-#define LOCALE_LOCK          PERL_LCx_LOCK(PERL_LC_ALLb)
-#define LOCALE_UNLOCK        PERL_LCx_UNLOCK(PERL_LC_ALLb)
-
-/* End of locale/env synchronization */
 
 #ifdef USE_LOCALE /* These locale things are all subject to change */
 
    /* Returns TRUE if the plain locale pragma without a parameter is in effect.
     * */
-#  define PERL_IN_UNRESTRICTED_LOCALE_  -2   /* Chosen so as to not conflict
-                                                with a real category number,
-                                                nor -1 already reserved */
+#  define IN_LOCALE_RUNTIME	(PL_curcop                                  \
+                              && CopHINTS_get(PL_curcop) & HINT_LOCALE)
+
    /* Returns TRUE if either form of the locale pragma is in effect */
 #  define IN_SOME_LOCALE_FORM_RUNTIME                                       \
-                     (PL_curcop && CopHINTS_get(PL_curcop) & (HINT_LOCALE))
+        cBOOL(CopHINTS_get(PL_curcop) & (HINT_LOCALE|HINT_LOCALE_PARTIAL))
 
-#  define IN_LOCALE_RUNTIME                                                 \
-      (   IN_SOME_LOCALE_FORM_RUNTIME                                       \
-       && is_in_locale_category_(false, /* runtime */                       \
-                                 PERL_IN_UNRESTRICTED_LOCALE_))
-#  define IN_LOCALE_COMPILETIME	                                            \
-      (   IN_SOME_LOCALE_FORM_COMPILETIME                                  \
-       && is_in_locale_category_(true, /* is compiling */                   \
-                                 PERL_IN_UNRESTRICTED_LOCALE_ ))
-
-#  define IN_SOME_LOCALE_FORM_COMPILETIME  cBOOL(PL_hints & (HINT_LOCALE))
+#  define IN_LOCALE_COMPILETIME	cBOOL(PL_hints & HINT_LOCALE)
+#  define IN_SOME_LOCALE_FORM_COMPILETIME                                   \
+                        cBOOL(PL_hints & (HINT_LOCALE|HINT_LOCALE_PARTIAL))
 
 /*
 =for apidoc_section $locale
@@ -8401,22 +6842,21 @@ the plain locale pragma without a parameter (S<C<use locale>>) is in effect.
 #  define IN_LC_ALL_COMPILETIME   IN_LOCALE_COMPILETIME
 #  define IN_LC_ALL_RUNTIME       IN_LOCALE_RUNTIME
 
-#  define IN_LC_PARTIAL_COMPILETIME   (     IN_SOME_LOCALE_FORM_COMPILETIME \
-                                       && ! IN_LOCALE_COMPILETIME)
-#  define IN_LC_PARTIAL_RUNTIME       (     IN_SOME_LOCALE_FORM_RUNTIME     \
-                                       && ! IN_LOCALE_RUNTIME)
+#  define IN_LC_PARTIAL_COMPILETIME   cBOOL(PL_hints & HINT_LOCALE_PARTIAL)
+#  define IN_LC_PARTIAL_RUNTIME                                             \
+              (PL_curcop && CopHINTS_get(PL_curcop) & HINT_LOCALE_PARTIAL)
 
 #  define IN_LC_COMPILETIME(category)                                       \
        (       IN_LC_ALL_COMPILETIME                                        \
         || (   IN_LC_PARTIAL_COMPILETIME                                    \
-            && Perl_is_in_locale_category_(aTHX_ TRUE, (category))))
+            && Perl__is_in_locale_category(aTHX_ TRUE, (category))))
 #  define IN_LC_RUNTIME(category)                                           \
       (IN_LC_ALL_RUNTIME || (IN_LC_PARTIAL_RUNTIME                          \
-                 && Perl_is_in_locale_category_(aTHX_ FALSE, (category))))
+                 && Perl__is_in_locale_category(aTHX_ FALSE, (category))))
 #  define IN_LC(category)  \
                     (IN_LC_COMPILETIME(category) || IN_LC_RUNTIME(category))
 
-#  if defined (PERL_CORE) || defined (PERL_IN_XSUB_RE) || defined(PERL_EXT_POSIX)
+#  if defined (PERL_CORE) || defined (PERL_IN_XSUB_RE)
 
      /* This internal macro should be called from places that operate under
       * locale rules.  If there is a problem with the current locale that
@@ -8428,7 +6868,7 @@ the plain locale pragma without a parameter (S<C<use locale>>) is in effect.
 #      define CHECK_AND_WARN_PROBLEMATIC_LOCALE_                              \
                 STMT_START {                                                  \
                     if (UNLIKELY(PL_warn_locale)) {                           \
-                        Perl_warn_problematic_locale();                       \
+                        Perl__warn_problematic_locale();                      \
                     }                                                         \
                 }  STMT_END
 #    else
@@ -8440,24 +6880,25 @@ the plain locale pragma without a parameter (S<C<use locale>>) is in effect.
       * and will do so if enabled.  The first takes a single code point
       * argument; the 2nd, is a pointer to the first byte of the UTF-8 encoded
       * string, and an end position which it won't try to read past */
-#    define CHECK_AND_OUTPUT_WIDE_LOCALE_CP_MSG_(cp)                        \
+#    define _CHECK_AND_OUTPUT_WIDE_LOCALE_CP_MSG(cp)                        \
         STMT_START {                                                        \
-            if (! IN_UTF8_CTYPE_LOCALE && ckWARN(WARN_LOCALE)) {            \
+            if (! PL_in_utf8_CTYPE_locale && ckWARN(WARN_LOCALE)) {         \
                 Perl_warner(aTHX_ packWARN(WARN_LOCALE),                    \
-                                       "Wide character (U+%" UVXf ") in %s under a non-UTF-8 locale",\
+                                       "Wide character (U+%" UVXf ") in %s",\
                                        (UV) cp, OP_DESC(PL_op));            \
             }                                                               \
         }  STMT_END
 
-#    define CHECK_AND_OUTPUT_WIDE_LOCALE_UTF8_MSG_(s, send)                 \
+#    define _CHECK_AND_OUTPUT_WIDE_LOCALE_UTF8_MSG(s, send)                 \
         STMT_START { /* Check if to warn before doing the conversion work */\
-            if (! IN_UTF8_CTYPE_LOCALE && ckWARN(WARN_LOCALE)) {            \
-                UV cp = utf8_to_uv_or_die((const U8 *) (s),                 \
-                                          (const U8 *) (send),              \
-                                          NULL);                            \
+            if (! PL_in_utf8_CTYPE_locale && ckWARN(WARN_LOCALE)) {         \
+                UV cp = utf8_to_uvchr_buf((U8 *) (s), (U8 *) (send), NULL); \
                 Perl_warner(aTHX_ packWARN(WARN_LOCALE),                    \
-                        "Wide character (U+%" UVXf ") in %s under a non-UTF-8 locale", \
-                        (UV) cp, OP_DESC(PL_op));                           \
+                    "Wide character (U+%" UVXf ") in %s",                   \
+                    (cp == 0)                                               \
+                     ? UNICODE_REPLACEMENT                                  \
+                     : (UV) cp,                                             \
+                    OP_DESC(PL_op));                                        \
             }                                                               \
         }  STMT_END
 
@@ -8477,12 +6918,232 @@ the plain locale pragma without a parameter (S<C<use locale>>) is in effect.
 #  define IN_LC_RUNTIME(category)          0
 #  define IN_LC(category)                  0
 #  define CHECK_AND_WARN_PROBLEMATIC_LOCALE_
-#  define CHECK_AND_OUTPUT_WIDE_LOCALE_UTF8_MSG_(s, send)
-#  define CHECK_AND_OUTPUT_WIDE_LOCALE_CP_MSG_(c)
+#  define _CHECK_AND_OUTPUT_WIDE_LOCALE_UTF8_MSG(s, send)
+#  define _CHECK_AND_OUTPUT_WIDE_LOCALE_CP_MSG(c)
 #endif
 
-#define locale_panic_via_(m, f, l)  Perl_locale_panic((m), __LINE__, f, l)
-#define locale_panic_(m)  locale_panic_via_((m), __FILE__, __LINE__)
+
+/* Locale/thread synchronization macros. */
+#if ! (   defined(USE_LOCALE)                                               \
+       &&    defined(USE_LOCALE_THREADS)                                    \
+       && (  ! defined(USE_THREAD_SAFE_LOCALE)                              \
+           || (   defined(HAS_LOCALECONV)                                   \
+               && (  ! defined(HAS_LOCALECONV_L)                            \
+                   ||  defined(TS_W32_BROKEN_LOCALECONV)))                  \
+           || (   defined(HAS_NL_LANGINFO)                                  \
+               && ! defined(HAS_THREAD_SAFE_NL_LANGINFO_L))                 \
+           || (defined(HAS_MBLEN)  && ! defined(HAS_MBRLEN))                \
+           || (defined(HAS_MBTOWC) && ! defined(HAS_MBRTOWC))               \
+           || (defined(HAS_WCTOMB) && ! defined(HAS_WCRTOMB))))
+
+/* The whole expression just above was complemented, so here we have no need
+ * for thread synchronization, most likely it would be that this isn't a
+ * threaded build. */
+#  define LOCALE_INIT
+#  define LOCALE_TERM
+#  define LC_NUMERIC_LOCK(cond)     NOOP
+#  define LC_NUMERIC_UNLOCK         NOOP
+#  define LOCALECONV_LOCK           NOOP
+#  define LOCALECONV_UNLOCK         NOOP
+#  define LOCALE_READ_LOCK          NOOP
+#  define LOCALE_READ_UNLOCK        NOOP
+#  define MBLEN_LOCK                NOOP
+#  define MBLEN_UNLOCK              NOOP
+#  define MBTOWC_LOCK               NOOP
+#  define MBTOWC_UNLOCK             NOOP
+#  define NL_LANGINFO_LOCK          NOOP
+#  define NL_LANGINFO_UNLOCK        NOOP
+#  define SETLOCALE_LOCK            NOOP
+#  define SETLOCALE_UNLOCK          NOOP
+#  define WCTOMB_LOCK               NOOP
+#  define WCTOMB_UNLOCK             NOOP
+#else
+
+   /* Here, we will need critical sections in locale handling, because one or
+    * more of the above conditions are true.  This could be because the
+    * platform doesn't have thread-safe locales, or that at least one of the
+    * locale-dependent functions in the core isn't thread-safe.  The latter
+    * case is generally because they return a pointer to a static buffer, which
+    * may be per-process instead of per-thread.  There are supposedly
+    * re-entrant, safe versions for all of them Perl currently uses (which the
+    * #if above checks for), but most platforms don't have all the needed ones
+    * available, and the Posix standard doesn't require nl_langinfo_l() to be
+    * fully thread-safe, so a Configure probe was written.  localeconv_l() is
+    * uncommon, and judging by bug reports on the web, some earlier library
+    * localeconv_l versions were broken, so perhaps a probe is in order for
+    * that, but it would be a pain to write.
+    *
+    * On non-thread-safe systems, some of the above functions are vulnerable to
+    * races should another thread get control and change the locale in the
+    * middle of their execution.
+    *
+    * We currently use a single mutex for all these cases.  This solves both
+    * the problem of another thread changing the locale, and the buffer being
+    * overwritten (the code copies the results to a safe place before releasing
+    * the mutex).  Ideally, for locale thread-safe platforms where the only
+    * issue is another thread clobbering the function's static buffer, there
+    * would be a separate mutex for each such buffer.  Otherwise, things get
+    * locked that don't need to.  But, it is not expected that any of these
+    * will be called frequently, and the locked interval should be short, and
+    * modern platforms will have reentrant versions (which don't lock) for
+    * almost all of them, so khw thinks a single mutex should suffice. */
+#  define LOCALE_LOCK_                                                      \
+        STMT_START {                                                        \
+            DEBUG_Lv(PerlIO_printf(Perl_debug_log,                          \
+                    "%s: %d: locking locale\n", __FILE__, __LINE__));       \
+            MUTEX_LOCK(&PL_locale_mutex);                                   \
+        } STMT_END
+#  define LOCALE_UNLOCK_                                                    \
+        STMT_START {                                                        \
+            DEBUG_Lv(PerlIO_printf(Perl_debug_log,                          \
+                   "%s: %d: unlocking locale\n", __FILE__, __LINE__));      \
+            MUTEX_UNLOCK(&PL_locale_mutex);                                 \
+        } STMT_END
+
+   /* We do define a different macro for each case; then if we want to have
+    * separate mutexes for some of them, the only changes needed are here.
+    * Define just the necessary macros.  The compiler should then croak if the
+    * #ifdef's in the code are incorrect */
+#  if defined(HAS_LOCALECONV) && (  ! defined(USE_POSIX_2008_LOCALE)        \
+                                 || ! defined(HAS_LOCALECONV_L)             \
+                                 ||   defined(TS_W32_BROKEN_LOCALECONV))
+#    define LOCALECONV_LOCK   LOCALE_LOCK_
+#    define LOCALECONV_UNLOCK LOCALE_UNLOCK_
+#  endif
+#  if defined(HAS_NL_LANGINFO) && (   ! defined(HAS_THREAD_SAFE_NL_LANGINFO_L) \
+                                   || ! defined(USE_POSIX_2008_LOCALE))
+#    define NL_LANGINFO_LOCK   LOCALE_LOCK_
+#    define NL_LANGINFO_UNLOCK LOCALE_UNLOCK_
+#  endif
+#  if defined(HAS_MBLEN) && ! defined(HAS_MBRLEN)
+#    define MBLEN_LOCK   LOCALE_LOCK_
+#    define MBLEN_UNLOCK LOCALE_UNLOCK_
+#  endif
+#  if defined(HAS_MBTOWC) && ! defined(HAS_MBRTOWC)
+#    define MBTOWC_LOCK   LOCALE_LOCK_
+#    define MBTOWC_UNLOCK LOCALE_UNLOCK_
+#  endif
+#  if defined(HAS_WCTOMB) && ! defined(HAS_WCRTOMB)
+#    define WCTOMB_LOCK   LOCALE_LOCK_
+#    define WCTOMB_UNLOCK LOCALE_UNLOCK_
+#  endif
+#  if defined(USE_THREAD_SAFE_LOCALE)
+     /* On locale thread-safe systems, we don't need these workarounds */
+#    define LOCALE_TERM_LC_NUMERIC_   NOOP
+#    define LOCALE_INIT_LC_NUMERIC_   NOOP
+#    define LC_NUMERIC_LOCK(cond)   NOOP
+#    define LC_NUMERIC_UNLOCK       NOOP
+#    define LOCALE_INIT_LC_NUMERIC_ NOOP
+#    define LOCALE_TERM_LC_NUMERIC_ NOOP
+
+     /* There may be instance core where we this is invoked yet should do
+      * nothing.  Rather than have #ifdef's around them, define it here */
+#    define SETLOCALE_LOCK    NOOP
+#    define SETLOCALE_UNLOCK  NOOP
+#  else
+#    define SETLOCALE_LOCK   LOCALE_LOCK_
+#    define SETLOCALE_UNLOCK LOCALE_UNLOCK_
+
+    /* On platforms without per-thread locales, when another thread can switch
+     * our locale, we need another mutex to create critical sections where we
+     * want the LC_NUMERIC locale to be locked into either the C (standard)
+     * locale, or the underlying locale, so that other threads interrupting
+     * this one don't change it to the wrong state before we've had a chance to
+     * complete our operation.  It can stay locked over an entire printf
+     * operation, for example.  And so is made distinct from the LOCALE_LOCK
+     * mutex.
+     *
+     * This simulates kind of a general semaphore.  The current thread will
+     * lock the mutex if the per-thread variable is zero, and then increments
+     * that variable.  Each corresponding UNLOCK decrements the variable until
+     * it is 0, at which point it actually unlocks the mutex.  Since the
+     * variable is per-thread, there is no race with other threads.
+     *
+     * The single argument is a condition to test for, and if true, to panic,
+     * as this would be an attempt to complement the LC_NUMERIC state, and
+     * we're not supposed to because it's locked.
+     *
+     * Clang improperly gives warnings for this, if not silenced:
+     * https://clang.llvm.org/docs/ThreadSafetyAnalysis.html#conditional-locks
+     *
+     * If LC_NUMERIC_LOCK is combined with one of the LOCKs above, calls to
+     * that and its corresponding unlock should be contained entirely within
+     * the locked portion of LC_NUMERIC.  Those mutexes should be used only in
+     * very short sections of code, while LC_NUMERIC_LOCK may span more
+     * operations.  By always following this convention, deadlock should be
+     * impossible.  But if necessary, the two mutexes could be combined. */
+#    define LC_NUMERIC_LOCK(cond_to_panic_if_already_locked)                \
+        CLANG_DIAG_IGNORE(-Wthread-safety)	     	                    \
+        STMT_START {                                                        \
+            if (PL_lc_numeric_mutex_depth <= 0) {                           \
+                MUTEX_LOCK(&PL_lc_numeric_mutex);                           \
+                PL_lc_numeric_mutex_depth = 1;                              \
+                DEBUG_Lv(PerlIO_printf(Perl_debug_log,                      \
+                         "%s: %d: locking lc_numeric; depth=1\n",           \
+                         __FILE__, __LINE__));                              \
+            }                                                               \
+            else {                                                          \
+                PL_lc_numeric_mutex_depth++;                                \
+                DEBUG_Lv(PerlIO_printf(Perl_debug_log,                      \
+                        "%s: %d: avoided lc_numeric_lock; new depth=%d\n",  \
+                        __FILE__, __LINE__, PL_lc_numeric_mutex_depth));    \
+                if (cond_to_panic_if_already_locked) {                      \
+                    Perl_croak_nocontext("panic: %s: %d: Trying to change"  \
+                                         " LC_NUMERIC incompatibly",        \
+                                         __FILE__, __LINE__);               \
+                }                                                           \
+            }                                                               \
+        } STMT_END
+
+#    define LC_NUMERIC_UNLOCK                                               \
+        STMT_START {                                                        \
+            if (PL_lc_numeric_mutex_depth <= 1) {                           \
+                MUTEX_UNLOCK(&PL_lc_numeric_mutex);                         \
+                PL_lc_numeric_mutex_depth = 0;                              \
+                DEBUG_Lv(PerlIO_printf(Perl_debug_log,                      \
+                         "%s: %d: unlocking lc_numeric; depth=0\n",         \
+                         __FILE__, __LINE__));                              \
+            }                                                               \
+            else {                                                          \
+                PL_lc_numeric_mutex_depth--;                                \
+                DEBUG_Lv(PerlIO_printf(Perl_debug_log,                      \
+                        "%s: %d: avoided lc_numeric_unlock; new depth=%d\n",\
+                        __FILE__, __LINE__, PL_lc_numeric_mutex_depth));    \
+            }                                                               \
+        } STMT_END                                                          \
+        CLANG_DIAG_RESTORE
+
+#    define LOCALE_INIT_LC_NUMERIC_   MUTEX_INIT(&PL_lc_numeric_mutex)
+#    define LOCALE_TERM_LC_NUMERIC_   MUTEX_DESTROY(&PL_lc_numeric_mutex)
+#  endif
+
+#  ifdef USE_POSIX_2008_LOCALE
+     /* We have a locale object holding the 'C' locale for Posix 2008 */
+#    define LOCALE_TERM_POSIX_2008_                                         \
+                    STMT_START {                                            \
+                        if (PL_C_locale_obj) {                              \
+                            /* Make sure we aren't using the locale         \
+                             * space we are about to free */                \
+                            uselocale(LC_GLOBAL_LOCALE);                    \
+                            freelocale(PL_C_locale_obj);                    \
+                            PL_C_locale_obj = (locale_t) NULL;              \
+                        }                                                   \
+                    } STMT_END
+#  else
+#    define LOCALE_TERM_POSIX_2008_  NOOP
+#  endif
+
+#  define LOCALE_INIT           STMT_START {                                \
+                                    MUTEX_INIT(&PL_locale_mutex);           \
+                                    LOCALE_INIT_LC_NUMERIC_;                \
+                                } STMT_END
+
+#  define LOCALE_TERM           STMT_START {                                \
+                                    MUTEX_DESTROY(&PL_locale_mutex);        \
+                                    LOCALE_TERM_LC_NUMERIC_;                \
+                                    LOCALE_TERM_POSIX_2008_;                \
+                                } STMT_END
+#endif
 
 #ifdef USE_LOCALE_NUMERIC
 
@@ -8640,37 +7301,34 @@ cannot have changed since the precalculation.
  * khw believes the reason for the variables instead of the bits in a single
  * word is to avoid having to have masking instructions. */
 
-#  define NOT_IN_NUMERIC_STANDARD_ (! PL_numeric_standard)
+#  define _NOT_IN_NUMERIC_STANDARD (! PL_numeric_standard)
 
-/* This macro is designed to be a helper macro when we think an operation needs
- * to take place in the underlying numeric locale category.  When 'true', the
- * caller will attempt to toggle to that category.  But a later addition was an
- * override that prevents that toggle when PL_numeric_standard >= 2.  The name
- * of the macro was not changed when this was added. */
-#  define NOT_IN_NUMERIC_UNDERLYING_                                        \
+/* We can lock the category to stay in the C locale, making requests to the
+ * contrary be noops, in the dynamic scope by setting PL_numeric_standard to 2.
+ * */
+#  define _NOT_IN_NUMERIC_UNDERLYING                                        \
                     (! PL_numeric_underlying && PL_numeric_standard < 2)
 
 #  define DECLARATION_FOR_LC_NUMERIC_MANIPULATION                           \
-    void (*restore_LC_NUMERIC_function_)(pTHX_ const char * const file,     \
-                                               const line_t line) = NULL
+    void (*_restore_LC_NUMERIC_function)(pTHX) = NULL
 
 #  define STORE_LC_NUMERIC_SET_TO_NEEDED_IN(in)                             \
         STMT_START {                                                        \
-            bool in_lc_numeric_ = (in);                                     \
+            bool _in_lc_numeric = (in);                                     \
             LC_NUMERIC_LOCK(                                                \
-                    (   (  in_lc_numeric_ && NOT_IN_NUMERIC_UNDERLYING_)    \
-                     || (! in_lc_numeric_ && NOT_IN_NUMERIC_STANDARD_)));   \
-            if (in_lc_numeric_) {                                           \
-                if (NOT_IN_NUMERIC_UNDERLYING_) {                           \
-                    Perl_set_numeric_underlying(aTHX_ __FILE__, __LINE__);  \
-                    restore_LC_NUMERIC_function_                            \
+                    (   (  _in_lc_numeric && _NOT_IN_NUMERIC_UNDERLYING)    \
+                     || (! _in_lc_numeric && _NOT_IN_NUMERIC_STANDARD)));   \
+            if (_in_lc_numeric) {                                           \
+                if (_NOT_IN_NUMERIC_UNDERLYING) {                           \
+                    Perl_set_numeric_underlying(aTHX);                      \
+                    _restore_LC_NUMERIC_function                            \
                                             = &Perl_set_numeric_standard;   \
                 }                                                           \
             }                                                               \
             else {                                                          \
-                if (NOT_IN_NUMERIC_STANDARD_) {                             \
-                    Perl_set_numeric_standard(aTHX_ __FILE__, __LINE__);    \
-                    restore_LC_NUMERIC_function_                            \
+                if (_NOT_IN_NUMERIC_STANDARD) {                             \
+                    Perl_set_numeric_standard(aTHX);                        \
+                    _restore_LC_NUMERIC_function                            \
                                             = &Perl_set_numeric_underlying; \
                 }                                                           \
             }                                                               \
@@ -8681,33 +7339,29 @@ cannot have changed since the precalculation.
 
 #  define RESTORE_LC_NUMERIC()                                              \
         STMT_START {                                                        \
-            if (restore_LC_NUMERIC_function_) {                             \
-                restore_LC_NUMERIC_function_(aTHX_ __FILE__, __LINE__);     \
+            if (_restore_LC_NUMERIC_function) {                             \
+                _restore_LC_NUMERIC_function(aTHX);                         \
             }                                                               \
             LC_NUMERIC_UNLOCK;                                              \
         } STMT_END
 
-/* The next two macros should be rarely used, and only after being sure that
- * this is what is needed */
+/* The next two macros set unconditionally.  These should be rarely used, and
+ * only after being sure that this is what is needed */
 #  define SET_NUMERIC_STANDARD()                                            \
         STMT_START {                                                        \
             DEBUG_Lv(PerlIO_printf(Perl_debug_log,                          \
-                               "%s: %" LINE_Tf ": lc_numeric standard=%d\n",\
-                               __FILE__, (line_t)__LINE__,                  \
-                               PL_numeric_standard));                       \
-            if (UNLIKELY(NOT_IN_NUMERIC_STANDARD_)) {                       \
-                Perl_set_numeric_standard(aTHX_ __FILE__, __LINE__);        \
-            }                                                               \
+                               "%s: %d: lc_numeric standard=%d\n",          \
+                                __FILE__, __LINE__, PL_numeric_standard));  \
+            Perl_set_numeric_standard(aTHX);                                \
             DEBUG_Lv(PerlIO_printf(Perl_debug_log,                          \
-                     "%s: %" LINE_Tf ": lc_numeric standard=%d\n",          \
-                     __FILE__, (line_t)__LINE__, PL_numeric_standard));     \
+                                 "%s: %d: lc_numeric standard=%d\n",        \
+                                 __FILE__, __LINE__, PL_numeric_standard)); \
         } STMT_END
 
 #  define SET_NUMERIC_UNDERLYING()                                          \
         STMT_START {                                                        \
-          /*assert(PL_locale_mutex_depth > 0);*/                            \
-            if (NOT_IN_NUMERIC_UNDERLYING_) {                               \
-                Perl_set_numeric_underlying(aTHX_ __FILE__, __LINE__);      \
+            if (_NOT_IN_NUMERIC_UNDERLYING) {                               \
+                Perl_set_numeric_underlying(aTHX);                          \
             }                                                               \
         } STMT_END
 
@@ -8715,10 +7369,10 @@ cannot have changed since the precalculation.
  * the RESTORE_foo ones called to switch back, but only if need be */
 #  define STORE_LC_NUMERIC_SET_STANDARD()                                   \
         STMT_START {                                                        \
-            LC_NUMERIC_LOCK(NOT_IN_NUMERIC_STANDARD_);                      \
-            if (NOT_IN_NUMERIC_STANDARD_) {                                 \
-                restore_LC_NUMERIC_function_ = &Perl_set_numeric_underlying;\
-                Perl_set_numeric_standard(aTHX_ __FILE__, __LINE__);        \
+            LC_NUMERIC_LOCK(_NOT_IN_NUMERIC_STANDARD);                      \
+            if (_NOT_IN_NUMERIC_STANDARD) {                                 \
+                _restore_LC_NUMERIC_function = &Perl_set_numeric_underlying;\
+                Perl_set_numeric_standard(aTHX);                            \
             }                                                               \
         } STMT_END
 
@@ -8726,30 +7380,25 @@ cannot have changed since the precalculation.
  * locale'.  This is principally in the POSIX:: functions */
 #  define STORE_LC_NUMERIC_FORCE_TO_UNDERLYING()                            \
         STMT_START {                                                        \
-            LC_NUMERIC_LOCK(NOT_IN_NUMERIC_UNDERLYING_);                    \
-            if (NOT_IN_NUMERIC_UNDERLYING_) {                               \
-                Perl_set_numeric_underlying(aTHX_ __FILE__, __LINE__);      \
-                restore_LC_NUMERIC_function_ = &Perl_set_numeric_standard;  \
+            LC_NUMERIC_LOCK(_NOT_IN_NUMERIC_UNDERLYING);                    \
+            if (_NOT_IN_NUMERIC_UNDERLYING) {                               \
+                Perl_set_numeric_underlying(aTHX);                          \
+                _restore_LC_NUMERIC_function = &Perl_set_numeric_standard;  \
             }                                                               \
         } STMT_END
 
-/* Lock/unlock changes to LC_NUMERIC.  This needs to be recursively callable.
- * The highest level caller is responsible for making sure that LC_NUMERIC is
- * set to a locale with a dot radix character.  These deliberately don't check
- * for the internal state being so, as they can be called from code that is not
- * party to the internal conventions, namely 'version' (vutil.c).
- * PL_numeric_standard changing doesn't affect anything about what locale is in
- * effect, etc.  [perl #128207] */
-#  define DISABLE_LC_NUMERIC_CHANGES()                                      \
+/* Lock/unlock to the C locale until unlock is called.  This needs to be
+ * recursively callable.  [perl #128207] */
+#  define LOCK_LC_NUMERIC_STANDARD()                                        \
         STMT_START {                                                        \
             DEBUG_Lv(PerlIO_printf(Perl_debug_log,                          \
-                    "%s: %" LINE_Tf ": lc_numeric_standard now locked to"   \
-                    " depth %d\n", __FILE__, (line_t) __LINE__,             \
-                    PL_numeric_standard));                                  \
+                    "%s: %d: lc_numeric_standard now locked to depth %d\n", \
+                    __FILE__, __LINE__, PL_numeric_standard));              \
+            __ASSERT_(PL_numeric_standard)                                  \
             PL_numeric_standard++;                                          \
         } STMT_END
 
-#  define REENABLE_LC_NUMERIC_CHANGES()                                     \
+#  define UNLOCK_LC_NUMERIC_STANDARD()                                      \
         STMT_START {                                                        \
             if (PL_numeric_standard > 1) {                                  \
                 PL_numeric_standard--;                                      \
@@ -8758,7 +7407,7 @@ cannot have changed since the precalculation.
                 assert(0);                                                  \
             }                                                               \
             DEBUG_Lv(PerlIO_printf(Perl_debug_log,                          \
-                     "%s: %" LINE_Tf ": ",  __FILE__, (line_t) __LINE__);   \
+                                   "%s: %d: ",  __FILE__, __LINE__);        \
                     if (PL_numeric_standard <= 1)                           \
                         PerlIO_printf(Perl_debug_log,                       \
                                       "lc_numeric_standard now unlocked\n");\
@@ -8767,24 +7416,13 @@ cannot have changed since the precalculation.
                                                      PL_numeric_standard););\
         } STMT_END
 
-/* Essentially synonyms for the above.  The LOCK asserts at the top level that
- * we are in a locale equivalent to C.  By including the top level, this can be
- * recursively called from chains which include DISABLE_LC_NUMERIC_CHANGES().
- * */
-#  define LOCK_LC_NUMERIC_STANDARD()                                        \
-        STMT_START {                                                        \
-            assert(PL_numeric_standard > 0 || PL_numeric_standard);         \
-            DISABLE_LC_NUMERIC_CHANGES();                                   \
-        } STMT_END
-#  define UNLOCK_LC_NUMERIC_STANDARD()  REENABLE_LC_NUMERIC_CHANGES()
-
 #  define WITH_LC_NUMERIC_SET_TO_NEEDED_IN(in_lc_numeric, block)            \
         STMT_START {                                                        \
             DECLARATION_FOR_LC_NUMERIC_MANIPULATION;                        \
             STORE_LC_NUMERIC_SET_TO_NEEDED_IN(in_lc_numeric);               \
             block;                                                          \
             RESTORE_LC_NUMERIC();                                           \
-        } STMT_END
+        } STMT_END;
 
 #  define WITH_LC_NUMERIC_SET_TO_NEEDED(block) \
         WITH_LC_NUMERIC_SET_TO_NEEDED_IN(IN_LC(LC_NUMERIC), block)
@@ -8802,14 +7440,45 @@ cannot have changed since the precalculation.
 #  define RESTORE_LC_NUMERIC()
 #  define LOCK_LC_NUMERIC_STANDARD()
 #  define UNLOCK_LC_NUMERIC_STANDARD()
-#  define DISABLE_LC_NUMERIC_CHANGES()
-#  define REENABLE_LC_NUMERIC_CHANGES()
 #  define WITH_LC_NUMERIC_SET_TO_NEEDED_IN(in_lc_numeric, block) \
     STMT_START { block; } STMT_END
 #  define WITH_LC_NUMERIC_SET_TO_NEEDED(block) \
     STMT_START { block; } STMT_END
 
 #endif /* !USE_LOCALE_NUMERIC */
+
+#ifdef USE_LOCALE_THREADS
+#  define ENV_LOCK            PERL_WRITE_LOCK(&PL_env_mutex)
+#  define ENV_UNLOCK          PERL_WRITE_UNLOCK(&PL_env_mutex)
+#  define ENV_READ_LOCK       PERL_READ_LOCK(&PL_env_mutex)
+#  define ENV_READ_UNLOCK     PERL_READ_UNLOCK(&PL_env_mutex)
+#  define ENV_INIT            PERL_RW_MUTEX_INIT(&PL_env_mutex)
+#  define ENV_TERM            PERL_RW_MUTEX_DESTROY(&PL_env_mutex)
+
+   /* On platforms where the static buffer contained in getenv() is per-thread
+    * rather than process-wide, another thread executing a getenv() at the same
+    * time won't destroy ours before we have copied the result safely away and
+    * unlocked the mutex.  On such platforms (which is most), we can have many
+    * readers of the environment at the same time. */
+#  ifdef GETENV_PRESERVES_OTHER_THREAD
+#    define GETENV_LOCK    ENV_READ_LOCK
+#    define GETENV_UNLOCK  ENV_READ_UNLOCK
+#  else
+     /* If, on the other hand, another thread could zap our getenv() return, we
+      * need to keep them from executing until we are done */
+#    define GETENV_LOCK    ENV_LOCK
+#    define GETENV_UNLOCK  ENV_UNLOCK
+#  endif
+#else
+#  define ENV_LOCK        NOOP
+#  define ENV_UNLOCK      NOOP
+#  define ENV_READ_LOCK   NOOP
+#  define ENV_READ_UNLOCK NOOP
+#  define ENV_INIT        NOOP
+#  define ENV_TERM        NOOP
+#  define GETENV_LOCK     NOOP
+#  define GETENV_UNLOCK   NOOP
+#endif
 
 #ifndef PERL_NO_INLINE_FUNCTIONS
 /* Static inline funcs that depend on includes and declarations above.
@@ -8834,13 +7503,45 @@ END_EXTERN_C
 
 #endif
 
+/* Some critical sections need to lock both the locale and the environment.
+ * XXX khw intends to change this to lock both mutexes, but that brings up
+ * issues of potential deadlock, so should be done at the beginning of a
+ * development cycle.  So for now, it just locks the environment.  Note that
+ * many modern platforms are locale-thread-safe anyway, so locking the locale
+ * mutex is a no-op anyway */
+#define ENV_LOCALE_LOCK     ENV_LOCK
+#define ENV_LOCALE_UNLOCK   ENV_UNLOCK
+
+/* And some critical sections care only that no one else is writing either the
+ * locale nor the environment.  XXX Again this is for the future.  This can be
+ * simulated with using COND_WAIT in thread.h */
+#define ENV_LOCALE_READ_LOCK     ENV_LOCALE_LOCK
+#define ENV_LOCALE_READ_UNLOCK   ENV_LOCALE_UNLOCK
+
 /*
 
 =for apidoc_section $numeric
 
-=for apidoc_defn AmTR|NV|Strtod|NN const char * const s|NULLOK char **e
+=for apidoc AmTR|NV|Strtod|NN const char * const s|NULLOK char ** e
+
+This is a synonym for L</my_strtod>.
+
+=for apidoc AmTR|NV|Strtol|NN const char * const s|NULLOK char ** e|int base
+
+Platform and configuration independent C<strtol>.  This expands to the
+appropriate C<strotol>-like function based on the platform and F<Configure>
+options>.  For example it could expand to C<strtoll> or C<strtoq> instead of
+C<strtol>.
+
+=for apidoc AmTR|NV|Strtoul|NN const char * const s|NULLOK char ** e|int base
+
+Platform and configuration independent C<strtoul>.  This expands to the
+appropriate C<strotoul>-like function based on the platform and F<Configure>
+options>.  For example it could expand to C<strtoull> or C<strtouq> instead of
+C<strtoul>.
 
 =cut
+
 */
 
 #define Strtod                          my_strtod
@@ -8852,17 +7553,6 @@ END_EXTERN_C
 #  define Perl_strtod   Strtod
 #endif
 
-
-/*
-=for apidoc AmTR|NV|Strtol|NN const char * const s|NULLOK char ** e|int base
-
-Platform and configuration independent C<strtol>.  This expands to the
-appropriate C<strotol>-like function based on the platform and F<Configure>
-options>.  For example it could expand to C<strtoll> or C<strtoq> instead of
-C<strtol>.
-
-=cut
-*/
 #if !defined(Strtol) && defined(USE_64_BIT_INT) && defined(IV_IS_QUAD) && \
         (QUADKIND == QUAD_IS_LONG_LONG || QUADKIND == QUAD_IS___INT64)
 #    ifdef __hpux
@@ -8897,18 +7587,6 @@ C<strtol>.
 #   endif
 #endif
 
-
-/*
-=for apidoc AmTR|NV|Strtoul|NN const char * const s|NULLOK char ** e|int base
-
-Platform and configuration independent C<strtoul>.  This expands to the
-appropriate C<strotoul>-like function based on the platform and F<Configure>
-options>.  For example it could expand to C<strtoull> or C<strtouq> instead of
-C<strtoul>.
-
-=cut
-
-*/
 #if !defined(Strtoul) && defined(USE_64_BIT_INT) && defined(UV_IS_QUAD) && \
         (QUADKIND == QUAD_IS_LONG_LONG || QUADKIND == QUAD_IS___INT64)
 #    ifdef __hpux
@@ -8935,6 +7613,14 @@ C<strtoul>.
 #   define Atoul(s)	Strtoul(s, NULL, 10)
 #endif
 
+#define grok_bin(s,lp,fp,rp)                                                \
+                    grok_bin_oct_hex(s, lp, fp, rp, 1, CC_BINDIGIT_, 'b')
+#define grok_oct(s,lp,fp,rp)                                                \
+                    (*(fp) |= PERL_SCAN_DISALLOW_PREFIX,                    \
+                    grok_bin_oct_hex(s, lp, fp, rp, 3, CC_OCTDIGIT_, '\0'))
+#define grok_hex(s,lp,fp,rp)                                                \
+                    grok_bin_oct_hex(s, lp, fp, rp, 4, CC_XDIGIT_, 'x')
+
 #ifndef PERL_SCRIPT_MODE
 #define PERL_SCRIPT_MODE "r"
 #endif
@@ -8949,8 +7635,28 @@ C<strtoul>.
  * massively.
  */
 
+#ifndef PERL_MICRO
+#      ifndef PERL_ASYNC_CHECK
+#              if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+#                      define PERL_ASYNC_CHECK() \
+                do { \
+                    if (UNLIKELY(Perl_ios_interpreter_consume_termination())) { \
+                        PL_exit_flags |= PERL_EXIT_EXPECTED; \
+                        my_exit(0); \
+                    } \
+                    Perl_ios_pseudofork_dispatch_parent_events(aTHX); \
+                    if (UNLIKELY(PL_sig_pending)) \
+                        PL_signalhook(aTHX); \
+                } while (0)
+#              else
+#                      define PERL_ASYNC_CHECK() \
+                if (UNLIKELY(PL_sig_pending)) PL_signalhook(aTHX)
+#              endif
+#      endif
+#endif
+
 #ifndef PERL_ASYNC_CHECK
-#define PERL_ASYNC_CHECK() if (UNLIKELY(PL_sig_pending)) PL_signalhook(aTHX)
+#   define PERL_ASYNC_CHECK()  NOOP
 #endif
 
 /*
@@ -9005,9 +7711,7 @@ C<strtoul>.
  *    "DynaLoader::_guts" XS_VERSION
  *    XXX in the current implementation, this string is ignored.
  * 2. Declare a typedef named my_cxt_t that is a structure that contains
- *    all the data that needs to be interpreter-local that perl controls.  This
- *    doesn't include things that libc controls, such as the uselocale object
- *    in Configurations that use it.
+ *    all the data that needs to be interpreter-local.
  * 3. Use the START_MY_CXT macro after the declaration of my_cxt_t.
  * 4. Use the MY_CXT_INIT macro such that it is called exactly once
  *    (typically put in the BOOT: section).
@@ -9156,10 +7860,49 @@ EXTERN_C int flock(int fd, int op);
 #define IS_NUMBER_TRAILING            0x40 /* number has trailing trash */
 
 /*
-=for apidoc_defn AmdR|bool|GROK_NUMERIC_RADIX|NN const char **sp|NN const char *send
+=for apidoc_section $numeric
+
+=for apidoc AmdR|bool|GROK_NUMERIC_RADIX|NN const char **sp|NN const char *send
+
+A synonym for L</grok_numeric_radix>
+
 =cut
 */
 #define GROK_NUMERIC_RADIX(sp, send) grok_numeric_radix(sp, send)
+
+/* Number scan flags.  All are used for input, the ones used for output are so
+ * marked */
+#define PERL_SCAN_ALLOW_UNDERSCORES   0x01 /* grok_??? accept _ in numbers */
+#define PERL_SCAN_DISALLOW_PREFIX     0x02 /* grok_??? reject 0x in hex etc */
+
+/* grok_??? input: ignored; output: found overflow */
+#define PERL_SCAN_GREATER_THAN_UV_MAX 0x04
+
+/* grok_??? don't warn about illegal digits.  To preserve total backcompat,
+ * this isn't set on output if one is found.  Instead, see
+ * PERL_SCAN_NOTIFY_ILLDIGIT. */
+#define PERL_SCAN_SILENT_ILLDIGIT     0x08
+
+#define PERL_SCAN_TRAILING            0x10 /* grok_number_flags() allow trailing
+                                              and set IS_NUMBER_TRAILING */
+
+/* These are considered experimental, so not exposed publicly */
+#if defined(PERL_CORE) || defined(PERL_EXT)
+/* grok_??? don't warn about very large numbers which are <= UV_MAX;
+ * output: found such a number */
+#  define PERL_SCAN_SILENT_NON_PORTABLE 0x20
+
+/* If this is set on input, and no illegal digit is found, it will be cleared
+ * on output; otherwise unchanged */
+#  define PERL_SCAN_NOTIFY_ILLDIGIT 0x40
+
+/* Don't warn on overflow; output flag still set */
+#  define PERL_SCAN_SILENT_OVERFLOW 0x80
+
+/* Forbid a leading underscore, which the other one doesn't */
+#  define PERL_SCAN_ALLOW_MEDIAL_UNDERSCORES (0x100|PERL_SCAN_ALLOW_UNDERSCORES)
+#endif
+
 
 /* to let user control profiling */
 #ifdef PERL_GPROF_CONTROL
@@ -9271,6 +8014,18 @@ so no C<x++>.
 #  define do_aexec(really, mark,sp)	do_aexec5(really, mark, sp, 0, 0)
 #endif
 
+
+/*
+=for apidoc_section $utility
+
+=for apidoc Am|bool|IS_SAFE_SYSCALL|NN const char *pv|STRLEN len|NN const char *what|NN const char *op_name
+
+Same as L</is_safe_syscall>.
+
+=cut
+
+Allows one ending \0
+*/
 #define IS_SAFE_SYSCALL(p, len, what, op_name) (Perl_is_safe_syscall(aTHX_ (p), (len), (what), (op_name)))
 
 #define IS_SAFE_PATHNAME(p, len, op_name) IS_SAFE_SYSCALL((p), (len), "pathname", (op_name))
@@ -9298,7 +8053,7 @@ so no C<x++>.
 #define PERL_PV_ESCAPE_NONASCII     0x000400
 #define PERL_PV_ESCAPE_FIRSTCHAR    0x000800
 
-#define PERL_PV_ESCAPE_ALL          0x001000
+#define PERL_PV_ESCAPE_ALL            0x001000
 #define PERL_PV_ESCAPE_NOBACKSLASH  0x002000
 #define PERL_PV_ESCAPE_NOCLEAR      0x004000
 #define PERL_PV_PRETTY_NOCLEAR      PERL_PV_ESCAPE_NOCLEAR
@@ -9309,18 +8064,6 @@ so no C<x++>.
 
 /* Escape PV with all hex, including NUL. */
 #define PERL_PV_ESCAPE_DWIM_ALL_HEX 0x020000
-
-/* Do not escape word characters, alters meaning of other flags */
-#define PERL_PV_ESCAPE_NON_WC       0x040000
-#define PERL_PV_ESCAPE_TRUNC_MIDDLE 0x080000
-
-#define PERL_PV_PRETTY_QUOTEDPREFIX (   \
-        PERL_PV_PRETTY_ELLIPSES |       \
-        PERL_PV_PRETTY_QUOTE    |       \
-        PERL_PV_ESCAPE_NONASCII |       \
-        PERL_PV_ESCAPE_NON_WC   |       \
-        PERL_PV_ESCAPE_TRUNC_MIDDLE |   \
-        0)
 
 
 /* used by pv_display in dump.c*/
@@ -10024,104 +8767,6 @@ END_EXTERN_C
 
 #endif /* DOUBLE_HAS_NAN */
 
-/* these are used to facilitate the env var PERL_RAND_SEED,
- * which allows consistent behavior from code that calls
- * srand() with no arguments, either explicitly or implicitly.
- */
-#define PERL_SRAND_OVERRIDE_NEXT() PERL_XORSHIFT32_A(PL_srand_override_next);
-
-#define PERL_SRAND_OVERRIDE_NEXT_INIT() STMT_START {    \
-    PL_srand_override = PL_srand_override_next;         \
-    PERL_SRAND_OVERRIDE_NEXT();                         \
-} STMT_END
-
-#define PERL_SRAND_OVERRIDE_GET(into) STMT_START {      \
-    into= PL_srand_override;                            \
-    PERL_SRAND_OVERRIDE_NEXT_INIT();                    \
-} STMT_END
-
-#define PERL_SRAND_OVERRIDE_NEXT_CHILD() STMT_START {   \
-    PERL_XORSHIFT32_B(PL_srand_override_next);          \
-    PERL_SRAND_OVERRIDE_NEXT_INIT();                    \
-} STMT_END
-
-#define PERL_SRAND_OVERRIDE_NEXT_PARENT() \
-    PERL_SRAND_OVERRIDE_NEXT()
-
-/* in something like
- *
- * perl -le'sub f { eval "BEGIN{ f() }" }'
- *
- * Each iteration chews up 8 stacks frames, and we will eventually SEGV
- * due to C stack overflow.
- *
- * This define provides a maximum limit to prevent the SEGV. Such code is
- * unusual, so it unlikely we need a very large number here.
- */
-#ifndef PERL_MAX_NESTED_EVAL_BEGIN_BLOCKS_DEFAULT
-#define PERL_MAX_NESTED_EVAL_BEGIN_BLOCKS_DEFAULT 1000
-#endif
-/* ${^MAX_NESTED_EVAL_BEGIN_BLOCKS} */
-#define PERL_VAR_MAX_NESTED_EVAL_BEGIN_BLOCKS "\015AX_NESTED_EVAL_BEGIN_BLOCKS"
-
-/* Defines like this make it easier to do porting/diag.t. They are no-
- * ops that return their argument which can be used to hint to diag.t
- * that a string is actually an error message. By putting the category
- * information into the macro name it considerably simplifies extended
- * diag.t to support these cases. Feel free to add more.
- *
- * While it seems tempting to try to convert all of our diagnostics to
- * this format, it would miss part of the point of diag.t in that it
- * detects NEW diagnostics, which would not necessarily use these
- * macros. The macros instead exist where we know we have an error
- * message that isnt being picked up by diag.t because it is declared
- * as a string independently of the function it is fed to, something
- * diag.t can never handle right without help.
- */
-#define PERL_DIAG_STR_(x)           ("" x "")
-#define PERL_DIAG_WARN_SYNTAX(x)    PERL_DIAG_STR_(x)
-#define PERL_DIAG_DIE_SYNTAX(x)     PERL_DIAG_STR_(x)
-
-#ifndef PERL_STOP_PARSING_AFTER_N_ERRORS
-#define PERL_STOP_PARSING_AFTER_N_ERRORS 10
-#endif
-
-#define PERL_PARSE_ERROR_COUNT(f)     (f)
-
-
-/* Work around
-
-  https://github.com/Perl/perl5/issues/21313
-
-  Where gcc when generating code for 32-bit windows assumes the stack
-  is 16 byte aligned, where the system doesn't guarantee that.
-
-  The code generated by gcc itself does maintain 16 byte alignment,
-  but callbacks from the CRT or Windows APIs don't, so calls to
-  code that is generated to SSE instructions (like the quadmath code
-  by default), crashes when called from a callback.
-
-  Since other code other than quadmath might use SSE instructions,
-  also enable this outside of quadmath builds.
-
-  This change is a little risky: if an XS module uses callbacks
-  and those callbacks may also produce alignment errors, if that
-  becomes a problem we'll need to use the nuclear option: building
-  32-bit perl with -mstackrealign.
-*/
-#if defined(WIN32) && !defined(WIN64) && defined(__GNUC__)
-#  define PERL_STACK_REALIGN __attribute__((force_align_arg_pointer))
-#else
-#  define PERL_STACK_REALIGN
-#endif
-
-#ifdef MULTIPLICITY
-#  define PERL_API_VERSION_ASSERT \
-  Perl_api_version_assert(sizeof(PerlInterpreter), aTHX, PERL_API_VERSION_STRING)
-#else
-#  define PERL_API_VERSION_ASSERT \
-  Perl_api_version_assert(sizeof(PerlInterpreter), NULL, PERL_API_VERSION_STRING)
-#endif
 
 /*
 
@@ -10172,12 +8817,6 @@ END_EXTERN_C
    (KEEP THIS LAST IN perl.h!)
 
 */
-
-/* #including a second time causes it to #undef any unwanted symbols to avoid
- * polluting the user name space */
-#  define PERL_DO_UNDEFS
-#  include "embed.h"
-#  undef PERL_DO_UNDEFS
 
 #endif /* Include guard */
 

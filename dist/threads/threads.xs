@@ -1,16 +1,29 @@
 #define PERL_NO_GET_CONTEXT
-/* Tell XSUB.h not to redefine common functions. Its setjmp() override has a
- * circular definition in Perls < 5.40. */
-#define NO_XSLOCKS
-
+/* Workaround for mingw 32-bit compiler by mingw-w64.sf.net - has to come before any #include.
+ * It also defines USE_NO_MINGW_SETJMP_TWO_ARGS for the mingw.org 32-bit compilers ... but
+ * that's ok as that compiler makes no use of that symbol anyway */
+#if defined(WIN32) && defined(__MINGW32__) && !defined(__MINGW64__)
+#  define USE_NO_MINGW_SETJMP_TWO_ARGS 1
+#endif
 #include "EXTERN.h"
 #include "perl.h"
 #include "XSUB.h"
-
-#define NEED_PL_signals
-#define NEED_sv_2pv_flags
-#include "ppport.h"
-#include "threads.h"
+/* Workaround for XSUB.h bug under WIN32 */
+#ifdef WIN32
+#  undef setjmp
+#  if defined(USE_NO_MINGW_SETJMP_TWO_ARGS) || (!defined(__BORLANDC__) && !defined(__MINGW64__))
+#    define setjmp(x) _setjmp(x)
+#  endif
+#  if defined(__MINGW64__)
+#    define setjmp(x) _setjmpex((x), mingw_getsp())
+#  endif
+#endif
+#ifdef HAS_PPPORT_H
+#  define NEED_PL_signals
+#  define NEED_sv_2pv_flags
+#  include "ppport.h"
+#  include "threads.h"
+#endif
 #ifndef sv_dup_inc
 #  define sv_dup_inc(s,t) SvREFCNT_inc(sv_dup(s,t))
 #endif
@@ -69,26 +82,23 @@ typedef perl_os_thread pthread_t;
 #define PERL_ITHR_JOINED             2 /* Thread is being / has been joined */
 #define PERL_ITHR_FINISHED           4 /* Thread has finished execution */
 #define PERL_ITHR_THREAD_EXIT_ONLY   8 /* exit() only exits current thread */
+#define PERL_ITHR_NONVIABLE         16 /* Thread creation failed */
 #define PERL_ITHR_DIED              32 /* Thread finished by dying */
+
+#define PERL_ITHR_UNCALLABLE  (PERL_ITHR_DETACHED|PERL_ITHR_JOINED)
 
 
 typedef struct _ithread {
     struct _ithread *next;      /* Next thread in the list */
     struct _ithread *prev;      /* Prev thread in the list */
-    PerlInterpreter *interp;    /* The thread's interpreter */
-    UV tid;                     /* Thread's module's thread id */
-
-    perl_mutex mutex;           /* Mutex for updating things in this struct.
-                                 * When both need to be held, it should
-                                 * always be acquired *after*
-                                 * create_destruct_mutex. */
-
+    PerlInterpreter *interp;    /* The threads interpreter */
+    UV tid;                     /* Threads module's thread id */
+    perl_mutex mutex;           /* Mutex for updating things in this struct */
     int count;                  /* Reference count. See S_ithread_create. */
     int state;                  /* Detached, joined, finished, etc. */
     int gimme;                  /* Context of create */
     SV *init_function;          /* Code to run */
     AV *params;                 /* Args to pass function */
-    struct my_pool *pool;       /* which thread pool we belong to */
 #ifdef WIN32
     DWORD  thr;                 /* OS's idea if thread id */
     HANDLE handle;              /* OS's waitable handle */
@@ -100,6 +110,10 @@ typedef struct _ithread {
     char *err_class;            /* Error object's classname if applicable */
 #ifndef WIN32
     sigset_t initial_sigmask;   /* Thread wakes up with signals blocked */
+#endif
+#if defined(PERL_IOS) && defined(HAS_PSEUDOFORK)
+    Pid_t ios_effective_pid;
+    Pid_t ios_effective_parent_pid;
 #endif
 } ithread;
 
@@ -116,20 +130,12 @@ START_MY_CXT
 
 #define MY_POOL_KEY "threads::_pool" XS_VERSION
 
-/* The pool of threads. Typically there is a single copy of this struct
- * per process, which maintains information about all the threads created
- * via threads.xs. However, when a process (e.g. a web server) maintains
- * multiple interpreters, then there will be a pool for each interpreter
- * which has done 'use threads' at least once.
- */
-typedef struct my_pool {
+typedef struct {
     /* Structure for 'main' thread
      * Also forms the 'base' for the doubly-linked list of threads */
     ithread main_thread;
 
-    /* Protects the creation and destruction of threads.
-     * When both need to be held, it should always be acquired *before* a
-     * thread mutex. */
+    /* Protects the creation and destruction of threads*/
     perl_mutex create_destruct_mutex;
 
     UV tid_counter;
@@ -141,14 +147,10 @@ typedef struct my_pool {
     IV page_size;
 } my_pool_t;
 
-/* get the pool from the current interpreter's PL_modglobal */
 #define dMY_POOL \
     SV *my_pool_sv = *hv_fetch(PL_modglobal, MY_POOL_KEY,               \
                                sizeof(MY_POOL_KEY)-1, TRUE);            \
     my_pool_t *my_poolp = INT2PTR(my_pool_t*, SvUV(my_pool_sv))
-
-/* get the pool from a thread structure */
-#define dMY_POOL_thr(thr) my_pool_t *my_poolp = thr->pool
 
 #define MY_POOL (*my_poolp)
 
@@ -162,7 +164,7 @@ typedef struct my_pool {
 
 /* Block most signals for calling thread, setting the old signal mask to
  * oldmask, if it is not NULL */
-static int
+STATIC int
 S_block_most_signals(sigset_t *oldmask)
 {
     sigset_t newmask;
@@ -188,7 +190,7 @@ S_block_most_signals(sigset_t *oldmask)
 }
 
 /* Set the signal mask for this thread to newmask */
-static int
+STATIC int
 S_set_sigmask(sigset_t *newmask)
 {
 #if defined(VMS)
@@ -200,14 +202,14 @@ S_set_sigmask(sigset_t *newmask)
 #endif /* WIN32 */
 
 /* Used by Perl interpreter for thread context switching */
-static void
+STATIC void
 S_ithread_set(pTHX_ ithread *thread)
 {
     dMY_CXT;
     MY_CXT.context = thread;
 }
 
-static ithread *
+STATIC ithread *
 S_ithread_get(pTHX)
 {
     dMY_CXT;
@@ -221,22 +223,19 @@ S_ithread_get(pTHX)
  * must be called with MY_POOL.create_destruct_mutex unlocked as destruction
  * of the interpreter can lead to recursive destruction calls that could
  * lead to a deadlock on that mutex.
- *
- * The thread of this function's caller (and thus the passed pTHX) is
- * different than that of the thread being cleared: the caller is
- * typically the thread calling join() or similar.
  */
-static void
+STATIC void
 S_ithread_clear(pTHX_ ithread *thread)
 {
     PerlInterpreter *interp;
 #ifndef WIN32
     sigset_t origmask;
 #endif
-    bool self_thx; /* the caller's interpreter is the same as the thread's */
 
-    assert(   (thread->state & PERL_ITHR_FINISHED)
-           && (thread->state & (PERL_ITHR_DETACHED|PERL_ITHR_JOINED)));
+    assert(((thread->state & PERL_ITHR_FINISHED) &&
+            (thread->state & PERL_ITHR_UNCALLABLE))
+                ||
+           (thread->state & PERL_ITHR_NONVIABLE));
 
 #ifdef THREAD_SIGNAL_BLOCKING
     /* We temporarily set the interpreter context to the interpreter being
@@ -246,52 +245,27 @@ S_ithread_clear(pTHX_ ithread *thread)
     S_block_most_signals(&origmask);
 #endif
 
-#if PERL_VERSION_GE(5, 37, 5) && PERL_VERSION_LT(5, 45, 0)
-    int save_veto = PL_veto_switch_non_tTHX_context;
-#endif
-
     interp = thread->interp;
-    self_thx = (aTHX == interp);
     if (interp) {
         dTHXa(interp);
 
-        /* We will pretend to be a thread that we are not by switching tTHX,
-         * which doesn't work with things that don't rely on tTHX during
-         * tear-down, as they will tend to rely on a mapping from the tTHX
-         * structure, and that structure is being destroyed. */
-#if PERL_VERSION_GE(5, 37, 5)
-        PL_veto_switch_non_tTHX_context = true;
-#endif
-
         PERL_SET_CONTEXT(interp);
-
         S_ithread_set(aTHX_ thread);
 
         SvREFCNT_dec(thread->params);
         thread->params = NULL;
 
         if (thread->err) {
-            SvREFCNT_dec_NN(thread->err);
+            SvREFCNT_dec(thread->err);
             thread->err = Nullsv;
         }
 
-        thread->interp = NULL;
-        MUTEX_UNLOCK(&thread->mutex);
         perl_destruct(interp);
-        MUTEX_LOCK(&thread->mutex);
         perl_free(interp);
+        thread->interp = NULL;
     }
-    if (self_thx)
-        aTHX = NULL;
 
     PERL_SET_CONTEXT(aTHX);
-
-#if PERL_VERSION_GE(5, 37, 5) && PERL_VERSION_LT(5, 45, 0)
-    /* between those releases, this was a global var rather than per
-     * interpreter */
-    PL_veto_switch_non_tTHX_context = save_veto;
-#endif
-
 #ifdef THREAD_SIGNAL_BLOCKING
     S_set_sigmask(&origmask);
 #endif
@@ -301,29 +275,25 @@ S_ithread_clear(pTHX_ ithread *thread)
 /* Decrement the refcount of an ithread, and if it reaches zero, free it.
  * Must be called with the mutex held.
  * On return, mutex is released (or destroyed).
- *
- * The thread of this function's caller (and thus the passed pTHX) is
- * often different than that of the thread being freed: the caller is
- * typically the thread calling join() or similar.
  */
-static void
-S_ithread_dec_free(pTHX_ ithread *thread)
+STATIC void
+S_ithread_free(pTHX_ ithread *thread)
   PERL_TSA_RELEASE(thread->mutex)
 {
 #ifdef WIN32
     HANDLE handle;
 #endif
-    dMY_POOL_thr(thread);
-    bool self_thx; /* the caller's interpreter is the same as the thread's */
+    dMY_POOL;
 
-    assert(thread->count > 0);
-    if (--thread->count > 0) {
-        MUTEX_UNLOCK(&thread->mutex);
-        return;
+    if (! (thread->state & PERL_ITHR_NONVIABLE)) {
+        assert(thread->count > 0);
+        if (--thread->count > 0) {
+            MUTEX_UNLOCK(&thread->mutex);
+            return;
+        }
+        assert((thread->state & PERL_ITHR_FINISHED) &&
+               (thread->state & PERL_ITHR_UNCALLABLE));
     }
-    assert((thread->state & PERL_ITHR_FINISHED) &&
-           (thread->state & (PERL_ITHR_DETACHED|PERL_ITHR_JOINED)));
-
     MUTEX_UNLOCK(&thread->mutex);
 
     /* Main thread (0) is immortal and should never get here */
@@ -331,27 +301,16 @@ S_ithread_dec_free(pTHX_ ithread *thread)
 
     /* Remove from circular list of threads */
     MUTEX_LOCK(&MY_POOL.create_destruct_mutex);
-    if (thread->next) {
-        /* the thread won't yet be in the list if we failed while
-         * creating the thread and are now just cleaning up */
-        thread->next->prev = thread->prev;
-        thread->prev->next = thread->next;
-        thread->next = NULL;
-        thread->prev = NULL;
-    }
+    assert(thread->prev && thread->next);
+    thread->next->prev = thread->prev;
+    thread->prev->next = thread->next;
+    thread->next = NULL;
+    thread->prev = NULL;
     MUTEX_UNLOCK(&MY_POOL.create_destruct_mutex);
 
     /* Thread is now disowned */
     MUTEX_LOCK(&thread->mutex);
-    self_thx = (aTHX == thread->interp);
     S_ithread_clear(aTHX_ thread);
-    if (self_thx)
-        aTHX = NULL; /* we just freed the interpreter */
-        /* NB: if anything subsequentially SEGVs due to dereferencing a
-         * NULL my_perl, its likely that the dereferencing code needs a
-         * non-NULL guard adding, rather than that setting it to NULL here
-         * was wrong.
-         */
 
 #ifdef WIN32
     handle = thread->handle;
@@ -366,23 +325,7 @@ S_ithread_dec_free(pTHX_ ithread *thread)
     }
 #endif
 
-
-#ifdef PERL_IMPLICIT_SYS
-    if (!aTHX) {
-        /* under PERL_IMPLICIT_SYS, PerlMemShared_free() uses
-         * my_perl->IMemShared to access a function pointer. Since there
-         * is no interpreter, use the main one instead (which is
-         * guaranteed to be freed last). This isn't ideal, but is better
-         * than nothing.
-         */
-        aTHX = MY_POOL.main_thread.interp;
-        PerlMemShared_free(thread);
-        aTHX = NULL;
-    }
-    else
-#else
     PerlMemShared_free(thread);
-#endif
 
     /* total_threads >= 1 is used to veto cleanup by the main thread,
      * should it happen to exit while other threads still exist.
@@ -407,24 +350,15 @@ S_ithread_count_inc(pTHX_ ithread *thread)
 
 
 /* Warn if exiting with any unjoined threads */
-static int
+STATIC int
 S_exit_warning(pTHX)
 {
     int veto_cleanup, warn;
     dMY_POOL;
-    IV running_threads;
-    IV joinable_threads;
-    IV detached_threads;
 
     MUTEX_LOCK(&MY_POOL.create_destruct_mutex);
-
-    running_threads  = MY_POOL.running_threads;
-    joinable_threads = MY_POOL.joinable_threads;
-    detached_threads = MY_POOL.detached_threads;
-
-    veto_cleanup     = (MY_POOL.total_threads > 0);
-    warn             = (running_threads || joinable_threads);
-
+    veto_cleanup = (MY_POOL.total_threads > 0);
+    warn         = (MY_POOL.running_threads || MY_POOL.joinable_threads);
     MUTEX_UNLOCK(&MY_POOL.create_destruct_mutex);
 
     if (warn) {
@@ -433,9 +367,9 @@ S_exit_warning(pTHX)
                             IVdf " running and unjoined\n\t%"
                             IVdf " finished and unjoined\n\t%"
                             IVdf " running and detached\n",
-                            running_threads,
-                            joinable_threads,
-                            detached_threads);
+                            MY_POOL.running_threads,
+                            MY_POOL.joinable_threads,
+                            MY_POOL.detached_threads);
         }
     }
 
@@ -446,7 +380,7 @@ S_exit_warning(pTHX)
 /* Called from perl_destruct() in each thread.  If it's the main thread,
  * stop it from freeing everything if there are other threads still running.
  */
-static int
+STATIC int
 Perl_ithread_hook(pTHX)
 {
     dMY_POOL;
@@ -456,7 +390,7 @@ Perl_ithread_hook(pTHX)
 
 /* MAGIC (in mg.h sense) hooks */
 
-static int
+STATIC int
 ithread_mg_get(pTHX_ SV *sv, MAGIC *mg)
 {
     ithread *thread = (ithread *)mg->mg_ptr;
@@ -465,17 +399,17 @@ ithread_mg_get(pTHX_ SV *sv, MAGIC *mg)
     return (0);
 }
 
-static int
+STATIC int
 ithread_mg_free(pTHX_ SV *sv, MAGIC *mg)
 {
     ithread *thread = (ithread *)mg->mg_ptr;
     PERL_UNUSED_ARG(sv);
     MUTEX_LOCK(&thread->mutex);
-    S_ithread_dec_free(aTHX_ thread);   /* Releases MUTEX */
+    S_ithread_free(aTHX_ thread);   /* Releases MUTEX */
     return (0);
 }
 
-static int
+STATIC int
 ithread_mg_dup(pTHX_ MAGIC *mg, CLONE_PARAMS *param)
 {
     PERL_UNUSED_ARG(param);
@@ -483,7 +417,7 @@ ithread_mg_dup(pTHX_ MAGIC *mg, CLONE_PARAMS *param)
     return (0);
 }
 
-static const MGVTBL ithread_vtbl = {
+STATIC const MGVTBL ithread_vtbl = {
     ithread_mg_get,     /* get */
     0,                  /* set */
     0,                  /* len */
@@ -498,7 +432,7 @@ static const MGVTBL ithread_vtbl = {
 
 
 /* Provided default, minimum and rational stack sizes */
-static IV
+STATIC IV
 S_good_stack_size(pTHX_ IV stack_size)
 {
     dMY_POOL;
@@ -595,15 +529,15 @@ S_jmpenv_run(pTHX_ int action, ithread *thread,
     return jmp_rc;
 }
 
+
 /* Starts executing the thread.
  * Passed as the C level function to run in the new thread.
  */
 #ifdef WIN32
-PERL_STACK_REALIGN
-static THREAD_RET_TYPE
+STATIC THREAD_RET_TYPE
 S_ithread_run(LPVOID arg)
 #else
-static void *
+STATIC void *
 S_ithread_run(void * arg)
 #endif
 {
@@ -615,17 +549,15 @@ S_ithread_run(void * arg)
 
     dTHXa(thread->interp);
 
-    dMY_POOL_thr(thread);
+    dMY_POOL;
 
     /* The following mutex lock + mutex unlock pair explained.
      *
      * parent:
-     * - calls ithread_create(),
-     *   which calls pthread_create(..., S_ithread_run,...), which
-     *   - creates the new thread structure
-     *   - clones the interpreter;
+     * - calls ithread_create (and S_ithread_create), which:
+     *   - creates the new thread
      *   - does MUTEX_LOCK(&thread->mutex)
-     *   - creates an OS thread to run S_ithread_run()
+     *   - calls pthread_create(..., S_ithread_run,...)
      * child:
      * - starts the S_ithread_run (where we are now), which:
      *   - tries to MUTEX_LOCK(&thread->mutex)
@@ -645,6 +577,13 @@ S_ithread_run(void * arg)
     PERL_SET_CONTEXT(thread->interp);
     S_ithread_set(aTHX_ thread);
 
+#if defined(PERL_IOS) && defined(HAS_PSEUDOFORK)
+    Perl_ios_interpreter_set_inherited_pid(
+        thread->ios_effective_pid);
+    Perl_ios_interpreter_set_inherited_parent_pid(
+        thread->ios_effective_parent_pid);
+#endif
+
 #ifdef THREAD_SIGNAL_BLOCKING
     /* Thread starts with most signals blocked - restore the signal mask from
      * the ithread struct.
@@ -652,9 +591,7 @@ S_ithread_run(void * arg)
     S_set_sigmask(&thread->initial_sigmask);
 #endif
 
-#if PERL_VERSION_GE(5, 27, 9)
     thread_locale_init();
-#endif
 
     PL_perl_destruct_level = 2;
 
@@ -664,26 +601,16 @@ S_ithread_run(void * arg)
         int ii;
         int jmp_rc;
 
-#ifdef PERL_RC_STACK
-        assert(rpp_stack_is_rc());
-#endif
-
+        dSP;
         ENTER;
         SAVETMPS;
 
         /* Put args on the stack */
-        PUSHMARK(PL_stack_sp);
+        PUSHMARK(SP);
         for (ii=0; ii < len; ii++) {
-            SV *sv = av_shift(params);
-#ifdef PERL_RC_STACK
-            rpp_xpush_1(sv);
-#else
-            /* temporary workaround until rpp_* are in ppport.h */
-            dSP;
-            XPUSHs(sv);
-            PUTBACK;
-#endif
+            XPUSHs(av_shift(params));
         }
+        PUTBACK;
 
         jmp_rc = S_jmpenv_run(aTHX_ 0, thread, &len, &exit_app, &exit_code);
 
@@ -696,17 +623,12 @@ S_ithread_run(void * arg)
 #endif
 
         /* Remove args from stack and put back in params array */
+        SPAGAIN;
         for (ii=len-1; ii >= 0; ii--) {
-            SV *sv = *PL_stack_sp;
+            SV *sv = POPs;
             if (jmp_rc == 0 && (thread->gimme & G_WANT) != G_VOID) {
                 av_store(params, ii, SvREFCNT_inc(sv));
             }
-#ifdef PERL_RC_STACK
-            rpp_popfree_1();
-#else
-            /* temporary workaround until rpp_* are in ppport.h */
-            PL_stack_sp--;
-#endif
         }
 
         FREETMPS;
@@ -756,8 +678,11 @@ S_ithread_run(void * arg)
     MUTEX_UNLOCK(&thread->mutex);
     MUTEX_UNLOCK(&MY_POOL.create_destruct_mutex);
 
-#if PERL_VERSION_GE(5, 27, 9)
     thread_locale_term();
+
+#if defined(PERL_IOS) && defined(HAS_PSEUDOFORK)
+    Perl_ios_interpreter_clear_inherited_pid();
+    Perl_ios_interpreter_clear_inherited_parent_pid();
 #endif
 
     /* Exit application if required */
@@ -766,44 +691,14 @@ S_ithread_run(void * arg)
         my_exit(exit_code);
     }
 
-    /* Typically the thread isn't freed at this point:
-     * the creator of the thread likely still holds a ref to it,
-     * and the thread has an extra ref count if it hasn't been joined
-     * or detached yet.
-     * But a thread which has been detached and whose creator frees the
-     * threads->new() object early on, could be freed here.
+    /* At this point, the interpreter may have been freed, so call
+     * free in the context of the 'main' interpreter which
+     * can't have been freed due to the veto_cleanup mechanism.
      */
-    MUTEX_LOCK(&thread->mutex);
-    S_ithread_dec_free(aTHX_ thread);   /* Releases MUTEX */
+    aTHX = MY_POOL.main_thread.interp;
 
-    /* This a workaround for a 'valgrind --helgind' false positive, due to
-     * the fact that behind the scenes, the MUTEX_UNLOCK() macro does a
-     * reset of errno *after* the mutex is unlocked.
-     *
-     * When we reach this point in S_ithread_run(), the OS thread is about
-     * to exit, and so its TLS will be freed by the threads library and
-     * available to be reallocated to the next thread which is created.
-     * But helgrind sees the write to errno in TLS just done by the
-     * MUTEX_UNLOCK() in S_ithread_dec_free() above, and a later write to
-     * the new thread's errno, as two different threads writing to to same
-     * memory address while a lock wasn't held. The harmless workaround
-     * below does a final write to errno before the thread quits, but while
-     * holding a lock. The code below following the MUTEX_LOCK() is an
-     * unrolled MUTEX_UNLOCK() but without the trailing errno restore.
-     * A better solution is probably needed.
-     */
-#ifdef perl_pthread_mutex_unlock
-    {
-        int err;
-        MUTEX_LOCK(&MY_POOL.create_destruct_mutex);
-        errno = 0;
-        if ((err = perl_pthread_mutex_unlock((&MY_POOL.create_destruct_mutex)))) {
-            Perl_croak_nocontext(                               \
-                        "panic: MUTEX_UNLOCK (%d) [%s:%d]",
-                             err, __FILE__, __LINE__);
-        }
-    }
-#endif
+    MUTEX_LOCK(&thread->mutex);
+    S_ithread_free(aTHX_ thread);   /* Releases MUTEX */
 
 #ifdef WIN32
     return ((DWORD)0);
@@ -815,7 +710,7 @@ S_ithread_run(void * arg)
 
 /* Type conversion helper functions */
 
-static SV *
+STATIC SV *
 S_ithread_to_SV(pTHX_ SV *obj, ithread *thread, char *classname, bool inc)
 {
     SV *sv;
@@ -837,7 +732,7 @@ S_ithread_to_SV(pTHX_ SV *obj, ithread *thread, char *classname, bool inc)
     return (obj);
 }
 
-static ithread *
+STATIC ithread *
 S_SV_to_ithread(pTHX_ SV *sv)
 {
     /* Argument is a thread */
@@ -851,8 +746,10 @@ S_SV_to_ithread(pTHX_ SV *sv)
 
 /* threads->create()
  * Called in context of parent thread.
+ * Called with my_pool->create_destruct_mutex locked.
+ * (Unlocked both on error and on success.)
  */
-static ithread *
+STATIC ithread *
 S_ithread_create(
         PerlInterpreter *parent_perl,
         my_pool_t *my_pool,
@@ -862,6 +759,7 @@ S_ithread_create(
         int       exit_opt,
         int       params_start,
         int       num_params)
+  PERL_TSA_RELEASE(my_pool->create_destruct_mutex)
 {
     dTHXa(parent_perl);
     ithread     *thread;
@@ -874,28 +772,37 @@ S_ithread_create(
     IV           tmps_ix  = PL_tmps_ix;
 #endif
 #ifndef WIN32
-    int          setstack_err = 0;
-    int          create_err   = 0;
+    int          rc_stack_size = 0;
+    int          rc_thread_create = 0;
 #endif
 
-
     /* Allocate thread structure in context of the main thread's interpreter */
-    PERL_SET_CONTEXT(my_pool->main_thread.interp);
-    thread = (ithread *)PerlMemShared_malloc(sizeof(ithread));
+    {
+        PERL_SET_CONTEXT(my_pool->main_thread.interp);
+        thread = (ithread *)PerlMemShared_malloc(sizeof(ithread));
+    }
     PERL_SET_CONTEXT(aTHX);
-
     if (!thread) {
+        /* This lock was acquired in ithread_create()
+         * prior to calling S_ithread_create(). */
+        MUTEX_UNLOCK(&my_pool->create_destruct_mutex);
         {
           int fd = PerlIO_fileno(Perl_error_log);
           if (fd >= 0) {
             /* If there's no error_log, we cannot scream about it missing. */
-            static const char oomp[] = "Out of memory in perl:threads:ithread_create\n";
-            PERL_UNUSED_RESULT(PerlLIO_write(fd, oomp, sizeof oomp - 1));
+            PERL_UNUSED_RESULT(PerlLIO_write(fd, PL_no_mem, strlen(PL_no_mem)));
           }
         }
         my_exit(1);
     }
     Zero(thread, 1, ithread);
+
+    /* Add to threads list */
+    thread->next = &my_pool->main_thread;
+    thread->prev = my_pool->main_thread.prev;
+    my_pool->main_thread.prev = thread;
+    thread->prev->next = thread;
+    my_pool->total_threads++;
 
     /* 1 ref to be held by the local var 'thread' in S_ithread_run().
      * 1 ref to be held by the threads object that we assume we will
@@ -906,18 +813,15 @@ S_ithread_create(
      *          { threads->create(sub{...}); } threads->object(1)->join;
      */
     thread->count = 3;
-    thread->pool = my_pool;
 
+    /* Block new thread until ->create() call finishes */
     MUTEX_INIT(&thread->mutex);
+    MUTEX_LOCK(&thread->mutex); /* See S_ithread_run() for more detail. */
 
-    MUTEX_LOCK(&my_pool->create_destruct_mutex);
     thread->tid = my_pool->tid_counter++;
-    MUTEX_UNLOCK(&my_pool->create_destruct_mutex);
-
     thread->stack_size = S_good_stack_size(aTHX_ stack_size);
     thread->gimme = gimme;
     thread->state = exit_opt;
-
 
     /* "Clone" our interpreter into the thread's interpreter.
      * This gives thread access to "static data" and code.
@@ -1046,21 +950,10 @@ S_ithread_create(
     S_ithread_set(aTHX_ current_thread);
     PERL_SET_CONTEXT(aTHX);
 
-    /* Add to threads list */
-
-    MUTEX_LOCK(&my_pool->create_destruct_mutex);
-    thread->next = &my_pool->main_thread;
-    thread->prev = my_pool->main_thread.prev;
-    my_pool->main_thread.prev = thread;
-    thread->prev->next = thread;
-    my_pool->total_threads++;
-    my_pool->running_threads++;
-    MUTEX_UNLOCK(&my_pool->create_destruct_mutex);
-
-
-    /* Block new thread until ->create() call finishes */
-    MUTEX_LOCK(&thread->mutex); /* See S_ithread_run() for more detail. */
-
+#if defined(PERL_IOS) && defined(HAS_PSEUDOFORK)
+    thread->ios_effective_pid = Perl_ios_interpreter_getpid();
+    thread->ios_effective_parent_pid = Perl_ios_interpreter_getppid();
+#endif
 
     /* Create/start the thread */
 #ifdef WIN32
@@ -1072,9 +965,9 @@ S_ithread_create(
                                   &thread->thr);
 #else
     {
-        static pthread_attr_t attr;
-        static int attr_inited = 0;
-        static int attr_joinable = PTHREAD_CREATE_JOINABLE;
+        STATIC pthread_attr_t attr;
+        STATIC int attr_inited = 0;
+        STATIC int attr_joinable = PTHREAD_CREATE_JOINABLE;
         if (! attr_inited) {
             pthread_attr_init(&attr);
             attr_inited = 1;
@@ -1088,14 +981,14 @@ S_ithread_create(
 #  ifdef _POSIX_THREAD_ATTR_STACKSIZE
         /* Set thread's stack size */
         if (thread->stack_size > 0) {
-            setstack_err = pthread_attr_setstacksize(&attr, (size_t)thread->stack_size);
+            rc_stack_size = pthread_attr_setstacksize(&attr, (size_t)thread->stack_size);
         }
 #  endif
 
         /* Create the thread */
-        if (!setstack_err) {
+        if (! rc_stack_size) {
 #  ifdef OLD_PTHREADS_API
-            create_err   = pthread_create(&thread->thr,
+            rc_thread_create = pthread_create(&thread->thr,
                                               attr,
                                               S_ithread_run,
                                               (void *)thread);
@@ -1103,7 +996,7 @@ S_ithread_create(
 #    if defined(HAS_PTHREAD_ATTR_SETSCOPE) && defined(PTHREAD_SCOPE_SYSTEM)
             pthread_attr_setscope(&attr, PTHREAD_SCOPE_SYSTEM);
 #    endif
-            create_err   = pthread_create(&thread->thr,
+            rc_thread_create = pthread_create(&thread->thr,
                                               &attr,
                                               S_ithread_run,
                                               (void *)thread);
@@ -1136,47 +1029,47 @@ S_ithread_create(
 
     /* Check for errors */
 #ifdef WIN32
-    if (thread->handle == NULL)
+    if (thread->handle == NULL) {
 #else
-    if (setstack_err || create_err)
+    if (rc_stack_size || rc_thread_create) {
 #endif
-    {
-        /* force the freeing of the otherwise-unused thread and interp */
-        thread->count = 1;
-        thread->state |= (PERL_ITHR_FINISHED | PERL_ITHR_JOINED);
-        S_ithread_dec_free(aTHX_ thread);   /* Releases MUTEX */
+        /* Must unlock mutex for destruct call */
+        /* This lock was acquired in ithread_create()
+         * prior to calling S_ithread_create(). */
+        MUTEX_UNLOCK(&my_pool->create_destruct_mutex);
+        thread->state |= PERL_ITHR_NONVIABLE;
+        S_ithread_free(aTHX_ thread);   /* Releases MUTEX */
 #ifndef WIN32
         if (ckWARN_d(WARN_THREADS)) {
-            if (setstack_err) {
-                Perl_warn(aTHX_ "Thread creation failed: pthread_attr_setstacksize(%" IVdf ") returned %d", thread->stack_size, setstack_err);
+            if (rc_stack_size) {
+                Perl_warn(aTHX_ "Thread creation failed: pthread_attr_setstacksize(%" IVdf ") returned %d", thread->stack_size, rc_stack_size);
             } else {
-                Perl_warn(aTHX_ "Thread creation failed: pthread_create returned %d", create_err);
+                Perl_warn(aTHX_ "Thread creation failed: pthread_create returned %d", rc_thread_create);
             }
         }
 #endif
-        return NULL;
+        return (NULL);
     }
 
-    /* Let thread run. */
-    /* See S_ithread_run() for more detail. */
-    MUTEX_UNLOCK(&thread->mutex);
+    my_pool->running_threads++;
+    MUTEX_UNLOCK(&my_pool->create_destruct_mutex);
     return (thread);
 
-    CLANG_DIAG_IGNORE(-Wthread-safety)
+    CLANG_DIAG_IGNORE_STMT(-Wthread-safety);
     /* warning: mutex 'thread->mutex' is not held on every path through here [-Wthread-safety-analysis] */
 }
-CLANG_DIAG_RESTORE
+CLANG_DIAG_RESTORE_DECL;
 
 #endif /* USE_ITHREADS */
 
 
-MODULE = threads    PACKAGE = threads
+MODULE = threads    PACKAGE = threads    PREFIX = ithread_
 PROTOTYPES: DISABLE
 
 #ifdef USE_ITHREADS
 
-SV*
-create(...)
+void
+ithread_create(...)
     PREINIT:
         char *classname;
         ithread *thread;
@@ -1206,13 +1099,12 @@ create(...)
 
         if (sv_isobject(ST(0))) {
             /* $thr->create() */
-            ithread *parent_thread;
             classname = HvNAME(SvSTASH(SvRV(ST(0))));
-            parent_thread = INT2PTR(ithread *, SvIV(SvRV(ST(0))));
-            MUTEX_LOCK(&parent_thread->mutex);
-            stack_size = parent_thread->stack_size;
-            exit_opt = parent_thread->state & PERL_ITHR_THREAD_EXIT_ONLY;
-            MUTEX_UNLOCK(&parent_thread->mutex);
+            thread = INT2PTR(ithread *, SvIV(SvRV(ST(0))));
+            MUTEX_LOCK(&thread->mutex);
+            stack_size = thread->stack_size;
+            exit_opt = thread->state & PERL_ITHR_THREAD_EXIT_ONLY;
+            MUTEX_UNLOCK(&thread->mutex);
         } else {
             /* threads->create() */
             classname = (char *)SvPV_nolen(ST(0));
@@ -1289,6 +1181,7 @@ create(...)
         }
 
         /* Create thread */
+        MUTEX_LOCK(&MY_POOL.create_destruct_mutex);
         thread = S_ithread_create(aTHX_ &MY_POOL,
                                         function_to_call,
                                         stack_size,
@@ -1299,14 +1192,20 @@ create(...)
         if (! thread) {
             XSRETURN_UNDEF;     /* Mutex already unlocked */
         }
-        PERL_SRAND_OVERRIDE_NEXT_PARENT();
-        RETVAL = S_ithread_to_SV(aTHX_ Nullsv, thread, classname, FALSE);
+        ST(0) = sv_2mortal(S_ithread_to_SV(aTHX_ Nullsv, thread, classname, FALSE));
 
-    OUTPUT: RETVAL
+        /* Let thread run. */
+        /* See S_ithread_run() for more detail. */
+        CLANG_DIAG_IGNORE_STMT(-Wthread-safety);
+        /* warning: releasing mutex 'thread->mutex' that was not held [-Wthread-safety-analysis] */
+        MUTEX_UNLOCK(&thread->mutex);
+        CLANG_DIAG_RESTORE_STMT;
+
+        /* XSRETURN(1); - implied */
 
 
 void
-list(...)
+ithread_list(...)
     PREINIT:
         char *classname;
         ithread *thread;
@@ -1341,7 +1240,7 @@ list(...)
             MUTEX_UNLOCK(&thread->mutex);
 
             /* Ignore detached or joined threads */
-            if (state & (PERL_ITHR_DETACHED|PERL_ITHR_JOINED)) {
+            if (state & PERL_ITHR_UNCALLABLE) {
                 continue;
             }
 
@@ -1371,8 +1270,8 @@ list(...)
         }
 
 
-SV*
-self(...)
+void
+ithread_self(...)
     PREINIT:
         char *classname;
         ithread *thread;
@@ -1385,23 +1284,23 @@ self(...)
 
         thread = S_ithread_get(aTHX);
 
-        RETVAL = S_ithread_to_SV(aTHX_ Nullsv, thread, classname, TRUE);
-    OUTPUT: RETVAL
+        ST(0) = sv_2mortal(S_ithread_to_SV(aTHX_ Nullsv, thread, classname, TRUE));
+        /* XSRETURN(1); - implied */
 
 
-UV
-tid(...)
+void
+ithread_tid(...)
     PREINIT:
         ithread *thread;
     CODE:
         PERL_UNUSED_VAR(items);
         thread = S_SV_to_ithread(aTHX_ ST(0));
-        RETVAL = thread->tid;
-    OUTPUT: RETVAL
+        XST_mUV(0, thread->tid);
+        /* XSRETURN(1); - implied */
 
 
 void
-join(...)
+ithread_join(...)
     PREINIT:
         ithread *thread;
         ithread *current_thread;
@@ -1425,7 +1324,7 @@ join(...)
         current_thread = S_ithread_get(aTHX);
 
         MUTEX_LOCK(&thread->mutex);
-        if ((join_err = (thread->state & (PERL_ITHR_DETACHED|PERL_ITHR_JOINED)))) {
+        if ((join_err = (thread->state & PERL_ITHR_UNCALLABLE))) {
             MUTEX_UNLOCK(&thread->mutex);
             Perl_croak(aTHX_ (join_err & PERL_ITHR_DETACHED)
                                 ? "Cannot join a detached thread"
@@ -1507,18 +1406,11 @@ join(...)
 #endif
         }
 
-        /* Free the interpreter now, unless there was an error and
-         * $@ needs to be kept for a later $thr->error() call.
-         */
+        /* If thread didn't die, then we can free its interpreter */
         if (! (thread->state & PERL_ITHR_DIED)) {
             S_ithread_clear(aTHX_ thread);
         }
-        /* Decrement the thread's ref count. The thread will likely live
-         * on for now and be freed later, when it will do a second call
-         * to S_ithread_clear() which will notice that the interpreter
-         * has already been freed, and so not do much further cleanup.
-         */
-        S_ithread_dec_free(aTHX_ thread);   /* Releases MUTEX */
+        S_ithread_free(aTHX_ thread);   /* Releases MUTEX */
 
         /* If no return values, then just return */
         if (! params) {
@@ -1537,14 +1429,14 @@ join(...)
 
 
 void
-yield(...)
+ithread_yield(...)
     CODE:
         PERL_UNUSED_VAR(items);
         YIELD;
 
 
 void
-detach(...)
+ithread_detach(...)
     PREINIT:
         ithread *thread;
         int detach_err;
@@ -1556,8 +1448,7 @@ detach(...)
         thread = S_SV_to_ithread(aTHX_ ST(0));
         MUTEX_LOCK(&MY_POOL.create_destruct_mutex);
         MUTEX_LOCK(&thread->mutex);
-        if (! (detach_err = (thread->state & (PERL_ITHR_DETACHED|PERL_ITHR_JOINED))))
-        {
+        if (! (detach_err = (thread->state & PERL_ITHR_UNCALLABLE))) {
             /* Thread is detachable */
             thread->state |= PERL_ITHR_DETACHED;
 #ifdef WIN32
@@ -1581,32 +1472,25 @@ detach(...)
                                 : "Cannot detach a joined thread");
         }
 
-        /* If the interpreter is finished with, free it now, unless there
-         * was an error and $@ needs to be kept for a later $thr->error()
-         * call.
-         */
+        /* If thread is finished and didn't die,
+         * then we can free its interpreter */
         MUTEX_LOCK(&thread->mutex);
         if ((thread->state & PERL_ITHR_FINISHED) &&
             ! (thread->state & PERL_ITHR_DIED))
         {
             S_ithread_clear(aTHX_ thread);
         }
-        /* Decrement the thread's ref count. The thread will likely live
-         * on for now and be freed later, when it will do a second call
-         * to S_ithread_clear() which will notice that the interpreter
-         * has already been freed, and so not do much further cleanup.
-         */
-        S_ithread_dec_free(aTHX_ thread);   /* Releases MUTEX */
+        S_ithread_free(aTHX_ thread);   /* Releases MUTEX */
 
 
 void
-kill(...)
+ithread_kill(...)
     PREINIT:
         ithread *thread;
         char *sig_name;
         IV signal;
         int no_handler = 1;
-    PPCODE:
+    CODE:
         /* Must have safe signals */
         if (PL_signals & PERL_SIGNALS_UNSAFE_FLAG) {
             Perl_croak(aTHX_ "Cannot signal threads without safe signals");
@@ -1652,20 +1536,20 @@ kill(...)
                              sig_name, thread->tid);
         }
 
-        /* Return the thread to allow for method chaining: */
-        /* cheap PUSHs(ST(0)) -  ST(0) still holds the object SV */
-        SP++;
+        /* Return the thread to allow for method chaining */
+        ST(0) = ST(0);
+        /* XSRETURN(1); - implied */
 
 
 void
-DESTROY(...)
+ithread_DESTROY(...)
     CODE:
         PERL_UNUSED_VAR(items);
         sv_unmagic(SvRV(ST(0)), PERL_MAGIC_shared_scalar);
 
 
-IV
-equal(...)
+void
+ithread_equal(...)
     PREINIT:
         int are_equal = 0;
     CODE:
@@ -1678,16 +1562,16 @@ equal(...)
             are_equal = (thr1->tid == thr2->tid);
         }
         if (are_equal) {
-            XSRETURN_YES;
+            XST_mYES(0);
         } else {
             /* Return 0 on false for backward compatibility */
-            RETVAL = 0;
+            XST_mIV(0, 0);
         }
-    OUTPUT: RETVAL
+        /* XSRETURN(1); - implied */
 
 
-SV*
-object(...)
+void
+ithread_object(...)
     PREINIT:
         char *classname;
         SV *arg;
@@ -1703,15 +1587,11 @@ object(...)
         }
         classname = (char *)SvPV_nolen(ST(0));
 
-        if (items < 2) {
-            XSRETURN_UNDEF;
-        }
-
         /* Turn $tid from PVLV to SV if needed (bug #73330) */
         arg = ST(1);
         SvGETMAGIC(arg);
 
-        if (! SvOK(arg)) {
+        if ((items < 2) || ! SvOK(arg)) {
             XSRETURN_UNDEF;
         }
 
@@ -1722,7 +1602,7 @@ object(...)
            ->self() */
         thread = S_ithread_get(aTHX);
         if (thread->tid == tid) {
-            RETVAL = S_ithread_to_SV(aTHX_ Nullsv, thread, classname, TRUE);
+            ST(0) = sv_2mortal(S_ithread_to_SV(aTHX_ Nullsv, thread, classname, TRUE));
             have_obj = 1;
 
         } else {
@@ -1738,9 +1618,9 @@ object(...)
                     MUTEX_LOCK(&thread->mutex);
                     state = thread->state;
                     MUTEX_UNLOCK(&thread->mutex);
-                    if (! (state & (PERL_ITHR_DETACHED|PERL_ITHR_JOINED))) {
-                        RETVAL = S_ithread_to_SV(aTHX_ Nullsv,
-                                                thread, classname, TRUE);
+                    if (! (state & PERL_ITHR_UNCALLABLE)) {
+                        /* Put object on stack */
+                        ST(0) = sv_2mortal(S_ithread_to_SV(aTHX_ Nullsv, thread, classname, TRUE));
                         have_obj = 1;
                     }
                     break;
@@ -1752,26 +1632,26 @@ object(...)
         if (! have_obj) {
             XSRETURN_UNDEF;
         }
-    OUTPUT: RETVAL
+        /* XSRETURN(1); - implied */
 
 
-UV
-_handle(...);
+void
+ithread__handle(...);
     PREINIT:
         ithread *thread;
     CODE:
         PERL_UNUSED_VAR(items);
         thread = S_SV_to_ithread(aTHX_ ST(0));
 #ifdef WIN32
-        RETVAL = PTR2UV(&thread->handle);
+        XST_mUV(0, PTR2UV(&thread->handle));
 #else
-        RETVAL = PTR2UV(&thread->thr);
+        XST_mUV(0, PTR2UV(&thread->thr));
 #endif
-    OUTPUT: RETVAL
+        /* XSRETURN(1); - implied */
 
 
-IV
-get_stack_size(...)
+void
+ithread_get_stack_size(...)
     PREINIT:
         IV stack_size;
         dMY_POOL;
@@ -1785,12 +1665,12 @@ get_stack_size(...)
             /* threads->get_stack_size() */
             stack_size = MY_POOL.default_stack_size;
         }
-        RETVAL = stack_size;
-    OUTPUT: RETVAL
+        XST_mIV(0, stack_size);
+        /* XSRETURN(1); - implied */
 
 
-IV
-set_stack_size(...)
+void
+ithread_set_stack_size(...)
     PREINIT:
         IV old_size;
         dMY_POOL;
@@ -1807,12 +1687,12 @@ set_stack_size(...)
 
         old_size = MY_POOL.default_stack_size;
         MY_POOL.default_stack_size = S_good_stack_size(aTHX_ SvIV(ST(1)));
-        RETVAL = old_size;
-    OUTPUT: RETVAL
+        XST_mIV(0, old_size);
+        /* XSRETURN(1); - implied */
 
 
-SV*
-is_running(...)
+void
+ithread_is_running(...)
     PREINIT:
         ithread *thread;
     CODE:
@@ -1823,26 +1703,26 @@ is_running(...)
 
         thread = INT2PTR(ithread *, SvIV(SvRV(ST(0))));
         MUTEX_LOCK(&thread->mutex);
-        RETVAL = (thread->state & PERL_ITHR_FINISHED) ? &PL_sv_no : &PL_sv_yes;
+        ST(0) = (thread->state & PERL_ITHR_FINISHED) ? &PL_sv_no : &PL_sv_yes;
         MUTEX_UNLOCK(&thread->mutex);
-    OUTPUT: RETVAL
+        /* XSRETURN(1); - implied */
 
 
-SV*
-is_detached(...)
+void
+ithread_is_detached(...)
     PREINIT:
         ithread *thread;
     CODE:
         PERL_UNUSED_VAR(items);
         thread = S_SV_to_ithread(aTHX_ ST(0));
         MUTEX_LOCK(&thread->mutex);
-        RETVAL = (thread->state & PERL_ITHR_DETACHED) ? &PL_sv_yes : &PL_sv_no;
+        ST(0) = (thread->state & PERL_ITHR_DETACHED) ? &PL_sv_yes : &PL_sv_no;
         MUTEX_UNLOCK(&thread->mutex);
-    OUTPUT: RETVAL
+        /* XSRETURN(1); - implied */
 
 
-SV*
-is_joinable(...)
+void
+ithread_is_joinable(...)
     PREINIT:
         ithread *thread;
     CODE:
@@ -1853,28 +1733,28 @@ is_joinable(...)
 
         thread = INT2PTR(ithread *, SvIV(SvRV(ST(0))));
         MUTEX_LOCK(&thread->mutex);
-        RETVAL = ((thread->state & PERL_ITHR_FINISHED) &&
-                 ! (thread->state & (PERL_ITHR_DETACHED|PERL_ITHR_JOINED)))
+        ST(0) = ((thread->state & PERL_ITHR_FINISHED) &&
+                 ! (thread->state & PERL_ITHR_UNCALLABLE))
             ? &PL_sv_yes : &PL_sv_no;
         MUTEX_UNLOCK(&thread->mutex);
-    OUTPUT: RETVAL
+        /* XSRETURN(1); - implied */
 
 
-SV*
-wantarray(...)
+void
+ithread_wantarray(...)
     PREINIT:
         ithread *thread;
     CODE:
         PERL_UNUSED_VAR(items);
         thread = S_SV_to_ithread(aTHX_ ST(0));
-        RETVAL = ((thread->gimme & G_WANT) == G_LIST) ? &PL_sv_yes :
-                 ((thread->gimme & G_WANT) == G_VOID) ? &PL_sv_undef
-                                       /* G_SCALAR */ : &PL_sv_no;
-    OUTPUT: RETVAL
+        ST(0) = ((thread->gimme & G_WANT) == G_LIST) ? &PL_sv_yes :
+                ((thread->gimme & G_WANT) == G_VOID) ? &PL_sv_undef
+                                      /* G_SCALAR */ : &PL_sv_no;
+        /* XSRETURN(1); - implied */
 
 
 void
-set_thread_exit_only(...)
+ithread_set_thread_exit_only(...)
     PREINIT:
         ithread *thread;
     CODE:
@@ -1884,12 +1764,6 @@ set_thread_exit_only(...)
         thread = S_SV_to_ithread(aTHX_ ST(0));
         MUTEX_LOCK(&thread->mutex);
         if (SvTRUE(ST(1))) {
-            /* ; <-- this semicolon disables a spurious false positive
-             * from the XS parser when it is looking for
-             *     'ST( [anything except ;] ='
-             * on void subs and thus emitting XSRETURN(1) rather than
-             * XSRETURN_EMPTY.
-             */
             thread->state |= PERL_ITHR_THREAD_EXIT_ONLY;
         } else {
             thread->state &= ~PERL_ITHR_THREAD_EXIT_ONLY;
@@ -1897,8 +1771,8 @@ set_thread_exit_only(...)
         MUTEX_UNLOCK(&thread->mutex);
 
 
-SV*
-error(...)
+void
+ithread_error(...)
     PREINIT:
         ithread *thread;
         SV *err = NULL;
@@ -1973,8 +1847,8 @@ error(...)
             XSRETURN_UNDEF;
         }
 
-        RETVAL = err;
-    OUTPUT: RETVAL
+        ST(0) = sv_2mortal(err);
+        /* XSRETURN(1); - implied */
 
 
 #endif /* USE_ITHREADS */

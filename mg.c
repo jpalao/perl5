@@ -34,408 +34,6 @@ plus space for some flags and pointers.  For example, a tied variable has
 a MAGIC structure that contains a pointer to the object associated with the
 tie.
 
-=head2 Magic v2
-
-Magic v2 is currently considered B<experimental>.
-
-New in Perl version 5.45.6, the Magic system has been greatly extended by
-defining an entire new version. This "Magic v2" brings new data structures
-which define the sets of trigger functions and other metadata associated with
-that kind of magic, and new data structures, functions, and macros to use to
-attach them to SVs and manage those attachments.
-
-Whereas in the original (version 1) definition, user code was expected to
-directly access fields of the MAGIC structure attached to individual SVs, the
-data structure used by version 2 is considered opaque, and should only be
-manipulated via the various C<Mg...> named macros.
-
-The principal improvement is the addition of the C<struct MagicFunctions>
-structure to replace the previous C<struct MGVTBL>. It fills a similar role
-in that it provides pointers to various "trigger functions" (i.e. definitions
-of the new behaviour that the magic wishes to add), but also provides a number
-of metadata fields that were missing from the first version and couldn't
-easily be added. These metadata fields provide extra information about the
-overall kind of magic (as opposed to being about any particular SV
-attachment), as well as a version number to greatly simplify any future
-extensions of the structure to address any shortcomings from here onwards.
-
-=for apidoc Ay||struct MagicFunctions
-=for apidoc_flag MGv2f_WITH_KEYIV
-=for apidoc_flag MGv2f_WITH_KEYSV
-=for apidoc_flag MGv2f_ALWAYS_WEAK_AUXSV
-
-The base structure definition used by Magic v2 to store metadata and common
-functions for any magic definition. This can be considered as if it were a
-C<struct> having the following definition:
-
-    struct MagicFunctions {
-        U32 ver;
-        enum MagicShape shape;
-        U32 flags;
-        const char *debug_name;
-        size_t user_size;
-
-        void (*free_mg) (pTHX_ SV *sv, MAGIC *mg);
-        void (*clone_mg)(pTHX_ SV *nsv, MAGIC *nmg,
-                         SV *osv, MAGIC *omg, CLONE_PARAMS *params);
-    };
-
-In practice, you should always use C99-style named initialiser syntax to set
-the values of any of these fields when declaring a
-S<C<const struct MagicFunctions>> in your code, as for internal
-implementation reasons the C<ver> field is not actually the first field in
-the structure. Attempting to initialise these by positional index alone will
-result in the wrong fields receiving the values, and likely cause a
-compiletime error, if not a runtime crash.
-
-=over 4
-
-=item C<ver> field
-
-Gives the version number of "Magic" for this structure. The API described here
-is numbered version 2. All magic functions structures must set this field to
-this number. 
-
-Later versions of this API may increase the number. This field allows the
-interpreter to detect which version of the structure this is, and so access
-the fields appropriately. It gives a way to change the structure in future
-versions without breaking existing source code.
-
-=item C<shape> field
-
-Describes what kind of functions structure this actually is. This is an
-enumeration of one of the C<enum MagicShape> constants. For the basic
-functions structure the value is C<MGv2s_BASE>. Other structure shapes are
-described below; each having its own corresponding constant for this field.
-
-=over 4
-
-=item C<MGv2s_BASE>
-
-Indicates that this structure is the basic version without additional
-extensions.
-
-=item C<MGv2s_SCALARVAR>
-
-Indicates that the structure is in fact of type
-S<C<struct ScalarVarMagicFunctions>>.
-
-=item C<MGv2s_ARRAYVAR>
-
-Indicates that the structure is in fact of type
-S<C<struct ArrayVarMagicFunctions>>.
-
-=item C<MGv2s_HASHVAR>
-
-Indicates that the structure is in fact of type
-S<C<struct HashVarMagicFunctions>>.
-
-=item C<MGv2s_SCALARVALUE>
-
-Indicates that the structure is in fact of type
-S<C<struct ScalarValueMagicFunctions>>.
-
-=back
-
-When attaching this magic structure to a specific SV, the L</SvTYPE> of the
-SV is checked to see if it is compatible with the shape given by the magic
-functions.
-
-=item C<flags> field
-
-A bitfield containing flags that provide minor adjustments to the specific
-behaviour of the magic definition. The particular constants are described
-below, having names beginning C<MGv2f_...>.
-
-=over 4
-
-=item C<MGv2f_WITH_KEYIV>
-
-Presence of this flag allows use of the C<MgKEYIV> field accessor, causing
-magic attachment structures to be allocated with enough storage space to store
-it.
-
-=item C<MGv2f_WITH_KEYSV>
-
-Presence of this flag allows use of the C<MgKEYSV> field accessor, causing
-magic attachment structures to be allocated with enough storage space to store
-it.
-
-=item C<MGv2f_ALWAYS_WEAK_AUXSV>
-
-This flag implies that every attachment of this magic will set the
-C<MgWEAK_AUXSV> flag.
-
-=item C<MGv2f_SCALARVALUE_AUTOPROPAGATE>
-
-Presence of this flag on a C<struct ScalarValueMagicFunctions> structure
-indicates that any new SV values that are copied from an SV with that magic
-attached should apply a copy of the magic onto the newly-written SV, as part
-of the copy operation. In effect this allows the magic's effects to be copied
-along with the value.
-
-=back
-
-=item C<debug_name> field
-
-An optional string pointer that may be used by C<sv_dump()> when printing
-details about a magic attachment that uses this functions structure. This is
-purely of interest to human readers when debugging; perl will not otherwise
-use this field for any purpose.
-
-=item C<user_size> field
-
-An optional size in bytes that increases the memory allocation for every
-C<MAGIC> structure allocated for this set of functions when attached to an
-SV. This area can be accessed by the L</MgUSERSTRUCT> macro.
-
-=item C<free_mg> trigger function
-
-An optional pointer to a function to be invoked at the time the magic
-attachment is destroyed. This is usually at the time the SV itself is
-destroyed (likely by a call to L</SvREFCNT_dec> or similar); but could also
-happen earlier by a specific call to L</sv_magicv2_remove>.
-
-=item C<clone_mg> trigger function
-
-An optional pointer to a function to be invoked during the interpreter
-cloning process for creating a new thread. This is invoked just after the
-magic structure has been copied to the new SV in the new interpreter, after
-any L</MgAUXSV> or L</MgKEYSV> pointers have been cloned.
-
-=back
-
-In addition to this basic functions structure, the design of Magic v2 allows
-for "subtypes" of function structure to be defined. Each type of magic is
-likely using one of these extended types, which allows it to provide specific
-trigger functions for specific situations that may occur to the kind of SV it
-is attached to.
-
-=for apidoc Ay||struct ScalarVarMagicFunctions
-
-This structure extends the basic C<struct MagicFunctions> by adding the
-following fields to store more trigger functions. It may only be applied to
-SVs that represent scalar values - i.e. whose type is C<SVt_PVMG> or below,
-or the special C<SVt_PVLV>.
-
-    struct ScalarVarMagicFunctions {
-        ...
-
-        void (*localize_mg)(pTHX_ SV *nsv, SV *osv, MAGIC *omg);
-        void (*pre_get) (pTHX_ SV *sv, MAGIC *mg);
-        void (*post_set)(pTHX_ SV *sv, MAGIC *mg);
-    };
-
-For this structure, the C<shape> field takes the value C<MGv2s_SCALARVAR>.
-
-=over 4
-
-=item C<localize_mg> trigger function
-
-An optional pointer to a function to be invoked as part of a C<local>
-operation on a variable with this magic attached. It is passed a pointer to
-the new SV that was created as part of the localisation operation. If it
-wishes the magic to also apply to the new SV it can copy itself there.
-
-A convenient API function, L</magicv2_copy>, is provided to cover simple
-cases. It may be sufficient simply to use this function directly (remember to
-include the C<Perl_> prefix on its name):
-
-    .localize_mg = &Perl_magicv2_copy,
-
-If more complex behaviour is required, provide your own function here. You
-may call the provided function to perform the basic copy operation first,
-before customising its result afterwards.
-
-If the trigger function is absent, it indicates that the magic should be
-considered not to be relevant to the variable, but only to its current value.
-After the SV is saved away as part of a C<local> expression, the magic
-attachment is not applied to the new SV that is placed into that variable.
-
-=item C<pre_get> trigger function
-
-An optional pointer to a function to be invoked just before a read-like
-operation on the SV, such as a call to C<SvIV> or C<SvPV>.
-
-As this operation runs before a value is read from the SV and returned to
-the caller, this trigger function has the opportunity to set whatever result
-it wishes the caller to observe into the SV, by using the various
-C<sv_setfoo()> API functions.
-
-=item C<post_set> trigger function
-
-An optional pointer to a function to be invoked just after a write-like
-operation on the SV, such as a call to C<sv_setiv_mg()> or C<sv_setpvn_mg()>.
-
-As this operation runs after the new value is written into the SV, this
-trigger function can inspect the updated contents of the SV to find out what
-new value was written. It should use the various C<_nomg>-suffixed versions
-of the accessor macros, to ensure it reads the actual stored value and does
-not inadvertently invoke "get" magic v1 or "pre_get" magic v2 functions on the
-SV.
-
-=back
-
-=for apidoc Ay||struct ArrayVarMagicFunctions
-
-This structure extends the basic C<struct MagicFunctions> by adding the
-following fields to store more trigger functions. It may only be applied to
-array variables - i.e. those whose type is C<SVt_PVAV>.
-
-    struct ArrayVarMagicFunctions {
-        ...
-
-        void (*localize_mg)(pTHX_ SV *nsv, SV *osv, MAGIC *omg);
-        void (*clear)(pTHX_ SV *sv, MAGIC *mg);
-    };
-
-For this structure, the C<shape> field takes the value C<MGv2s_ARRAYVAR>.
-
-=over 4
-
-=item C<localize_mg> trigger function
-
-Performs the same as for C<struct ScalarVarMagicFunctions>.
-
-=item C<clear> trigger function
-
-An optional pointer to a function to be invoked just after an operation that
-clears the array, such as C<undef @array>.
-
-=back
-
-=for apidoc Ay||struct HashVarMagicFunctions
-
-This structure extends the basic C<struct MagicFunctions> by adding the
-following fields to store more trigger functions. It may only be applied to
-hash variables - i.e. those whose type is C<SVt_PVHV>.
-
-    struct HashVarMagicFunctions {
-        ...
-
-        void (*localize_mg)(pTHX_ SV *nsv, SV *osv, MAGIC *omg);
-        void (*clear)(pTHX_ SV *sv, MAGIC *mg);
-    };
-
-For this structure, the C<shape> field takes the value C<MGv2s_HASHVAR>.
-
-=over 4
-
-=item C<localize_mg> trigger function
-
-Performs the same as for C<struct ScalarVarMagicFunctions>.
-
-=item C<clear> trigger function
-
-An optional pointer to a function to be invoked just after an operation that
-clears the hash, such as C<undef %hash>.
-
-=back
-
-=for apidoc Axy||struct CodeMagicFunctions
-
-This structure extends the basic C<struct MagicFunctions> by adding the
-following fields to store more trigger functions. It may only be applied
-to subroutines - i.e. those whose type is C<SVt_PVCV>.
-
-    struct CodeMagicFunctions {
-        ...
-
-        OP *(*pre_newcv)(pTHX_ SV *cv, OP *o, MAGIC *mg);
-        MAGIC *(*post_newcv)(pTHX_ SV *cv, SV *compcv, MAGIC *compmg);
-
-        MAGIC *(*clone_cv)(pTHX_ SV *ncv, SV *protocv,
-                           MAGIC *protomg);
-    };
-
-For this structure, the C<shape> field takes the value C<MGv2s_CODE>.
-
-=over 4
-
-=item C<pre_newcv> trigger function
-
-An optional pointer to a function to be invoked as part of the L</newATTRSUB>
-or L</newMYSUB> API functions, when finishing the steps of compiling a new
-subroutine. To take effect, this magic has to be applied to C<PL_compcv>.
-
-This trigger function is passed a pointer to the optree representing the body
-of the function, and may inspect or alter it. The return value from the
-trigger function is then captured by the newly-created CV.
-
-In the case that C<PL_compcv> has multiple magic attachments that provide this
-trigger function, they are invoked in I<reverse> order - that is, the most
-recently applied magic is the first to get an opportunity to inspect the
-optree. Its result is then passed to the previous one, and so on, with the
-newly-created CV capturing the result of the final trigger function to be
-invoked, which is the one from the oldest-applied magic.
-
-=item C<post_newcv> trigger function
-
-An optional pointer to a function to be invoked as part of the L</newATTRSUB>
-or L</newMYSUB> API functions, when finishing the steps of compiling a new
-subroutine. To take effect, this magic has to be applied to C<PL_compcv>.
-
-This trigger function is invoked after the new CV has been created, and is
-passed a pointer to it, as well as the C<PL_compcv>. It can adjust or make
-use of the new CV; perhaps by copying its own magic there. As this trigger
-function has the same argument shape and return type as the C<localize_mg>
-trigger, it has the same ability to use L</magicv2_copy> or variants; or
-wrapping those in your own trigger function to perform additional steps.
-
-=item C<clone_cv> trigger function
-
-An optional pointer to a function to be invoked as part of the L</cv_clone>
-API function. It is passed a pointer to the new CV that was created as part
-of the clone operation, as well as the original protosub and the magic that
-invoked it.
-
-As this trigger function has the same argument shape and return type as the
-C<localize_mg> trigger, the same notes apply to this with regard to using
-L</magicv2_copy> or its variants; or wrapping those in your own trigger
-function to perform additional steps.
-
-=back
-
-=for apidoc Axy||struct ScalarValueMagicFunctions
-
-This structure extends the basic C<struct MagicFunctions> by adding the
-following fields to store more trigger functions. It may only be applied to
-SVs that represent scalar values - i.e. whose type is C<SVt_PVMG> or below,
-or the special C<SVt_PVLV>.
-
-    struct ScalarValueMagicFunctions {
-        ...
-
-        void (*propagate)(pTHX_ SV *osv, MAGIC *omg,
-                             SV *nsv, MAGIC *nmg);
-    };
-
-For this structure the C<shape> field takes the value C<MGv2s_SCALARVALUE>.
-
-=over 4
-
-=item C<propagate> trigger function
-
-An optional pointer to a function to be invoked at the time the magic is copied
-from one SV to another, around the time that the scalar value itself is
-copied. When invoked, it is passed the original and new SVs, and the original
-magic value.
-
-If the C<flags> field has the C<MGv2f_SCALARVALUE_AUTOPROPAGATE> flag, then a
-new magic will be copied onto the new SV, and a pointer to it will also be
-passed to the C<propagate> trigger function. If this flag is not present then
-no magic will have been copied onto the new SV and so the C<nmg> argument will
-be passed as C<NULL>, though the trigger function can apply one if it wishes.
-This allows the copy to be applied conditionally, based on whether the trigger
-function decides to or not.
-
-=back
-
-In addition to any behaviour implied by the C<MGv2f_SCALARVALUE_AUTOPROPAGATE>
-flag or specifically provided by the C<propagate> trigger function, any magics
-of this type on an SV will be automatically removed by operations that
-overwrite the value stored in an SV, such as C<sv_setsv()> or C<sv_clear()>.
-
 =for apidoc Ayh||MAGIC
 
 =cut
@@ -445,6 +43,9 @@ overwrite the value stored in an SV, such as C<sv_setsv()> or C<sv_clear()>.
 #include "EXTERN.h"
 #define PERL_IN_MG_C
 #include "perl.h"
+#ifdef PERL_IOS
+# include "ios/core/ios_pseudofork.h"
+#endif
 #include "feature.h"
 
 #if defined(HAS_GETGROUPS) || defined(HAS_SETGROUPS)
@@ -488,13 +89,13 @@ struct magic_state {
 };
 /* MGS is typedef'ed to struct magic_state in perl.h */
 
-static void
-S_save_magic_flags(pTHX_ SSize_t mgs_ix, SV *sv, U32 flags)
+STATIC void
+S_save_magic_flags(pTHX_ I32 mgs_ix, SV *sv, U32 flags)
 {
-    PERL_ARGS_ASSERT_SAVE_MAGIC_FLAGS;
-
     MGS* mgs;
     bool bumped = FALSE;
+
+    PERL_ARGS_ASSERT_SAVE_MAGIC_FLAGS;
 
     assert(SvMAGICAL(sv));
 
@@ -534,68 +135,20 @@ Turns on the magical status of an SV.  See C<L</sv_magic>>.
 void
 Perl_mg_magical(SV *sv)
 {
+    const MAGIC* mg;
     PERL_ARGS_ASSERT_MG_MAGICAL;
 
-    const MAGIC* mg;
-
     SvMAGICAL_off(sv);
-    SvVMAGICAL_off(sv);
     if ((mg = SvMAGIC(sv))) {
         do {
-            if (MgIsV2(mg)) {
-                switch (MgFUNCS(mg)->shape) {
-                    case MGv2s_BASE:
-                    case MGv2s_CODE:
-                        break;
-
-                    case MGv2s_SCALARVAR:
-                    {
-                        const struct ScalarVarMagicFunctions *funcs = MgSCALARVARFUNCS(mg);
-                        if (funcs->pre_get)
-                            SvGMAGICAL_on(sv);
-                        if (funcs->post_set)
-                            SvSMAGICAL_on(sv);
-                        break;
-                    }
-
-                    case MGv2s_ARRAYVAR:
-                    {
-                        const struct ArrayVarMagicFunctions *funcs = MgARRAYVARFUNCS(mg);
-                        if (funcs->clear)
-                            SvRMAGICAL_on(sv);
-                        break;
-                    }
-
-                    case MGv2s_HASHVAR:
-                    {
-                        const struct HashVarMagicFunctions *funcs = MgHASHVARFUNCS(mg);
-                        if (funcs->clear)
-                            SvRMAGICAL_on(sv);
-                        break;
-                    }
-
-                    case MGv2s_SCALARVALUE:
-                        SvRMAGICAL_on(sv);
-                        if (SvTYPE(sv) <= SVt_PVMG)
-                            /* Only regular scalars can use the SVs_VMG flag.
-                             * If this was a SVt_REGEXP or similar, we'll just
-                             * have to ignore it and go the long way round
-                             */
-                            SvVMAGICAL_on(sv);
-                        SvGMAGICAL_on(sv); /* need GMAGICAL on so that mg_get is invoked */
-                        break;
-                }
-            }
-            else {
-                const MGVTBL* const vtbl = mg->mg_virtual;
-                if (vtbl) {
-                    if (vtbl->svt_get && !(mg->mg_flags & MGf_GSKIP))
-                        SvGMAGICAL_on(sv);
-                    if (vtbl->svt_set)
-                        SvSMAGICAL_on(sv);
-                    if (vtbl->svt_clear)
-                        SvRMAGICAL_on(sv);
-                }
+            const MGVTBL* const vtbl = mg->mg_virtual;
+            if (vtbl) {
+                if (vtbl->svt_get && !(mg->mg_flags & MGf_GSKIP))
+                    SvGMAGICAL_on(sv);
+                if (vtbl->svt_set)
+                    SvSMAGICAL_on(sv);
+                if (vtbl->svt_clear)
+                    SvRMAGICAL_on(sv);
             }
         } while ((mg = mg->mg_moremagic));
         if (!(SvFLAGS(sv) & (SVs_GMG|SVs_SMG)))
@@ -615,13 +168,13 @@ be >= C<SVt_PVMG>.  See C<L</sv_magic>>.
 int
 Perl_mg_get(pTHX_ SV *sv)
 {
-    PERL_ARGS_ASSERT_MG_GET;
-
-    const SSize_t mgs_ix = SSNEW(sizeof(MGS));
+    const I32 mgs_ix = SSNEW(sizeof(MGS));
     bool saved = FALSE;
     bool have_new = 0;
     bool taint_only = TRUE; /* the only get method seen is taint */
     MAGIC *newmg, *head, *cur, *mg;
+
+    PERL_ARGS_ASSERT_MG_GET;
 
     if (PL_localizing == 1 && sv == DEFSV) return 0;
 
@@ -629,26 +182,12 @@ Perl_mg_get(pTHX_ SV *sv)
        list of magic. svt_get() may delete the current entry, add new
        magic to the head of the list, or upgrade the SV. AMS 20010810 */
 
-    const bool use_PL_valuemagic = (PL_valuemagic_annotations != NULL);
-
     newmg = cur = head = mg = SvMAGIC(sv);
     while (mg) {
         const MGVTBL * const vtbl = mg->mg_virtual;
         MAGIC * const nextmg = mg->mg_moremagic;	/* it may delete itself */
 
-        if (MgIsV2(mg)) {
-            if (MgFUNCS(mg)->shape == MGv2s_SCALARVAR) {
-                const struct ScalarVarMagicFunctions *funcs = MgSCALARVARFUNCS(mg);
-
-                if (funcs->pre_get)
-                    funcs->pre_get(aTHX_ sv, mg);
-            }
-            else if (use_PL_valuemagic &&
-                        (MgFUNCS(mg)->shape == MGv2s_SCALARVALUE)) {
-                valuemagic_from(sv);
-            }
-        }
-        else if (!(mg->mg_flags & MGf_GSKIP) && vtbl && vtbl->svt_get) {
+        if (!(mg->mg_flags & MGf_GSKIP) && vtbl && vtbl->svt_get) {
 
             /* taint's mg get is so dumb it doesn't need flag saving */
             if (mg->mg_type != PERL_MAGIC_taint) {
@@ -733,11 +272,11 @@ Do magic after a value is assigned to the SV.  See C<L</sv_magic>>.
 int
 Perl_mg_set(pTHX_ SV *sv)
 {
-    PERL_ARGS_ASSERT_MG_SET;
-
-    const SSize_t mgs_ix = SSNEW(sizeof(MGS));
+    const I32 mgs_ix = SSNEW(sizeof(MGS));
     MAGIC* mg;
     MAGIC* nextmg;
+
+    PERL_ARGS_ASSERT_MG_SET;
 
     if (PL_localizing == 2 && sv == DEFSV) return 0;
 
@@ -753,16 +292,7 @@ Perl_mg_set(pTHX_ SV *sv)
         if (PL_localizing == 2
             && PERL_MAGIC_TYPE_IS_VALUE_MAGIC(mg->mg_type))
             continue;
-
-        if (MgIsV2(mg)) {
-            if (MgFUNCS(mg)->shape == MGv2s_SCALARVAR) {
-                const struct ScalarVarMagicFunctions *funcs = MgSCALARVARFUNCS(mg);
-
-                if (funcs->post_set)
-                    funcs->post_set(aTHX_ sv, mg);
-            }
-        }
-        else if (vtbl && vtbl->svt_set)
+        if (vtbl && vtbl->svt_set)
             vtbl->svt_set(aTHX_ sv, mg);
     }
 
@@ -773,14 +303,14 @@ Perl_mg_set(pTHX_ SV *sv)
 I32
 Perl_mg_size(pTHX_ SV *sv)
 {
-    PERL_ARGS_ASSERT_MG_SIZE;
-
     MAGIC* mg;
+
+    PERL_ARGS_ASSERT_MG_SIZE;
 
     for (mg = SvMAGIC(sv); mg; mg = mg->mg_moremagic) {
         const MGVTBL* const vtbl = mg->mg_virtual;
         if (vtbl && vtbl->svt_len) {
-            const SSize_t mgs_ix = SSNEW(sizeof(MGS));
+            const I32 mgs_ix = SSNEW(sizeof(MGS));
             I32 len;
             save_magic(mgs_ix, sv);
             /* omit MGf_GSKIP -- not changed here */
@@ -796,7 +326,7 @@ Perl_mg_size(pTHX_ SV *sv)
         case SVt_PVHV:
             /* FIXME */
         default:
-            croak("Size magic not implemented");
+            Perl_croak(aTHX_ "Size magic not implemented");
 
     }
     NOT_REACHED; /* NOTREACHED */
@@ -813,11 +343,11 @@ Clear something magical that the SV represents.  See C<L</sv_magic>>.
 int
 Perl_mg_clear(pTHX_ SV *sv)
 {
-    PERL_ARGS_ASSERT_MG_CLEAR;
-
-    const SSize_t mgs_ix = SSNEW(sizeof(MGS));
+    const I32 mgs_ix = SSNEW(sizeof(MGS));
     MAGIC* mg;
     MAGIC *nextmg;
+
+    PERL_ARGS_ASSERT_MG_CLEAR;
 
     save_magic(mgs_ix, sv);
 
@@ -827,68 +357,13 @@ Perl_mg_clear(pTHX_ SV *sv)
 
         nextmg = mg->mg_moremagic; /* it may delete itself */
 
-        if (MgIsV2(mg)) {
-            if (MgFUNCS(mg)->shape == MGv2s_ARRAYVAR) {
-                const struct ArrayVarMagicFunctions *funcs = MgARRAYVARFUNCS(mg);
-                if (funcs->clear)
-                    funcs->clear(aTHX_ sv, mg);
-            }
-            else if (MgFUNCS(mg)->shape == MGv2s_HASHVAR) {
-                const struct HashVarMagicFunctions *funcs = MgHASHVARFUNCS(mg);
-                if (funcs->clear)
-                    funcs->clear(aTHX_ sv, mg);
-            }
-        }
-        else if (vtbl && vtbl->svt_clear)
+        if (vtbl && vtbl->svt_clear)
             vtbl->svt_clear(aTHX_ sv, mg);
     }
 
     restore_magic(INT2PTR(void*, (IV)mgs_ix));
     return 0;
 }
-
-#if defined(PERL_USE_VALUEMAGIC)
-
-void
-Perl_mg_propagate(pTHX_ SV *ssv, SV *dsv)
-{
-    PERL_ARGS_ASSERT_MG_PROPAGATE;
-
-    if (SvTYPE(ssv) < SVt_PVMG || !SvMAGICAL(ssv))
-        return;
-
-    for (MAGIC *smg = SvMAGIC(ssv); smg; smg = smg->mg_moremagic) {
-        if (!MgIsV2(smg))
-            continue;
-
-        if (MgFUNCS(smg)->shape != MGv2s_SCALARVALUE)
-            continue;
-
-        assert(dsv);
-
-        const struct ScalarValueMagicFunctions *funcs = MgSCALARVALUEFUNCS(smg);
-
-        MAGIC *dmg = NULL;
-        if (funcs->flags & MGv2f_SCALARVALUE_AUTOPROPAGATE) {
-            dmg = sv_magicv2_attach(dsv, MgFUNCS(smg), MgFLAGS(smg));
-            mgv2_copy(smg, dmg, MGv2f_COPY_DEFAULT);
-        }
-
-        if (funcs->propagate)
-            (*funcs->propagate)(aTHX_ ssv, smg, dsv, dmg);
-    }
-}
-
-#else
-
-void
-Perl_mg_propagate(pTHX_ SV *ssv, SV *dsv)
-{
-    PERL_UNUSED_ARG(ssv);
-    PERL_UNUSED_ARG(dsv);
-}
-
-#endif
 
 static MAGIC*
 S_mg_findext_flags(const SV *sv, int type, const MGVTBL *vtbl, U32 flags)
@@ -919,8 +394,6 @@ Finds the magic pointer for C<type> matching the SV.  See C<L</sv_magic>>.
 MAGIC*
 Perl_mg_find(const SV *sv, int type)
 {
-    PERL_ARGS_ASSERT_MG_FIND;
-
     return S_mg_findext_flags(sv, type, NULL, 0);
 }
 
@@ -936,8 +409,6 @@ C<L</sv_magicext>>.
 MAGIC*
 Perl_mg_findext(const SV *sv, int type, const MGVTBL *vtbl)
 {
-    PERL_ARGS_ASSERT_MG_FINDEXT;
-
     return S_mg_findext_flags(sv, type, vtbl, 1);
 }
 
@@ -967,47 +438,25 @@ Copies the magic from one SV to another.  See C<L</sv_magic>>.
 int
 Perl_mg_copy(pTHX_ SV *sv, SV *nsv, const char *key, I32 klen)
 {
-    PERL_ARGS_ASSERT_MG_COPY;
-
     int count = 0;
     MAGIC* mg;
 
-    for (mg = SvMAGIC(sv); mg; mg = mg->mg_moremagic) {
-        if (MgIsV2(mg)) {
-            switch (MgFUNCS(mg)->shape) {
-                case MGv2s_BASE:
-                case MGv2s_SCALARVAR:
-                case MGv2s_ARRAYVAR:
-                case MGv2s_HASHVAR:
-                case MGv2s_SCALARVALUE:
-                    /* nothing to do */
-                    break;
+    PERL_ARGS_ASSERT_MG_COPY;
 
-                case MGv2s_CODE:
-                {
-                    /* This is a 'clone_cv' operation */
-                    const struct CodeMagicFunctions *funcs = MgCODEFUNCS(mg);
-                    if (funcs->clone_cv)
-                        (*funcs->clone_cv)(aTHX_ nsv, sv, mg);
-                    break;
-                }
-            }
+    for (mg = SvMAGIC(sv); mg; mg = mg->mg_moremagic) {
+        const MGVTBL* const vtbl = mg->mg_virtual;
+        if ((mg->mg_flags & MGf_COPY) && vtbl->svt_copy){
+            count += vtbl->svt_copy(aTHX_ sv, mg, nsv, key, klen);
         }
         else {
-            const MGVTBL* const vtbl = mg->mg_virtual;
-            if ((mg->mg_flags & MGf_COPY) && vtbl->svt_copy){
-                count += vtbl->svt_copy(aTHX_ sv, mg, nsv, key, klen);
-            }
-            else {
-                const char type = mg->mg_type;
-                if (isUPPER(type) && type != PERL_MAGIC_uvar) {
-                    sv_magic(nsv,
-                         (type == PERL_MAGIC_tied)
-                            ? SvTIED_obj(sv, mg)
-                            : mg->mg_obj,
-                         toLOWER(type), key, klen);
-                    count++;
-                }
+            const char type = mg->mg_type;
+            if (isUPPER(type) && type != PERL_MAGIC_uvar) {
+                sv_magic(nsv,
+                     (type == PERL_MAGIC_tied)
+                        ? SvTIED_obj(sv, mg)
+                        : mg->mg_obj,
+                     toLOWER(type), key, klen);
+                count++;
             }
         }
     }
@@ -1032,53 +481,26 @@ and that will handle the magic.
 void
 Perl_mg_localize(pTHX_ SV *sv, SV *nsv, bool setmagic)
 {
-    PERL_ARGS_ASSERT_MG_LOCALIZE;
-
     MAGIC *mg;
+
+    PERL_ARGS_ASSERT_MG_LOCALIZE;
 
     if (nsv == DEFSV)
         return;
 
     for (mg = SvMAGIC(sv); mg; mg = mg->mg_moremagic) {
-        if (MgIsV2(mg)) {
-            switch(MgFUNCS(mg)->shape) {
-                case MGv2s_BASE:
-                case MGv2s_CODE:
-                case MGv2s_SCALARVALUE:
-                    /* does not support localisation */
-                    break;
+        const MGVTBL* const vtbl = mg->mg_virtual;
+        if (PERL_MAGIC_TYPE_IS_VALUE_MAGIC(mg->mg_type))
+            continue;
+                
+        if ((mg->mg_flags & MGf_LOCAL) && vtbl->svt_local)
+            (void)vtbl->svt_local(aTHX_ nsv, mg);
+        else
+            sv_magicext(nsv, mg->mg_obj, mg->mg_type, vtbl,
+                            mg->mg_ptr, mg->mg_len);
 
-                case MGv2s_SCALARVAR:
-                    if (MgSCALARVARFUNCS(mg)->localize_mg)
-                        (*MgSCALARVARFUNCS(mg)->localize_mg)(aTHX_ nsv, sv, mg);
-                    break;
-
-                case MGv2s_ARRAYVAR:
-                    if (MgARRAYVARFUNCS(mg)->localize_mg)
-                        (*MgARRAYVARFUNCS(mg)->localize_mg)(aTHX_ nsv, sv, mg);
-                    break;
-
-                case MGv2s_HASHVAR:
-                    if (MgHASHVARFUNCS(mg)->localize_mg)
-                        (*MgHASHVARFUNCS(mg)->localize_mg)(aTHX_ nsv, sv, mg);
-                    break;
-            }
-        }
-        else {
-            /* legacy v1 magic */
-            if (PERL_MAGIC_TYPE_IS_VALUE_MAGIC(mg->mg_type))
-                continue;
-
-            const MGVTBL* const vtbl = mg->mg_virtual;
-            if ((mg->mg_flags & MGf_LOCAL) && vtbl->svt_local)
-                (void)vtbl->svt_local(aTHX_ nsv, mg);
-            else
-                sv_magicext(nsv, mg->mg_obj, mg->mg_type, vtbl,
-                                mg->mg_ptr, mg->mg_len);
-
-            /* container types should remain read-only across localization */
-            SvFLAGS(nsv) |= SvREADONLY(sv);
-        }
+        /* container types should remain read-only across localization */
+        SvFLAGS(nsv) |= SvREADONLY(sv);
     }
 
     if (SvTYPE(nsv) >= SVt_PVMG && SvMAGIC(nsv)) {
@@ -1091,140 +513,21 @@ Perl_mg_localize(pTHX_ SV *sv, SV *nsv, bool setmagic)
     }	    
 }
 
-/*
-=for apidoc magicv2_copy
-
-Intended to be called as the C<localize_mg> trigger function of a
-C<ScalarVarMagicFunctions>, C<ArrayVarMagicFunctions> or
-C<HashVarMagicFunctions>. This function will attach the same Magic v2
-functions and flags as given in the original magic in I<omg>, onto the new
-SV in I<nsv>. It then copies a variety of fields from the original into
-the new magic, taking care to maintain reference counts if appropriate. A
-pointer to the newly-added magic is returned.
-
-=over 4
-
-=item *
-
-C<MgPRIV> is copied.
-
-=item *
-
-C<MgAUXSV> is copied, with an incremented reference count if C<MgWEAK_AUXSV>
-is not set.
-
-=item *
-
-If both C<MgPTR> and C<MgPTRLEN> are set, a new structure area is allocated of
-the same size in I<nmg> and the contents of the old one are bytewise copied.
-If only one of these two fields is set, its value is copied without further
-modification.
-
-=item *
-
-If C<MgKEYIV> is valid its value is copied. If C<MgKEYSV> is valid its value
-is copied with an incremented reference count.
-
-=item *
-
-If the magic functions structure indicates a non-zero C<.user_size> size, this
-area is bytewise copied.
-
-=back
-
-=for apidoc magicv2_copy_inc_auxsv
-
-A variant of L</magicv2_copy> which always clears the C<MgWEAK_AUXSV> flag and
-increments the reference count on C<MgAUXSV>.
-
-=for apidoc magicv2_copy_weak_auxsv
-
-A variant of L</magicv2_copy> which always sets the C<MgWEAK_AUXSV> flag and
-does not increment the reference count on C<MgAUXSV>.
-
-=cut
-*/
-
-MAGIC *
-Perl_magicv2_copy(pTHX_ SV *nsv, SV *osv, MAGIC *omg)
+#define mg_free_struct(sv, mg) S_mg_free_struct(aTHX_ sv, mg)
+static void
+S_mg_free_struct(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGICV2_COPY;
-    PERL_UNUSED_ARG(osv);
+    const MGVTBL* const vtbl = mg->mg_virtual;
+    if (vtbl && vtbl->svt_free)
+        vtbl->svt_free(aTHX_ sv, mg);
 
-    MAGIC *nmg = sv_magicv2_attach(nsv, MgFUNCS(omg), MgFLAGS(omg));
-    mgv2_copy(omg, nmg, MGv2f_COPY_DEFAULT);
+    if (mg->mg_len > 0)
+        Safefree(mg->mg_ptr);
+    else if (mg->mg_len == HEf_SVKEY)
+        SvREFCNT_dec(MUTABLE_SV(mg->mg_ptr));
 
-    return nmg;
-}
-
-MAGIC *
-Perl_magicv2_copy_inc_auxsv(pTHX_ SV *nsv, SV *osv, MAGIC *omg)
-{
-    PERL_ARGS_ASSERT_MAGICV2_COPY_INC_AUXSV;
-    PERL_UNUSED_ARG(osv);
-
-    MAGIC *nmg = sv_magicv2_attach(nsv, MgFUNCS(omg), MgFLAGS(omg));
-    mgv2_copy(omg, nmg, MGv2f_COPY_AUXSV_INC);
-
-    return nmg;
-}
-
-MAGIC *
-Perl_magicv2_copy_weak_auxsv(pTHX_ SV *nsv, SV *osv, MAGIC *omg)
-{
-    PERL_ARGS_ASSERT_MAGICV2_COPY_WEAK_AUXSV;
-    PERL_UNUSED_ARG(osv);
-
-    MAGIC *nmg = sv_magicv2_attach(nsv, MgFUNCS(omg), MgFLAGS(omg));
-    mgv2_copy(omg, nmg, MGv2f_COPY_AUXSV_WEAKLY);
-
-    return nmg;
-}
-
-void
-Perl_mg_free_struct(pTHX_ SV *sv, MAGIC *mg)
-{
-    PERL_ARGS_ASSERT_MG_FREE_STRUCT;
-
-    if (MgIsV2(mg)) {
-        const struct MagicFunctions *funcs = MgFUNCS(mg);
-        if (funcs->free_mg)
-            funcs->free_mg(aTHX_ sv, mg);
-
-        if (MgHasKEYSV(mg))
-            SvREFCNT_dec(MgKEYSV(mg));
-
-        if (MgPTR(mg) && MgPTRLEN(mg)) {
-            /* can't
-                Safefree(MgPTR(mg));
-              here because Safefree() requires an lvalue under -DPERL_POISON */
-            Safefree(mg->mg_ptr);
-        }
-
-        if (MgAUXSV(mg) && !MgWEAK_AUXSV(mg)) {
-            SvREFCNT_dec(MgAUXSV(mg));
-        }
-    }
-    else {
-        const MGVTBL* const vtbl = mg->mg_virtual;
-        if (vtbl && vtbl->svt_free)
-            vtbl->svt_free(aTHX_ sv, mg);
-
-        if (mg->mg_ptr) {
-            if (mg->mg_type == PERL_MAGIC_regex_global)
-                NOOP;
-            else if (mg->mg_len > 0)
-                Safefree(mg->mg_ptr);
-            else if (mg->mg_len == HEf_SVKEY)
-                SvREFCNT_dec(MUTABLE_SV(mg->mg_ptr));
-            else if (mg->mg_type == PERL_MAGIC_utf8)
-                Safefree(mg->mg_ptr);
-        }
-
-        if (mg->mg_flags & MGf_REFCOUNTED)
-            SvREFCNT_dec(mg->mg_obj);
-    }
-
+    if (mg->mg_flags & MGf_REFCOUNTED)
+        SvREFCNT_dec(mg->mg_obj);
     Safefree(mg);
 }
 
@@ -1239,10 +542,10 @@ Free any magic storage used by the SV.  See C<L</sv_magic>>.
 int
 Perl_mg_free(pTHX_ SV *sv)
 {
-    PERL_ARGS_ASSERT_MG_FREE;
-
     MAGIC* mg;
     MAGIC* moremagic;
+
+    PERL_ARGS_ASSERT_MG_FREE;
 
     for (mg = SvMAGIC(sv); mg; mg = moremagic) {
         moremagic = mg->mg_moremagic;
@@ -1251,7 +554,6 @@ Perl_mg_free(pTHX_ SV *sv)
     }
     SvMAGIC_set(sv, NULL);
     SvMAGICAL_off(sv);
-    SvVMAGICAL_off(sv);
     return 0;
 }
 
@@ -1266,9 +568,8 @@ Remove any magic of type C<how> from the SV C<sv>.  See L</sv_magic>.
 void
 Perl_mg_free_type(pTHX_ SV *sv, int how)
 {
-    PERL_ARGS_ASSERT_MG_FREE_TYPE;
-
     MAGIC *mg, *prevmg, *moremg;
+    PERL_ARGS_ASSERT_MG_FREE_TYPE;
     for (prevmg = NULL, mg = SvMAGIC(sv); mg; prevmg = mg, mg = moremg) {
         moremg = mg->mg_moremagic;
         if (mg->mg_type == how) {
@@ -1303,9 +604,8 @@ C<mg_freeext(sv, how, NULL)> is equivalent to C<mg_free_type(sv, how)>.
 void
 Perl_mg_freeext(pTHX_ SV *sv, int how, const MGVTBL *vtbl)
 {
-    PERL_ARGS_ASSERT_MG_FREEEXT;
-
     MAGIC *mg, *prevmg, *moremg;
+    PERL_ARGS_ASSERT_MG_FREEEXT;
     for (prevmg = NULL, mg = SvMAGIC(sv); mg; prevmg = mg, mg = moremg) {
         MAGIC *newhead;
         moremg = mg->mg_moremagic;
@@ -1341,15 +641,15 @@ Perl_magic_regdata_cnt(pTHX_ SV *sv, MAGIC *mg)
             const SSize_t n = (SSize_t)mg->mg_obj;
             if (n == '+') {          /* @+ */
                 /* return the number possible */
-                return RX_LOGICAL_NPARENS(rx) ? RX_LOGICAL_NPARENS(rx) : RX_NPARENS(rx);
+                return RX_NPARENS(rx);
             } else {   /* @- @^CAPTURE  @{^CAPTURE} */
                 I32 paren = RX_LASTPAREN(rx);
 
                 /* return the last filled */
-                while ( paren >= 0 && !RX_OFFS_VALID(rx,paren) )
+                while ( paren >= 0
+                        && (RX_OFFS(rx)[paren].start == -1
+                            || RX_OFFS(rx)[paren].end == -1) )
                     paren--;
-                if (paren && RX_PARNO_TO_LOGICAL(rx))
-                    paren = RX_PARNO_TO_LOGICAL(rx)[paren];
                 if (n == '-') {
                     /* @- */
                     return (U32)paren;
@@ -1370,45 +670,32 @@ int
 Perl_magic_regdatum_get(pTHX_ SV *sv, MAGIC *mg)
 {
     PERL_ARGS_ASSERT_MAGIC_REGDATUM_GET;
-    REGEXP * const rx = PL_curpm ? PM_GETRE(PL_curpm) : NULL;
 
-    if (rx) {
-        const SSize_t n = (SSize_t)mg->mg_obj;
-        /* @{^CAPTURE} does not contain $&, so we need to increment by 1 */
-        const I32 paren = mg->mg_len
-                        + (n == '\003' ? 1 : 0);
-        
-        if (paren < 0)
-            return 0;
-
-        SSize_t s;
-        SSize_t t;
-        I32 logical_nparens = (I32)RX_LOGICAL_NPARENS(rx);
-
-        if (!logical_nparens) 
-            logical_nparens = (I32)RX_NPARENS(rx);
-
-        if (n != '+' && n != '-') {
-            mg_unpropagate(sv);
-            CALLREG_NUMBUF_FETCH(rx,paren,sv);
-            if (sv_has_valuemagic((SV *)rx))
-                mg_propagate((SV *)rx, sv);
-            return 0;
-        }
-        if (paren <= (I32)logical_nparens) {
-            I32 true_paren = RX_LOGICAL_TO_PARNO(rx)
-                             ? RX_LOGICAL_TO_PARNO(rx)[paren]
-                             : paren;
-            do {
-                if (((s = RX_OFFS_START(rx,true_paren)) != -1) &&
-                    ((t = RX_OFFS_END(rx,true_paren)) != -1))
+    if (PL_curpm) {
+        REGEXP * const rx = PM_GETRE(PL_curpm);
+        if (rx) {
+            const SSize_t n = (SSize_t)mg->mg_obj;
+            /* @{^CAPTURE} does not contain $&, so we need to increment by 1 */
+            const I32 paren = mg->mg_len
+                            + (n == '\003' ? 1 : 0);
+            SSize_t s;
+            SSize_t t;
+            if (paren < 0)
+                return 0;
+            if (paren <= (I32)RX_NPARENS(rx) &&
+                (s = RX_OFFS(rx)[paren].start) != -1 &&
+                (t = RX_OFFS(rx)[paren].end) != -1)
                 {
                     SSize_t i;
 
-                    if (n == '+')               /* @+ */
+                    if (n == '+')                /* @+ */
                         i = t;
-                    else                        /* @- */
+                    else if (n == '-')           /* @- */
                         i = s;
+                    else {                        /* @^CAPTURE @{^CAPTURE} */
+                        CALLREG_NUMBUF_FETCH(rx,paren,sv);
+                        return 0;
+                    }
 
                     if (RX_MATCH_UTF8(rx)) {
                         const char * const b = RX_SUBBEG(rx);
@@ -1421,11 +708,6 @@ Perl_magic_regdatum_get(pTHX_ SV *sv, MAGIC *mg)
                     sv_setuv(sv, i);
                     return 0;
                 }
-                if (RX_PARNO_TO_LOGICAL_NEXT(rx))
-                    true_paren = RX_PARNO_TO_LOGICAL_NEXT(rx)[true_paren];
-                else
-                    break;
-            } while (true_paren);
         }
     }
     sv_set_undef(sv);
@@ -1438,9 +720,10 @@ int
 Perl_magic_regdatum_set(pTHX_ SV *sv, MAGIC *mg)
 {
     PERL_ARGS_ASSERT_MAGIC_REGDATUM_SET;
+    PERL_UNUSED_CONTEXT;
     PERL_UNUSED_ARG(sv);
     PERL_UNUSED_ARG(mg);
-    croak_no_modify();
+    Perl_croak_no_modify();
     NORETURN_FUNCTION_END;
 }
 
@@ -1480,53 +763,49 @@ Perl_emulate_cop_io(pTHX_ const COP *const c, SV *const sv)
     }
 }
 
-int
-Perl_get_extended_os_errno(void)
-{
-    PERL_ARGS_ASSERT_GET_EXTENDED_OS_ERRNO;
-
-
-#if defined(VMS)
-
-    return (int) vaxc$errno;
-
-#elif defined(OS2)
-
-    if (! (_emx_env & 0x200)) {	/* Under DOS */
-        return (int) errno;
-    }
-
-    if (errno != errno_isOS2) {
-        const int tmp = _syserrno();
-        if (tmp)	/* 2nd call to _syserrno() makes it 0 */
-            Perl_rc = tmp;
-    }
-    return (int) Perl_rc;
-
-#elif defined(WIN32)
-
-    return (int) GetLastError();
-
-#else
-
-    return (int) errno;
-
-#endif
-
-}
-
-static void
+STATIC void
 S_fixup_errno_string(pTHX_ SV* sv)
 {
-    PERL_ARGS_ASSERT_FIXUP_ERRNO_STRING;
-
     /* Do what is necessary to fixup the non-empty string in 'sv' for return to
      * Perl space. */
+
+    PERL_ARGS_ASSERT_FIXUP_ERRNO_STRING;
 
     assert(SvOK(sv));
 
     if(strEQ(SvPVX(sv), "")) {
         sv_catpv(sv, UNKNOWN_ERRNO_MSG);
+    }
+    else {
+
+        /* In some locales the error string may come back as UTF-8, in which
+         * case we should turn on that flag.  This didn't use to happen, and to
+         * avoid as many possible backward compatibility issues as possible, we
+         * don't turn on the flag unless we have to.  So the flag stays off for
+         * an entirely invariant string.  We assume that if the string looks
+         * like UTF-8 in a single script, it really is UTF-8:  "text in any
+         * other encoding that uses bytes with the high bit set is extremely
+         * unlikely to pass a UTF-8 validity test"
+         * (http://en.wikipedia.org/wiki/Charset_detection).  There is a
+         * potential that we will get it wrong however, especially on short
+         * error message text, so do an additional check. */
+        if ( ! IN_BYTES  /* respect 'use bytes' */
+            && is_utf8_non_invariant_string((U8*) SvPVX_const(sv), SvCUR(sv))
+
+#ifdef USE_LOCALE_MESSAGES
+
+            &&  _is_cur_LC_category_utf8(LC_MESSAGES)
+
+#else   /* If can't check directly, at least can see if script is consistent,
+           under UTF-8, which gives us an extra measure of confidence. */
+
+            && isSCRIPT_RUN((const U8 *) SvPVX_const(sv), (U8 *) SvEND(sv),
+                            TRUE) /* Means assume UTF-8 */
+#endif
+
+        ) {
+            SvUTF8_on(sv);
+        }
     }
 }
 
@@ -1564,19 +843,12 @@ string (currently empty) is returned.
 SV *
 Perl_sv_string_from_errnum(pTHX_ int errnum, SV *tgtsv)
 {
-    PERL_ARGS_ASSERT_SV_STRING_FROM_ERRNUM;
-
     char const *errstr;
-    utf8ness_t utf8ness;
-
     if(!tgtsv)
         tgtsv = newSV_type_mortal(SVt_PV);
-    errstr = my_strerror(errnum, &utf8ness);
+    errstr = my_strerror(errnum);
     if(errstr) {
         sv_setpv(tgtsv, errstr);
-        if (utf8ness == UTF8NESS_YES) {
-            SvUTF8_on(tgtsv);
-        }
         fixup_errno_string(tgtsv);
     } else {
         SvPVCLEAR(tgtsv);
@@ -1592,12 +864,12 @@ Perl_sv_string_from_errnum(pTHX_ int errnum, SV *tgtsv)
 int
 Perl_magic_get(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_GET;
-
     I32 paren;
     const char *s = NULL;
     REGEXP *rx;
     char nextchar;
+
+    PERL_ARGS_ASSERT_MAGIC_GET;
 
     const char * const remaining = (mg->mg_ptr)
                                    ? mg->mg_ptr + 1
@@ -1607,10 +879,7 @@ Perl_magic_get(pTHX_ SV *sv, MAGIC *mg)
         paren = mg->mg_len;
         if (PL_curpm && (rx = PM_GETRE(PL_curpm))) {
           do_numbuf_fetch:
-            mg_unpropagate(sv);
             CALLREG_NUMBUF_FETCH(rx,paren,sv);
-            if (sv_has_valuemagic((SV *)rx))
-                mg_propagate((SV *)rx, sv);
         }
         else
             goto set_undef;
@@ -1618,9 +887,6 @@ Perl_magic_get(pTHX_ SV *sv, MAGIC *mg)
     }
 
     nextchar = *remaining;
-
-    assert(generic_isCC_(*mg->mg_ptr, CC_MAGICAL_));
-
     switch (*mg->mg_ptr) {
     case '\001':		/* ^A */
         if (SvOK(PL_bodytarget)) sv_copypv(sv, PL_bodytarget);
@@ -1642,73 +908,51 @@ Perl_magic_get(pTHX_ SV *sv, MAGIC *mg)
         sv_setiv(sv, (IV)(PL_debug & DEBUG_MASK));
         break;
     case '\005':  /* ^E */
-        {
-            if (nextchar != '\0') {
-                if (strEQ(remaining, "NCODING"))
-                    sv_set_undef(sv);
-                break;
-            }
+         if (nextchar != '\0') {
+            if (strEQ(remaining, "NCODING"))
+                sv_set_undef(sv);
+            break;
+        }
 
 #if defined(VMS) || defined(OS2) || defined(WIN32)
-
-            int extended_errno = get_extended_os_errno();
-
 #   if defined(VMS)
+        {
             char msg[255];
             $DESCRIPTOR(msgdsc,msg);
-
-            sv_setnv(sv, (NV) extended_errno);
-            if (sys$getmsg(extended_errno,
-                           &msgdsc.dsc$w_length,
-                           &msgdsc,
-                           0, 0)
-                & 1)
+            sv_setnv(sv,(NV) vaxc$errno);
+            if (sys$getmsg(vaxc$errno,&msgdsc.dsc$w_length,&msgdsc,0,0) & 1)
                 sv_setpvn(sv,msgdsc.dsc$a_pointer,msgdsc.dsc$w_length);
             else
                 SvPVCLEAR(sv);
-
+        }
 #elif defined(OS2)
-            if (!(_emx_env & 0x200)) {	/* Under DOS */
-                sv_setnv(sv, (NV) extended_errno);
-                if (extended_errno) {
-                    utf8ness_t utf8ness;
-                    const char * errstr = my_strerror(extended_errno, &utf8ness);
-
-                    sv_setpv(sv, errstr);
-
-                    if (utf8ness == UTF8NESS_YES) {
-                        SvUTF8_on(sv);
-                    }
-                }
-                else {
-                    SvPVCLEAR(sv);
-                }
-            } else {
-                sv_setnv(sv, (NV) extended_errno);
-                sv_setpv(sv, os2error(extended_errno));
+        if (!(_emx_env & 0x200)) {	/* Under DOS */
+            sv_setnv(sv, (NV)errno);
+            sv_setpv(sv, errno ? my_strerror(errno) : "");
+        } else {
+            if (errno != errno_isOS2) {
+                const int tmp = _syserrno();
+                if (tmp)	/* 2nd call to _syserrno() makes it 0 */
+                    Perl_rc = tmp;
             }
-            if (SvOK(sv) && strNE(SvPVX(sv), "")) {
-                fixup_errno_string(sv);
-            }
-
+            sv_setnv(sv, (NV)Perl_rc);
+            sv_setpv(sv, os2error(Perl_rc));
+        }
+        if (SvOK(sv) && strNE(SvPVX(sv), "")) {
+            fixup_errno_string(sv);
+        }
 #   elif defined(WIN32)
-            const DWORD dwErr = (DWORD) extended_errno;
-            sv_setnv(sv, (NV) dwErr);
+        {
+            const DWORD dwErr = GetLastError();
+            sv_setnv(sv, (NV)dwErr);
             if (dwErr) {
                 PerlProc_GetOSError(sv, dwErr);
                 fixup_errno_string(sv);
-
-#     ifdef USE_LOCALE
-                if (   IN_LOCALE
-                    && get_win32_message_utf8ness(SvPV_nomg_const_nolen(sv)))
-                {
-                    SvUTF8_on(sv);
-                }
-#     endif
             }
             else
                 SvPVCLEAR(sv);
             SetLastError(dwErr);
+        }
 #   else
 #   error Missing code for platform
 #   endif
@@ -1717,7 +961,6 @@ Perl_magic_get(pTHX_ SV *sv, MAGIC *mg)
         break;
 #endif  /* End of platforms with special handling for $^E; others just fall
            through to $! */
-        }
     /* FALLTHROUGH */
 
     case '!':
@@ -1778,14 +1021,6 @@ Perl_magic_get(pTHX_ SV *sv, MAGIC *mg)
             else
                 sv_set_undef(sv);
         }
-        else if (strEQ(remaining, "AST_SUCCESSFUL_PATTERN")) {
-            if (PL_curpm && (rx = PM_GETRE(PL_curpm))) {
-                sv_setrv_inc(sv, MUTABLE_SV(rx));
-                sv_rvweaken(sv);
-            }
-            else
-                sv_set_undef(sv);
-        }
         break;
     case '\017':		/* ^O & ^OPEN */
         if (nextchar == '\0') {
@@ -1799,10 +1034,6 @@ Perl_magic_get(pTHX_ SV *sv, MAGIC *mg)
     case '\020':
         sv_setiv(sv, (IV)PL_perldb);
         break;
-    case '\022':		/* ^RE_SUPERLINEAR_CACHE_DELAY */
-        if (strEQ(remaining, "E_SUPERLINEAR_CACHE_DELAY"))
-            sv_setiv(sv, PL_re_superlinear_cache_delay);
-        break;
     case '\023':		/* ^S */
         if (nextchar == '\0') {
             if (PL_parser && PL_parser->lex_state != LEX_NOTPARSING)
@@ -1815,11 +1046,12 @@ Perl_magic_get(pTHX_ SV *sv, MAGIC *mg)
         else if (strEQ(remaining, "AFE_LOCALES")) {
 
 #if ! defined(USE_ITHREADS) || defined(USE_THREAD_SAFE_LOCALE)
+
             sv_setuv(sv, (UV) 1);
-#elif defined(EMULATE_THREAD_SAFE_LOCALES)
-            sv_setuv(sv, (UV) 2);
+
 #else
             sv_setuv(sv, (UV) 0);
+
 #endif
 
         }
@@ -1859,31 +1091,23 @@ Perl_magic_get(pTHX_ SV *sv, MAGIC *mg)
                 sv_setpvn(sv, WARN_ALLstring, WARNsize);
             }
             else {
-                sv_setpvn(sv, PL_compiling.cop_warnings,
-                        RCPV_LEN(PL_compiling.cop_warnings));
+                sv_setpvn(sv, (char *) (PL_compiling.cop_warnings + 1),
+                          *PL_compiling.cop_warnings);
             }
         }
         break;
-    case '+':                   /* $+ */
+    case '+':
         if (PL_curpm && (rx = PM_GETRE(PL_curpm))) {
             paren = RX_LASTPAREN(rx);
-            if (paren) {
-                I32 *parno_to_logical = RX_PARNO_TO_LOGICAL(rx);
-                if (parno_to_logical)
-                    paren = parno_to_logical[paren];
+            if (paren)
                 goto do_numbuf_fetch;
-            }
         }
         goto set_undef;
-    case '\016':		/* $^N */
+    case '\016':		/* ^N */
         if (PL_curpm && (rx = PM_GETRE(PL_curpm))) {
             paren = RX_LASTCLOSEPAREN(rx);
-            if (paren) {
-                I32 *parno_to_logical = RX_PARNO_TO_LOGICAL(rx);
-                if (parno_to_logical)
-                    paren = parno_to_logical[paren];
+            if (paren)
                 goto do_numbuf_fetch;
-            }
         }
         goto set_undef;
     case '.':
@@ -1979,7 +1203,7 @@ Perl_magic_get(pTHX_ SV *sv, MAGIC *mg)
                 Newx(gary, num_groups, Groups_t);
                 num_groups = getgroups(num_groups, gary);
                 for (i = 0; i < num_groups; i++)
-                    sv_catpvf(sv, " %" IVdf, (IV)gary[i]);
+                    Perl_sv_catpvf(aTHX_ sv, " %" IVdf, (IV)gary[i]);
                 Safefree(gary);
             }
         }
@@ -2005,9 +1229,9 @@ Perl_magic_get(pTHX_ SV *sv, MAGIC *mg)
 int
 Perl_magic_getuvar(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_GETUVAR;
-
     struct ufuncs * const uf = (struct ufuncs *)mg->mg_ptr;
+
+    PERL_ARGS_ASSERT_MAGIC_GETUVAR;
 
     if (uf && uf->uf_val)
         (*uf->uf_val)(aTHX_ uf->uf_index, sv);
@@ -2017,8 +1241,6 @@ Perl_magic_getuvar(pTHX_ SV *sv, MAGIC *mg)
 int
 Perl_magic_setenv(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_SETENV;
-
     STRLEN len = 0, klen;
 
     const char *key;
@@ -2032,20 +1254,22 @@ Perl_magic_setenv(pTHX_ SV *sv, MAGIC *mg)
     }
     else {
         if (!sv_utf8_downgrade(keysv, /* fail_ok */ TRUE)) {
-            ck_warner_d(packWARN(WARN_UTF8), "Wide character in %s", "setenv key (encoding to utf8)");
+            Perl_ck_warner_d(aTHX_ packWARN(WARN_UTF8), "Wide character in %s", "setenv key (encoding to utf8)");
         }
 
         key = SvPV_const(keysv,klen);
     }
+
+    PERL_ARGS_ASSERT_MAGIC_SETENV;
 
     SvGETMAGIC(sv);
     if (SvOK(sv)) {
         /* defined environment variables are byte strings; unfortunately
            there is no SvPVbyte_force_nomg(), so we must do this piecewise */
         (void)SvPV_force_nomg_nolen(sv);
-        (void)sv_utf8_downgrade(sv, /* fail_ok */ TRUE);
+        sv_utf8_downgrade(sv, /* fail_ok */ TRUE);
         if (SvUTF8(sv)) {
-            ck_warner_d(packWARN(WARN_UTF8), "Wide character in %s", "setenv");
+            Perl_ck_warner_d(aTHX_ packWARN(WARN_UTF8), "Wide character in %s", "setenv");
             SvUTF8_off(sv);
         }
         s = SvPVX(sv);
@@ -2158,7 +1382,7 @@ Perl_magic_set_all_env(pTHX_ SV *sv, MAGIC *mg)
     PERL_ARGS_ASSERT_MAGIC_SET_ALL_ENV;
     PERL_UNUSED_ARG(mg);
 #if defined(VMS)
-    die("Can't make list assignment to %%ENV on this system");
+    Perl_die(aTHX_ "Can't make list assignment to %%ENV on this system");
 #else
     if (PL_localizing) {
         HE* entry;
@@ -2181,33 +1405,29 @@ Perl_magic_clear_all_env(pTHX_ SV *sv, MAGIC *mg)
     PERL_UNUSED_ARG(sv);
     PERL_UNUSED_ARG(mg);
 #if defined(VMS)
-    die("Can't make list assignment to %%ENV on this system");
+    Perl_die(aTHX_ "Can't make list assignment to %%ENV on this system");
 #else
     my_clearenv();
 #endif
     return 0;
 }
 
-
+#ifndef PERL_MICRO
 #ifdef HAS_SIGPROCMASK
 static void
-restore_sigmask(pTHX_ void *ptr)
+restore_sigmask(pTHX_ SV *save_sv)
 {
-    SV *save_sv = (SV *)ptr;
-    const sigset_t * const ossetp =
-                        (const sigset_t *) SvPV_nolen_const( save_sv );
+    const sigset_t * const ossetp = (const sigset_t *) SvPV_nolen_const( save_sv );
     (void)sigprocmask(SIG_SETMASK, ossetp, NULL);
 }
 #endif
-
-
 int
 Perl_magic_getsig(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_GETSIG;
-
     /* Are we fetching a signal entry? */
     int i = (I16)mg->mg_private;
+
+    PERL_ARGS_ASSERT_MAGIC_GETSIG;
 
     if (!i) {
         STRLEN siglen;
@@ -2220,31 +1440,25 @@ Perl_magic_getsig(pTHX_ SV *sv, MAGIC *mg)
             sv_setsv(sv,PL_psig_ptr[i]);
         else {
             Sighandler_t sigstate = rsignal_state(i);
-
 #ifdef FAKE_PERSISTENT_SIGNAL_HANDLERS
             if (PL_sig_handlers_initted && PL_sig_ignoring[i])
                 sigstate = SIG_IGN;
 #endif
-
 #ifdef FAKE_DEFAULT_SIGNAL_HANDLERS
             if (PL_sig_handlers_initted && PL_sig_defaulting[i])
                 sigstate = SIG_DFL;
 #endif
-
             /* cache state so we don't fetch it again */
             if(sigstate == (Sighandler_t) SIG_IGN)
                 sv_setpvs(sv,"IGNORE");
             else
                 sv_set_undef(sv);
-
             PL_psig_ptr[i] = SvREFCNT_inc_simple_NN(sv);
             SvTEMP_off(sv);
         }
     }
     return 0;
 }
-
-
 int
 Perl_magic_clearsig(pTHX_ SV *sv, MAGIC *mg)
 {
@@ -2255,34 +1469,25 @@ Perl_magic_clearsig(pTHX_ SV *sv, MAGIC *mg)
 }
 
 
-PERL_STACK_REALIGN
 #ifdef PERL_USE_3ARG_SIGHANDLER
 Signal_t
 Perl_csighandler(int sig, Siginfo_t *sip, void *uap)
 {
-    PERL_ARGS_ASSERT_CSIGHANDLER;
-
     Perl_csighandler3(sig, sip, uap);
 }
 #else
 Signal_t
 Perl_csighandler(int sig)
 {
-    PERL_ARGS_ASSERT_CSIGHANDLER;
-
     Perl_csighandler3(sig, NULL, NULL);
 }
 #endif
 
-
 Signal_t
 Perl_csighandler1(int sig)
 {
-    PERL_ARGS_ASSERT_CSIGHANDLER1;
-
     Perl_csighandler3(sig, NULL, NULL);
 }
-
 
 /* Handler intended to directly handle signal calls from the kernel.
  * (Depending on configuration, the kernel may actually call one of the
@@ -2293,9 +1498,13 @@ Perl_csighandler1(int sig)
  */
 
 Signal_t
-Perl_csighandler3(int sig, Siginfo_t *sip UNUSED, void *uap UNUSED)
+Perl_csighandler3(int sig, Siginfo_t *sip PERL_UNUSED_DECL, void *uap PERL_UNUSED_DECL)
 {
-    PERL_ARGS_ASSERT_CSIGHANDLER3;
+#ifdef PERL_IOS
+    Perl_ios_pseudofork_enqueue_parent_signal(sig);
+    if (PERL_GET_CONTEXT == NULL)
+        return;
+#endif
 
 #ifdef PERL_GET_SIG_CONTEXT
     dTHXa(PERL_GET_SIG_CONTEXT);
@@ -2303,32 +1512,27 @@ Perl_csighandler3(int sig, Siginfo_t *sip UNUSED, void *uap UNUSED)
     dTHX;
 #endif
 
-#if defined(USE_ITHREADS) && !defined(WIN32)
-    if (!aTHX) {
-        /* presumably this signal is being delivered to a non-perl
-         * thread, presumably created by a library, redirect it to the
-         * main thread.
-         */
-        pthread_kill(PL_main_thread, sig);
-        return;
-    }
+#ifdef PERL_USE_3ARG_SIGHANDLER
+#if defined(__cplusplus) && defined(__GNUC__)
+    /* g++ doesn't support PERL_UNUSED_DECL, so the sip and uap
+     * parameters would be warned about. */
+    PERL_UNUSED_ARG(sip);
+    PERL_UNUSED_ARG(uap);
+#endif
 #endif
 
 #ifdef FAKE_PERSISTENT_SIGNAL_HANDLERS
     (void) rsignal(sig, PL_csighandlerp);
-    if (PL_sig_ignoring[sig])
-        return;
+    if (PL_sig_ignoring[sig]) return;
 #endif
-
 #ifdef FAKE_DEFAULT_SIGNAL_HANDLERS
     if (PL_sig_defaulting[sig])
-#  ifdef KILL_BY_SIGPRC
+#ifdef KILL_BY_SIGPRC
             exit((Perl_sig_to_vmscondition(sig)&STS$M_COND_ID)|STS$K_SEVERE|STS$M_INHIB_MSG);
-#  else
+#else
             exit(1);
-#  endif
 #endif
-
+#endif
     if (
 #ifdef SIGILL
            sig == SIGILL ||
@@ -2342,31 +1546,27 @@ Perl_csighandler3(int sig, Siginfo_t *sip UNUSED, void *uap UNUSED)
 #ifdef SIGFPE
            sig == SIGFPE ||
 #endif
-           (PL_signals & PERL_SIGNALS_UNSAFE_FLAG)
-    ) {
+           (PL_signals & PERL_SIGNALS_UNSAFE_FLAG))
         /* Call the perl level handler now--
          * with risk we may be in malloc() or being destructed etc. */
-
+    {
         if (PL_sighandlerp == Perl_sighandler)
             /* default handler, so can call perly_sighandler() directly
              * rather than via Perl_sighandler, passing the extra
              * 'safe = false' arg
              */
             Perl_perly_sighandler(sig, NULL, NULL, 0 /* unsafe */);
-        else {
+        else
 #ifdef PERL_USE_3ARG_SIGHANDLER
             (*PL_sighandlerp)(sig, NULL, NULL);
 #else
             (*PL_sighandlerp)(sig);
 #endif
-        }
     }
     else {
-        if (!PL_psig_pend)
-            return;
-
-        /* Set a flag to say this signal is pending, that is awaiting
-         * delivery after the current Perl opcode completes */
+        if (!PL_psig_pend) return;
+        /* Set a flag to say this signal is pending, that is awaiting delivery after
+         * the current Perl opcode completes */
         PL_psig_pend[sig]++;
 
 #ifndef SIG_PENDING_DIE_COUNT
@@ -2374,61 +1574,49 @@ Perl_csighandler3(int sig, Siginfo_t *sip UNUSED, void *uap UNUSED)
 #endif
         /* Add one to say _a_ signal is pending */
         if (++PL_sig_pending >= SIG_PENDING_DIE_COUNT)
-            croak("Maximal count of pending signals (%lu) exceeded",
+            Perl_croak(aTHX_ "Maximal count of pending signals (%lu) exceeded",
                        (unsigned long)SIG_PENDING_DIE_COUNT);
     }
 }
-
 
 #if defined(FAKE_PERSISTENT_SIGNAL_HANDLERS) || defined(FAKE_DEFAULT_SIGNAL_HANDLERS)
 void
 Perl_csighandler_init(void)
 {
     int sig;
-    if (PL_sig_handlers_initted)
-        return;
+    if (PL_sig_handlers_initted) return;
 
     for (sig = 1; sig < SIG_SIZE; sig++) {
-
-#  ifdef FAKE_DEFAULT_SIGNAL_HANDLERS
+#ifdef FAKE_DEFAULT_SIGNAL_HANDLERS
         dTHX;
         PL_sig_defaulting[sig] = 1;
         (void) rsignal(sig, PL_csighandlerp);
-#  endif
-
-#  ifdef FAKE_PERSISTENT_SIGNAL_HANDLERS
+#endif
+#ifdef FAKE_PERSISTENT_SIGNAL_HANDLERS
         PL_sig_ignoring[sig] = 0;
-#  endif
-
+#endif
     }
     PL_sig_handlers_initted = 1;
 }
 #endif
 
-
 #if defined HAS_SIGPROCMASK
 static void
-S_unblock_sigmask(pTHX_ void* newset)
+unblock_sigmask(pTHX_ void* newset)
 {
-    PERL_ARGS_ASSERT_UNBLOCK_SIGMASK;
-
+    PERL_UNUSED_CONTEXT;
     sigprocmask(SIG_UNBLOCK, (sigset_t*)newset, NULL);
 }
 #endif
 
-
 void
 Perl_despatch_signals(pTHX)
 {
-    PERL_ARGS_ASSERT_DESPATCH_SIGNALS;
-
     int sig;
     PL_sig_pending = 0;
-
     for (sig = 1; sig < SIG_SIZE; sig++) {
         if (PL_psig_pend[sig]) {
             dSAVE_ERRNO;
-
 #ifdef HAS_SIGPROCMASK
             /* From sigaction(2) (FreeBSD man page):
              * | Signal routines normally execute with the signal that
@@ -2448,10 +1636,9 @@ Perl_despatch_signals(pTHX)
                 SV* save_sv = newSVpvn((char *)(&newset), sizeof(sigset_t));
                 ENTER;
                 SAVEFREESV(save_sv);
-                SAVEDESTRUCTOR_X(S_unblock_sigmask, SvPV_nolen(save_sv));
+                SAVEDESTRUCTOR_X(unblock_sigmask, SvPV_nolen(save_sv));
             }
 #endif
-
             PL_psig_pend[sig] = 0;
             if (PL_sighandlerp == Perl_sighandler)
                 /* default handler, so can call perly_sighandler() directly
@@ -2475,13 +1662,10 @@ Perl_despatch_signals(pTHX)
     }
 }
 
-
 /* sv of NULL signifies that we're acting as magic_clearsig.  */
 int
 Perl_magic_setsig(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_SETSIG;
-
     I32 i;
     SV** svp = NULL;
     /* Need to be careful with SvREFCNT_dec(), because that can have side
@@ -2496,6 +1680,8 @@ Perl_magic_setsig(pTHX_ SV *sv, MAGIC *mg)
 #endif
     const char *s = MgPV_const(mg,len);
 
+    PERL_ARGS_ASSERT_MAGIC_SETSIG;
+
     if (*s == '_') {
         if (memEQs(s, len, "__DIE__"))
             svp = &PL_diehook;
@@ -2507,10 +1693,9 @@ Perl_magic_setsig(pTHX_ SV *sv, MAGIC *mg)
                For magic_clearsig, we don't change the warnings handler if it's
                set to the &PL_warnhook.  */
             svp = &PL_warnhook;
-        }
-        else if (sv) {
+        } else if (sv) {
             SV *tmp = sv_newmortal();
-            croak("No such hook: %s",
+            Perl_croak(aTHX_ "No such hook: %s",
                                 pv_pretty(tmp, s, len, 0, NULL, NULL, 0));
         }
         i = 0;
@@ -2529,12 +1714,11 @@ Perl_magic_setsig(pTHX_ SV *sv, MAGIC *mg)
         if (i <= 0) {
             if (sv) {
                 SV *tmp = sv_newmortal();
-                ck_warner(packWARN(WARN_SIGNAL), "No such signal: SIG%s",
-                          pv_pretty(tmp, s, len, 0, NULL, NULL, 0));
+                Perl_ck_warner(aTHX_ packWARN(WARN_SIGNAL), "No such signal: SIG%s",
+                                            pv_pretty(tmp, s, len, 0, NULL, NULL, 0));
             }
             return 0;
         }
-
 #ifdef HAS_SIGPROCMASK
         /* Avoid having the signal arrive at a bad time, if possible. */
         sigemptyset(&set);
@@ -2545,21 +1729,16 @@ Perl_magic_setsig(pTHX_ SV *sv, MAGIC *mg)
         SAVEFREESV(save_sv);
         SAVEDESTRUCTOR_X(restore_sigmask, save_sv);
 #endif
-
         PERL_ASYNC_CHECK();
-
 #if defined(FAKE_PERSISTENT_SIGNAL_HANDLERS) || defined(FAKE_DEFAULT_SIGNAL_HANDLERS)
         if (!PL_sig_handlers_initted) Perl_csighandler_init();
 #endif
-
 #ifdef FAKE_PERSISTENT_SIGNAL_HANDLERS
         PL_sig_ignoring[i] = 0;
 #endif
-
 #ifdef FAKE_DEFAULT_SIGNAL_HANDLERS
         PL_sig_defaulting[i] = 0;
 #endif
-
         to_dec = PL_psig_ptr[i];
         if (sv) {
             PL_psig_ptr[i] = SvREFCNT_inc_simple_NN(sv);
@@ -2582,23 +1761,18 @@ Perl_magic_setsig(pTHX_ SV *sv, MAGIC *mg)
             PL_psig_ptr[i] = NULL;
         }
     }
-
     if (sv && (isGV_with_GP(sv) || SvROK(sv))) {
         if (i) {
             (void)rsignal(i, PL_csighandlerp);
         }
-        else {
+        else
             *svp = SvREFCNT_inc_simple_NN(sv);
-        }
-    }
-    else {
+    } else {
         if (sv && SvOK(sv)) {
             s = SvPV_force(sv, len);
-        }
-        else {
+        } else {
             sv = NULL;
         }
-
         if (sv && memEQs(s, len,"IGNORE")) {
             if (i) {
 #ifdef FAKE_PERSISTENT_SIGNAL_HANDLERS
@@ -2639,11 +1813,10 @@ Perl_magic_setsig(pTHX_ SV *sv, MAGIC *mg)
     if(i)
         LEAVE;
 #endif
-
     SvREFCNT_dec(to_dec);
     return 0;
 }
-
+#endif /* !PERL_MICRO */
 
 int
 Perl_magic_setsigall(pTHX_ SV* sv, MAGIC* mg)
@@ -2663,93 +1836,6 @@ Perl_magic_setsigall(pTHX_ SV* sv, MAGIC* mg)
     return 0;
 }
 
-
-int
-Perl_magic_clearhook(pTHX_ SV *sv, MAGIC *mg)
-{
-    PERL_ARGS_ASSERT_MAGIC_CLEARHOOK;
-
-    magic_sethook(NULL, mg);
-    return sv_unmagic(sv, mg->mg_type);
-}
-
-/* sv of NULL signifies that we're acting as magic_clearhook.  */
-int
-Perl_magic_sethook(pTHX_ SV *sv, MAGIC *mg)
-{
-    PERL_ARGS_ASSERT_MAGIC_SETHOOK;
-
-    SV** svp = NULL;
-    STRLEN len;
-    const char *s = MgPV_const(mg,len);
-
-    if (memEQs(s, len, "require__before")) {
-        svp = &PL_hook__require__before;
-    }
-    else if (memEQs(s, len, "require__after")) {
-        svp = &PL_hook__require__after;
-    }
-    else {
-        SV *tmp = sv_newmortal();
-        croak("Attempt to set unknown hook '%s' in %%{^HOOK}",
-                            pv_pretty(tmp, s, len, 0, NULL, NULL, 0));
-    }
-    if (sv && SvOK(sv) && (!SvROK(sv) || SvTYPE(SvRV(sv))!= SVt_PVCV))
-        croak("${^HOOK}{%.*s} may only be a CODE reference or undef", (int)len, s);
-
-    if (svp) {
-        if (*svp)
-            SvREFCNT_dec(*svp);
-
-        if (sv)
-            *svp = SvREFCNT_inc_simple_NN(sv);
-        else
-            *svp = NULL;
-    }
-
-    return 0;
-}
-
-int
-Perl_magic_sethookall(pTHX_ SV* sv, MAGIC* mg)
-{
-    PERL_ARGS_ASSERT_MAGIC_SETHOOKALL;
-    PERL_UNUSED_ARG(mg);
-
-    if (PL_localizing == 1) {
-        SAVEGENERICSV(PL_hook__require__before);
-        PL_hook__require__before = NULL;
-        SAVEGENERICSV(PL_hook__require__after);
-        PL_hook__require__after = NULL;
-    }
-    else
-    if (PL_localizing == 2) {
-        HV* hv = (HV*)sv;
-        HE* current;
-        hv_iterinit(hv);
-        while ((current = hv_iternext(hv))) {
-            SV* hookelem = hv_iterval(hv, current);
-            mg_set(hookelem);
-        }
-    }
-    return 0;
-}
-
-int
-Perl_magic_clearhookall(pTHX_ SV* sv, MAGIC* mg)
-{
-    PERL_ARGS_ASSERT_MAGIC_CLEARHOOKALL;
-    PERL_UNUSED_ARG(mg);
-    PERL_UNUSED_ARG(sv);
-
-    SvREFCNT_dec_set_NULL(PL_hook__require__before);
-
-    SvREFCNT_dec_set_NULL(PL_hook__require__after);
-
-    return 0;
-}
-
-
 int
 Perl_magic_setisa(pTHX_ SV *sv, MAGIC *mg)
 {
@@ -2767,9 +1853,8 @@ Perl_magic_setisa(pTHX_ SV *sv, MAGIC *mg)
 int
 Perl_magic_clearisa(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_CLEARISA;
-
     HV* stash;
+    PERL_ARGS_ASSERT_MAGIC_CLEARISA;
 
     /* Bail out if destruction is going on */
     if(PL_phase == PERL_PHASE_DESTRUCT) return 0;
@@ -2788,7 +1873,7 @@ Perl_magic_clearisa(pTHX_ SV *sv, MAGIC *mg)
         I32 items = AvFILLp((AV *)mg->mg_obj) + 1;
         while (items--) {
             stash = GvSTASH((GV *)*svp++);
-            if (stash && HvHasENAME(stash)) mro_isa_changed_in(stash);
+            if (stash && HvENAME(stash)) mro_isa_changed_in(stash);
         }
 
         return 0;
@@ -2800,7 +1885,7 @@ Perl_magic_clearisa(pTHX_ SV *sv, MAGIC *mg)
 
     /* The stash may have been detached from the symbol table, so check its
        name before doing anything. */
-    if (stash && HvHasENAME(stash))
+    if (stash && HvENAME_get(stash))
         mro_isa_changed_in(stash);
 
     return 0;
@@ -2809,11 +1894,10 @@ Perl_magic_clearisa(pTHX_ SV *sv, MAGIC *mg)
 int
 Perl_magic_getnkeys(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_GETNKEYS;
-
     HV * const hv = MUTABLE_HV(LvTARG(sv));
     I32 i = 0;
 
+    PERL_ARGS_ASSERT_MAGIC_GETNKEYS;
     PERL_UNUSED_ARG(mg);
 
     if (hv) {
@@ -2872,10 +1956,10 @@ SV*
 Perl_magic_methcall(pTHX_ SV *sv, const MAGIC *mg, SV *meth, U32 flags,
                     U32 argc, ...)
 {
-    PERL_ARGS_ASSERT_MAGIC_METHCALL;
-
     dSP;
     SV* ret = NULL;
+
+    PERL_ARGS_ASSERT_MAGIC_METHCALL;
 
     ENTER;
 
@@ -2926,13 +2010,13 @@ Perl_magic_methcall(pTHX_ SV *sv, const MAGIC *mg, SV *meth, U32 flags,
 
 /* wrapper for magic_methcall that creates the first arg */
 
-static SV*
+STATIC SV*
 S_magic_methcall1(pTHX_ SV *sv, const MAGIC *mg, SV *meth, U32 flags,
     int n, SV *val)
 {
-    PERL_ARGS_ASSERT_MAGIC_METHCALL1;
-
     SV* arg1 = NULL;
+
+    PERL_ARGS_ASSERT_MAGIC_METHCALL1;
 
     if (mg->mg_ptr) {
         if (mg->mg_len >= 0) {
@@ -2946,17 +2030,17 @@ S_magic_methcall1(pTHX_ SV *sv, const MAGIC *mg, SV *meth, U32 flags,
         sv_2mortal(arg1);
     }
     if (!arg1) {
-        return magic_methcall(sv, mg, meth, flags, n - 1, val);
+        return Perl_magic_methcall(aTHX_ sv, mg, meth, flags, n - 1, val);
     }
-    return magic_methcall(sv, mg, meth, flags, n, arg1, val);
+    return Perl_magic_methcall(aTHX_ sv, mg, meth, flags, n, arg1, val);
 }
 
-static int
+STATIC int
 S_magic_methpack(pTHX_ SV *sv, const MAGIC *mg, SV *meth)
 {
-    PERL_ARGS_ASSERT_MAGIC_METHPACK;
-
     SV* ret;
+
+    PERL_ARGS_ASSERT_MAGIC_METHPACK;
 
     ret = magic_methcall1(sv, mg, meth, 0, 1, NULL);
     if (ret)
@@ -2978,10 +2062,10 @@ Perl_magic_getpack(pTHX_ SV *sv, MAGIC *mg)
 int
 Perl_magic_setpack(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_SETPACK;
-
     MAGIC *tmg;
     SV    *val;
+
+    PERL_ARGS_ASSERT_MAGIC_SETPACK;
 
     /* in the code C<$tied{foo} = $val>, the "thing" that gets passed to
      * STORE() is not $val, but rather a PVLV (the sv in this call), whose
@@ -3019,16 +2103,16 @@ Perl_magic_clearpack(pTHX_ SV *sv, MAGIC *mg)
 U32
 Perl_magic_sizepack(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_SIZEPACK;
-
     I32 retval = 0;
     SV* retsv;
+
+    PERL_ARGS_ASSERT_MAGIC_SIZEPACK;
 
     retsv = magic_methcall1(sv, mg, SV_CONST(FETCHSIZE), 0, 1, NULL);
     if (retsv) {
         retval = SvIV(retsv)-1;
         if (retval < -1)
-            croak("FETCHSIZE returned a negative value");
+            Perl_croak(aTHX_ "FETCHSIZE returned a negative value");
     }
     return (U32) retval;
 }
@@ -3038,19 +2122,19 @@ Perl_magic_wipepack(pTHX_ SV *sv, MAGIC *mg)
 {
     PERL_ARGS_ASSERT_MAGIC_WIPEPACK;
 
-    magic_methcall(sv, mg, SV_CONST(CLEAR), G_DISCARD, 0);
+    Perl_magic_methcall(aTHX_ sv, mg, SV_CONST(CLEAR), G_DISCARD, 0);
     return 0;
 }
 
 int
 Perl_magic_nextpack(pTHX_ SV *sv, MAGIC *mg, SV *key)
 {
-    PERL_ARGS_ASSERT_MAGIC_NEXTPACK;
-
     SV* ret;
 
-    ret = SvOK(key) ? magic_methcall(sv, mg, SV_CONST(NEXTKEY), 0, 1, key)
-        : magic_methcall(sv, mg, SV_CONST(FIRSTKEY), 0, 0);
+    PERL_ARGS_ASSERT_MAGIC_NEXTPACK;
+
+    ret = SvOK(key) ? Perl_magic_methcall(aTHX_ sv, mg, SV_CONST(NEXTKEY), 0, 1, key)
+        : Perl_magic_methcall(aTHX_ sv, mg, SV_CONST(FIRSTKEY), 0, 0);
     if (ret)
         sv_setsv(key,ret);
     return 0;
@@ -3067,12 +2151,12 @@ Perl_magic_existspack(pTHX_ SV *sv, const MAGIC *mg)
 SV *
 Perl_magic_scalarpack(pTHX_ HV *hv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_SCALARPACK;
-
     SV *retval;
     SV * const tied = SvTIED_obj(MUTABLE_SV(hv), mg);
     HV * const pkg = SvSTASH((const SV *)SvRV(tied));
    
+    PERL_ARGS_ASSERT_MAGIC_SCALARPACK;
+
     if (!gv_fetchmethod_autoload(pkg, "SCALAR", FALSE)) {
         SV *key;
         if (HvEITER_get(hv))
@@ -3086,7 +2170,7 @@ Perl_magic_scalarpack(pTHX_ HV *hv, MAGIC *mg)
     }
    
     /* there is a SCALAR method that we can call */
-    retval = magic_methcall(MUTABLE_SV(hv), mg, SV_CONST(SCALAR), 0, 0);
+    retval = Perl_magic_methcall(aTHX_ MUTABLE_SV(hv), mg, SV_CONST(SCALAR), 0, 0);
     if (!retval)
         retval = &PL_sv_undef;
     return retval;
@@ -3095,13 +2179,13 @@ Perl_magic_scalarpack(pTHX_ HV *hv, MAGIC *mg)
 int
 Perl_magic_setdbline(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_SETDBLINE;
-
     SV **svp;
+
+    PERL_ARGS_ASSERT_MAGIC_SETDBLINE;
 
     /* The magic ptr/len for the debugger's hash should always be an SV.  */
     if (UNLIKELY(mg->mg_len != HEf_SVKEY)) {
-        croak("panic: magic_setdbline len=%" IVdf ", ptr='%s'",
+        Perl_croak(aTHX_ "panic: magic_setdbline len=%" IVdf ", ptr='%s'",
                    (IV)mg->mg_len, mg->mg_ptr);
     }
 
@@ -3130,11 +2214,11 @@ Perl_magic_setdbline(pTHX_ SV *sv, MAGIC *mg)
 }
 
 int
-Perl_magic_getarylen(pTHX_ SV *sv, MAGIC *mg)
+Perl_magic_getarylen(pTHX_ SV *sv, const MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_GETARYLEN;
-
     AV * const obj = MUTABLE_AV(mg->mg_obj);
+
+    PERL_ARGS_ASSERT_MAGIC_GETARYLEN;
 
     if (obj) {
         sv_setiv(sv, AvFILL(obj));
@@ -3147,15 +2231,15 @@ Perl_magic_getarylen(pTHX_ SV *sv, MAGIC *mg)
 int
 Perl_magic_setarylen(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_SETARYLEN;
-
     AV * const obj = MUTABLE_AV(mg->mg_obj);
+
+    PERL_ARGS_ASSERT_MAGIC_SETARYLEN;
 
     if (obj) {
         av_fill(obj, SvIV(sv));
     } else {
-        ck_warner(packWARN(WARN_MISC),
-                  "Attempt to set length of freed array");
+        Perl_ck_warner(aTHX_ packWARN(WARN_MISC),
+                       "Attempt to set length of freed array");
     }
     return 0;
 }
@@ -3165,6 +2249,7 @@ Perl_magic_cleararylen_p(pTHX_ SV *sv, MAGIC *mg)
 {
     PERL_ARGS_ASSERT_MAGIC_CLEARARYLEN_P;
     PERL_UNUSED_ARG(sv);
+    PERL_UNUSED_CONTEXT;
 
     /* Reset the iterator when the array is cleared */
     if (sizeof(IV) == sizeof(SSize_t)) {
@@ -3203,15 +2288,18 @@ Perl_magic_freearylen_p(pTHX_ SV *sv, MAGIC *mg)
 int
 Perl_magic_getpos(pTHX_ SV *sv, MAGIC *mg)
 {
+    SV* const lsv = LvTARG(sv);
+    MAGIC * const found = mg_find_mglob(lsv);
+
     PERL_ARGS_ASSERT_MAGIC_GETPOS;
     PERL_UNUSED_ARG(mg);
 
-    SV* const lsv = LvTARG(sv);
-
-    STRLEN pos;
-    if (sv_regex_global_pos_get(lsv, &pos, 0)) {
-        sv_setuv(sv, pos);
-        return 0;
+    if (found && found->mg_len != -1) {
+            STRLEN i = found->mg_len;
+            if (found->mg_flags & MGf_BYTES && DO_UTF8(lsv))
+                i = sv_pos_b2u_flags(lsv, i, SV_GMAGIC|SV_CONST_RETURN);
+            sv_setuv(sv, i);
+            return 0;
     }
     sv_set_undef(sv);
     return 0;
@@ -3220,15 +2308,45 @@ Perl_magic_getpos(pTHX_ SV *sv, MAGIC *mg)
 int
 Perl_magic_setpos(pTHX_ SV *sv, MAGIC *mg)
 {
+    SV* const lsv = LvTARG(sv);
+    SSize_t pos;
+    STRLEN len;
+    MAGIC* found;
+    const char *s;
+
     PERL_ARGS_ASSERT_MAGIC_SETPOS;
     PERL_UNUSED_ARG(mg);
 
-    SV* const lsv = LvTARG(sv);
+    found = mg_find_mglob(lsv);
+    if (!found) {
+        if (!SvOK(sv))
+            return 0;
+        found = sv_magicext_mglob(lsv);
+    }
+    else if (!SvOK(sv)) {
+        found->mg_len = -1;
+        return 0;
+    }
+    s = SvPV_const(lsv, len);
 
-    if(SvOK(sv))
-        sv_regex_global_pos_set(lsv, SvIV(sv), 0);
-    else
-        sv_regex_global_pos_clear(lsv);
+    pos = SvIV(sv);
+
+    if (DO_UTF8(lsv)) {
+        const STRLEN ulen = sv_or_pv_len_utf8(lsv, s, len);
+        if (ulen)
+            len = ulen;
+    }
+
+    if (pos < 0) {
+        pos += len;
+        if (pos < 0)
+            pos = 0;
+    }
+    else if (pos > (SSize_t)len)
+        pos = len;
+
+    found->mg_len = pos;
+    found->mg_flags &= ~(MGf_MINMATCH|MGf_BYTES);
 
     return 0;
 }
@@ -3236,8 +2354,6 @@ Perl_magic_setpos(pTHX_ SV *sv, MAGIC *mg)
 int
 Perl_magic_getsubstr(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_GETSUBSTR;
-
     STRLEN len;
     SV * const lsv = LvTARG(sv);
     const char * const tmps = SvPV_const(lsv,len);
@@ -3246,6 +2362,7 @@ Perl_magic_getsubstr(pTHX_ SV *sv, MAGIC *mg)
     const bool negoff = LvFLAGS(sv) & LVf_NEG_OFF;
     const bool negrem = LvFLAGS(sv) & LVf_NEG_LEN;
 
+    PERL_ARGS_ASSERT_MAGIC_GETSUBSTR;
     PERL_UNUSED_ARG(mg);
 
     if (!translate_substr_offsets(
@@ -3253,7 +2370,7 @@ Perl_magic_getsubstr(pTHX_ SV *sv, MAGIC *mg)
             negoff ? -(IV)offs : (IV)offs, !negoff,
             negrem ? -(IV)rem  : (IV)rem,  !negrem, &offs, &rem
     )) {
-        ck_warner(packWARN(WARN_SUBSTR), "substr outside of string");
+        Perl_ck_warner(aTHX_ packWARN(WARN_SUBSTR), "substr outside of string");
         sv_set_undef(sv);
         return 0;
     }
@@ -3269,8 +2386,6 @@ Perl_magic_getsubstr(pTHX_ SV *sv, MAGIC *mg)
 int
 Perl_magic_setsubstr(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_SETSUBSTR;
-
     STRLEN len, lsv_len, oldtarglen, newtarglen;
     const char * const tmps = SvPV_const(sv, len);
     SV * const lsv = LvTARG(sv);
@@ -3279,12 +2394,14 @@ Perl_magic_setsubstr(pTHX_ SV *sv, MAGIC *mg)
     const bool negoff = LvFLAGS(sv) & LVf_NEG_OFF;
     const bool neglen = LvFLAGS(sv) & LVf_NEG_LEN;
 
+    PERL_ARGS_ASSERT_MAGIC_SETSUBSTR;
     PERL_UNUSED_ARG(mg);
 
     SvGETMAGIC(lsv);
     if (SvROK(lsv))
-        ck_warner(packWARN(WARN_SUBSTR),
-                  "Attempt to use reference as lvalue in substr");
+        Perl_ck_warner(aTHX_ packWARN(WARN_SUBSTR),
+                            "Attempt to use reference as lvalue in substr"
+        );
     SvPV_force_nomg(lsv,lsv_len);
     if (SvUTF8(lsv)) lsv_len = sv_len_utf8_nomg(lsv);
     if (!translate_substr_offsets(
@@ -3292,7 +2409,7 @@ Perl_magic_setsubstr(pTHX_ SV *sv, MAGIC *mg)
             negoff ? -(IV)lvoff : (IV)lvoff, !negoff,
             neglen ? -(IV)lvlen : (IV)lvlen, !neglen, &lvoff, &lvlen
     ))
-        croak("substr outside of string");
+        Perl_croak(aTHX_ "substr outside of string");
     oldtarglen = lvlen;
     if (DO_UTF8(sv)) {
         sv_utf8_upgrade_nomg(lsv);
@@ -3305,10 +2422,9 @@ Perl_magic_setsubstr(pTHX_ SV *sv, MAGIC *mg)
         const char *utf8;
         lvoff = sv_pos_u2b_flags(lsv, lvoff, &lvlen, SV_CONST_RETURN);
         newtarglen = len;
-        void * free_me = NULL;
-        utf8 = (char*)bytes_to_utf8_free_me((U8*)tmps, &len, &free_me);
+        utf8 = (char*)bytes_to_utf8((U8*)tmps, &len);
         sv_insert_flags(lsv, lvoff, lvlen, utf8, len, 0);
-        Safefree(free_me);
+        Safefree(utf8);
     }
     else {
         sv_insert_flags(lsv, lvoff, lvlen, tmps, len, 0);
@@ -3350,12 +2466,12 @@ Perl_magic_settaint(pTHX_ SV *sv, MAGIC *mg)
 int
 Perl_magic_getvec(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_GETVEC;
-
     SV * const lsv = LvTARG(sv);
     char errflags = LvFLAGS(sv);
 
+    PERL_ARGS_ASSERT_MAGIC_GETVEC;
     PERL_UNUSED_ARG(mg);
+
     /* non-zero errflags implies deferred out-of-range condition */
     assert(!(errflags & ~(LVf_NEG_OFF|LVf_OUT_OF_RANGE)));
     sv_setuv(sv, errflags ? 0 : do_vecget(lsv, LvTARGOFF(sv), LvTARGLEN(sv)));
@@ -3372,30 +2488,17 @@ Perl_magic_setvec(pTHX_ SV *sv, MAGIC *mg)
     return 0;
 }
 
-/* A deferred element is an lvalue alias for an array or hash element
-   that may not exist yet. It holds the container and an index or key
-   until it can resolve to the element itself. */
 SV *
 Perl_defelem_target(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_DEFELEM_TARGET;
-
     SV *targ = NULL;
+    PERL_ARGS_ASSERT_DEFELEM_TARGET;
     if (!mg) mg = mg_find(sv, PERL_MAGIC_defelem);
     assert(mg);
     if (LvTARGLEN(sv)) {
         if (mg->mg_obj) {
             SV * const ahv = LvTARG(sv);
-            /* A call like $h{$s} with $s not defined would warn
-               here, which could be confusing.  A tied hash could treat
-               an undef index specially, so we need to preserve undef
-               for a tied hash.
-            */
-            SV * const index_sv =
-                SvOK(mg->mg_obj) ||
-                (SvRMAGICAL(ahv) && mg_find((const SV *)ahv, PERL_MAGIC_tied))
-                ? mg->mg_obj : &PL_sv_no;
-            HE * const he = hv_fetch_ent(MUTABLE_HV(ahv), index_sv, FALSE, 0);
+            HE * const he = hv_fetch_ent(MUTABLE_HV(ahv), mg->mg_obj, FALSE, 0);
             if (he)
                 targ = HeVAL(he);
         }
@@ -3413,9 +2516,8 @@ Perl_defelem_target(pTHX_ SV *sv, MAGIC *mg)
         }
         if (targ && (targ != &PL_sv_undef)) {
             /* somebody else defined it for us */
-            SV * const old_target = LvTARG(sv);
+            SvREFCNT_dec(LvTARG(sv));
             LvTARG(sv) = SvREFCNT_inc_simple_NN(targ);
-            SvREFCNT_dec(old_target);
             LvTARGLEN(sv) = 0;
             SvREFCNT_dec(mg->mg_obj);
             mg->mg_obj = NULL;
@@ -3453,10 +2555,10 @@ Perl_magic_setdefelem(pTHX_ SV *sv, MAGIC *mg)
 void
 Perl_vivify_defelem(pTHX_ SV *sv)
 {
-    PERL_ARGS_ASSERT_VIVIFY_DEFELEM;
-
     MAGIC *mg;
     SV *value = NULL;
+
+    PERL_ARGS_ASSERT_VIVIFY_DEFELEM;
 
     if (!LvTARGLEN(sv) || !(mg = mg_find(sv, PERL_MAGIC_defelem)))
         return;
@@ -3466,16 +2568,18 @@ Perl_vivify_defelem(pTHX_ SV *sv)
         if (he)
             value = HeVAL(he);
         if (!value || value == &PL_sv_undef)
-            croak(PL_no_helem_sv, SVfARG(mg->mg_obj));
+            Perl_croak(aTHX_ PL_no_helem_sv, SVfARG(mg->mg_obj));
     }
     else if (LvSTARGOFF(sv) < 0)
-        croak(PL_no_aelem, LvSTARGOFF(sv));
+        Perl_croak(aTHX_ PL_no_aelem, LvSTARGOFF(sv));
     else {
         AV *const av = MUTABLE_AV(LvTARG(sv));
-        if ((I32)LvTARGLEN(sv) >= 0 || LvSTARGOFF(sv) <= AvFILL(av)) {
+        if ((I32)LvTARGLEN(sv) < 0 && LvSTARGOFF(sv) > AvFILL(av))
+            LvTARG(sv) = NULL;	/* array can't be extended */
+        else {
             SV* const * const svp = av_fetch(av, LvSTARGOFF(sv), TRUE);
             if (!svp || !(value = *svp))
-                croak(PL_no_aelem, LvSTARGOFF(sv));
+                Perl_croak(aTHX_ PL_no_aelem, LvSTARGOFF(sv));
         }
     }
     SvREFCNT_inc_simple_void(value);
@@ -3508,6 +2612,7 @@ int
 Perl_magic_setmglob(pTHX_ SV *sv, MAGIC *mg)
 {
     PERL_ARGS_ASSERT_MAGIC_SETMGLOB;
+    PERL_UNUSED_CONTEXT;
     PERL_UNUSED_ARG(sv);
     mg->mg_len = -1;
     return 0;
@@ -3532,9 +2637,9 @@ Perl_magic_freemglob(pTHX_ SV *sv, MAGIC *mg)
 int
 Perl_magic_setuvar(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_SETUVAR;
-
     const struct ufuncs * const uf = (struct ufuncs *)mg->mg_ptr;
+
+    PERL_ARGS_ASSERT_MAGIC_SETUVAR;
 
     if (uf && uf->uf_set)
         (*uf->uf_set)(aTHX_ uf->uf_index, sv);
@@ -3544,9 +2649,9 @@ Perl_magic_setuvar(pTHX_ SV *sv, MAGIC *mg)
 int
 Perl_magic_setregexp(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_SETREGEXP;
-
     const char type = mg->mg_type;
+
+    PERL_ARGS_ASSERT_MAGIC_SETREGEXP;
 
     assert(    type == PERL_MAGIC_fm
             || type == PERL_MAGIC_qr
@@ -3564,6 +2669,7 @@ Perl_magic_setcollxfrm(pTHX_ SV *sv, MAGIC *mg)
      * RenE<eacute> Descartes said "I think not."
      * and vanished with a faint plop.
      */
+    PERL_UNUSED_CONTEXT;
     PERL_UNUSED_ARG(sv);
     if (mg->mg_ptr) {
         Safefree(mg->mg_ptr);
@@ -3597,6 +2703,7 @@ int
 Perl_magic_setutf8(pTHX_ SV *sv, MAGIC *mg)
 {
     PERL_ARGS_ASSERT_MAGIC_SETUTF8;
+    PERL_UNUSED_CONTEXT;
     PERL_UNUSED_ARG(sv);
     Safefree(mg->mg_ptr);	/* The mg_ptr holds the pos cache. */
     mg->mg_ptr = NULL;
@@ -3623,10 +2730,9 @@ Perl_magic_freeutf8(pTHX_ SV *sv, MAGIC *mg)
 int
 Perl_magic_setlvref(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_SETLVREF;
-
     const char *bad = NULL;
-    if (!SvROK(sv)) croak("Assigned value is not a reference");
+    PERL_ARGS_ASSERT_MAGIC_SETLVREF;
+    if (!SvROK(sv)) Perl_croak(aTHX_ "Assigned value is not a reference");
     switch (mg->mg_private & OPpLVREF_TYPE) {
     case OPpLVREF_SV:
         if (SvTYPE(SvRV(sv)) > SVt_PVLV)
@@ -3646,7 +2752,7 @@ Perl_magic_setlvref(pTHX_ SV *sv, MAGIC *mg)
     }
     if (bad)
         /* diag_listed_as: Assigned value is not %s reference */
-        croak("Assigned value is not a%s reference", bad);
+        Perl_croak(aTHX_ "Assigned value is not a%s reference", bad);
     switch (mg->mg_obj ? SvTYPE(mg->mg_obj) : 0) {
     case 0:
     {
@@ -3667,7 +2773,7 @@ Perl_magic_setlvref(pTHX_ SV *sv, MAGIC *mg)
         (void)hv_store_ent((HV *)mg->mg_obj, (SV *)mg->mg_ptr,
                            SvREFCNT_inc_simple_NN(SvRV(sv)), 0);
     }
-    if (mg->mg_private & OPpLVREF_ITER)
+    if (mg->mg_flags & MGf_PERSIST)
         NOOP; /* This sv is in use as an iterator var and will be reused,
                  so we must leave the magic.  */
     else
@@ -3748,7 +2854,7 @@ S_set_dollarzero(pTHX_ SV *sv)
         /* Set the legacy process name in addition to the POSIX name on Linux */
         if (prctl(PR_SET_NAME, (unsigned long)s, 0, 0, 0) != 0) {
             /* diag_listed_as: SKIPME */
-            croak("Can't set $0 with prctl(): %s", Strerror(errno));
+            Perl_croak(aTHX_ "Can't set $0 with prctl(): %s", Strerror(errno));
         }
 #endif
     }
@@ -3758,13 +2864,13 @@ S_set_dollarzero(pTHX_ SV *sv)
 int
 Perl_magic_set(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_SET;
-
     I32 paren;
     const REGEXP * rx;
     I32 i;
     STRLEN len;
     MAGIC *tmg;
+
+    PERL_ARGS_ASSERT_MAGIC_SET;
 
     if (!mg->mg_ptr) {
         paren = mg->mg_len;
@@ -3777,13 +2883,11 @@ Perl_magic_set(pTHX_ SV *sv, MAGIC *mg)
              */
           croakparen:
             if (!PL_localizing) {
-                croak_no_modify();
+                Perl_croak_no_modify();
             }
         }
         return 0;
     }
-
-    assert(generic_isCC_(*mg->mg_ptr, CC_MAGICAL_));
 
     switch (*mg->mg_ptr) {
     case '\001':	/* ^A */
@@ -3836,7 +2940,7 @@ Perl_magic_set(pTHX_ SV *sv, MAGIC *mg)
 #endif
         }
         else if (strEQ(mg->mg_ptr + 1, "NCODING") && SvOK(sv))
-            croak("${^ENCODING} is no longer supported");
+            Perl_croak(aTHX_ "${^ENCODING} is no longer supported");
         break;
     case '\006':	/* ^F */
         if (mg->mg_ptr[1] == '\0') {
@@ -3848,10 +2952,9 @@ Perl_magic_set(pTHX_ SV *sv, MAGIC *mg)
             U32 save_hints = PL_hints;
             PL_hints = SvUV(sv);
 
-            if (   (PL_hints   & (HINT_UTF8|HINT_ASCII_ENCODING))
-                != (save_hints & (HINT_UTF8|HINT_ASCII_ENCODING)))
-            {
-                notify_parser_that_encoding_changed();
+            /* If wasn't UTF-8, and now is, notify the parser */
+            if ((PL_hints & HINT_UTF8) && ! (save_hints & HINT_UTF8)) {
+                notify_parser_that_changed_to_utf8();
             }
         }
         break;
@@ -3901,10 +3004,6 @@ Perl_magic_set(pTHX_ SV *sv, MAGIC *mg)
           if (PL_perldb && !PL_DBsingle)
               init_debugger();
       break;
-    case '\022':		/* ^RE_SUPERLINEAR_CACHE_DELAY */
-        if (strEQ(mg->mg_ptr+1, "E_SUPERLINEAR_CACHE_DELAY"))
-            PL_re_superlinear_cache_delay = SvIV(sv);
-        break;
     case '\024':	/* ^T */
 #ifdef BIG_TIME
         PL_basetime = (Time_t)(SvNOK(sv) ? SvNVX(sv) : sv_2nv(sv));
@@ -3920,14 +3019,15 @@ Perl_magic_set(pTHX_ SV *sv, MAGIC *mg)
     case '\027':	/* ^W & $^WARNING_BITS */
         if (*(mg->mg_ptr+1) == '\0') {
             if ( ! (PL_dowarn & G_WARN_ALL_MASK)) {
+                i = SvIV(sv);
                 PL_dowarn = (PL_dowarn & ~G_WARN_ON)
-                                | (SvTRUE_NN(sv) ? G_WARN_ON : G_WARN_OFF) ;
+                                | (i ? G_WARN_ON : G_WARN_OFF) ;
             }
         }
         else if (strEQ(mg->mg_ptr+1, "ARNING_BITS")) {
             if ( ! (PL_dowarn & G_WARN_ALL_MASK)) {
                 if (!SvPOK(sv)) {
-                    free_and_set_cop_warnings(&PL_compiling, pWARN_STD);
+            free_and_set_cop_warnings(&PL_compiling, pWARN_STD);
                     break;
                 }
                 {
@@ -3939,24 +3039,23 @@ Perl_magic_set(pTHX_ SV *sv, MAGIC *mg)
                         not_all |= ptr[i] ^ 0x55;
                     }
                     if (!not_none) {
-                        free_and_set_cop_warnings(&PL_compiling, pWARN_NONE);
+                free_and_set_cop_warnings(&PL_compiling, pWARN_NONE);
                     } else if (len >= WARNsize && !not_all) {
-                        free_and_set_cop_warnings(&PL_compiling, pWARN_ALL);
-                        PL_dowarn |= G_WARN_ONCE ;
-                    }
-                    else {
-                        STRLEN len;
-                        const char *const p = SvPV_const(sv, len);
+                free_and_set_cop_warnings(&PL_compiling, pWARN_ALL);
+                    PL_dowarn |= G_WARN_ONCE ;
+                }
+            else {
+                             STRLEN len;
+                             const char *const p = SvPV_const(sv, len);
 
-                        free_and_set_cop_warnings(
-                            &PL_compiling,
-                            Perl_new_warnings_bitfield(aTHX_ PL_compiling.cop_warnings,
-                                                     p, len)
-                        );
+                             PL_compiling.cop_warnings
+                                 = Perl_new_warnings_bitfield(aTHX_ PL_compiling.cop_warnings,
+                                                         p, len);
 
-                        if (isWARN_on(PL_compiling.cop_warnings, WARN_ONCE))
+                     if (isWARN_on(PL_compiling.cop_warnings, WARN_ONCE))
                             PL_dowarn |= G_WARN_ONCE ;
-                    }
+               }
+
                 }
             }
         }
@@ -3970,55 +3069,25 @@ Perl_magic_set(pTHX_ SV *sv, MAGIC *mg)
             IoLINES(GvIOp(PL_last_in_gv)) = SvIV(sv);
         break;
     case '^':
-        {
-            IO * const io = GvIO(PL_defoutgv);
-            if (!io)
-                break;
-
-            Safefree(IoTOP_NAME(io));
-            IoTOP_NAME(io) = savesvpv(sv);
-            IoTOP_GV(io) =  gv_fetchsv(sv, GV_ADD, SVt_PVIO);
-        }
+        Safefree(IoTOP_NAME(GvIOp(PL_defoutgv)));
+        IoTOP_NAME(GvIOp(PL_defoutgv)) = savesvpv(sv);
+        IoTOP_GV(GvIOp(PL_defoutgv)) =  gv_fetchsv(sv, GV_ADD, SVt_PVIO);
         break;
     case '~':
-        {
-            IO * const io = GvIO(PL_defoutgv);
-            if (!io)
-                break;
-
-            Safefree(IoFMT_NAME(io));
-            IoFMT_NAME(io) = savesvpv(sv);
-            IoFMT_GV(io) =  gv_fetchsv(sv, GV_ADD, SVt_PVIO);
-        }
+        Safefree(IoFMT_NAME(GvIOp(PL_defoutgv)));
+        IoFMT_NAME(GvIOp(PL_defoutgv)) = savesvpv(sv);
+        IoFMT_GV(GvIOp(PL_defoutgv)) =  gv_fetchsv(sv, GV_ADD, SVt_PVIO);
         break;
     case '=':
-        {
-            IO * const io = GvIO(PL_defoutgv);
-            if (!io)
-                break;
-
-            IoPAGE_LEN(io) = (SvIV(sv));
-        }
+        IoPAGE_LEN(GvIOp(PL_defoutgv)) = (SvIV(sv));
         break;
     case '-':
-        {
-            IO * const io = GvIO(PL_defoutgv);
-            if (!io)
-                break;
-
-            IoLINES_LEFT(io) = (SvIV(sv));
-            if (IoLINES_LEFT(io) < 0L)
-                IoLINES_LEFT(io) = 0L;
-        }
+        IoLINES_LEFT(GvIOp(PL_defoutgv)) = (SvIV(sv));
+        if (IoLINES_LEFT(GvIOp(PL_defoutgv)) < 0L)
+                IoLINES_LEFT(GvIOp(PL_defoutgv)) = 0L;
         break;
     case '%':
-        {
-            IO * const io = GvIO(PL_defoutgv);
-            if (!io)
-                break;
-
-            IoPAGE(io) = (SvIV(sv));
-        }
+        IoPAGE(GvIOp(PL_defoutgv)) = (SvIV(sv));
         break;
     case '|':
         {
@@ -4053,13 +3122,13 @@ Perl_magic_set(pTHX_ SV *sv, MAGIC *mg)
                     IV val = SvIV(referent);
                     if (val <= 0) {
                         sv_setsv(sv, PL_rs);
-                        croak("Setting $/ to a reference to %s is forbidden",
+                        Perl_croak(aTHX_ "Setting $/ to a reference to %s is forbidden",
                                          val < 0 ? "a negative integer" : "zero");
                     }
                 } else {
                     sv_setsv(sv, PL_rs);
                     /* diag_listed_as: Setting $/ to %s reference is forbidden */
-                    croak("Setting $/ to a%s %s reference is forbidden",
+                    Perl_croak(aTHX_ "Setting $/ to a%s %s reference is forbidden",
                                       *reftype == 'A' ? "n" : "", reftype);
                 }
             }
@@ -4078,7 +3147,7 @@ Perl_magic_set(pTHX_ SV *sv, MAGIC *mg)
         break;
     case '[':
         if (SvIV(sv) != 0)
-            croak("Assigning non-zero to $[ is no longer possible");
+            Perl_croak(aTHX_ "Assigning non-zero to $[ is no longer possible");
         break;
     case '?':
 #ifdef COMPLEX_STATUS
@@ -4136,7 +3205,7 @@ Perl_magic_set(pTHX_ SV *sv, MAGIC *mg)
 #  endif
             PERL_UNUSED_RESULT(PerlProc_setuid(new_uid));
         } else {
-            croak("setruid() not implemented");
+            Perl_croak(aTHX_ "setruid() not implemented");
         }
 #endif
         break;
@@ -4160,7 +3229,7 @@ Perl_magic_set(pTHX_ SV *sv, MAGIC *mg)
         if (new_euid == PerlProc_getuid())		/* special case $> = $< */
             PERL_UNUSED_RESULT(PerlProc_setuid(new_euid));
         else {
-            croak("seteuid() not implemented");
+            Perl_croak(aTHX_ "seteuid() not implemented");
         }
 #endif
         break;
@@ -4184,7 +3253,7 @@ Perl_magic_set(pTHX_ SV *sv, MAGIC *mg)
         if (new_gid == PerlProc_getegid())			/* special case $( = $) */
             PERL_UNUSED_RESULT(PerlProc_setgid(new_gid));
         else {
-            croak("setrgid() not implemented");
+            Perl_croak(aTHX_ "setrgid() not implemented");
         }
 #endif
         break;
@@ -4265,7 +3334,7 @@ Perl_magic_set(pTHX_ SV *sv, MAGIC *mg)
         if (new_egid == PerlProc_getgid())			/* special case $) = $( */
             PERL_UNUSED_RESULT(PerlProc_setgid(new_egid));
         else {
-            croak("setegid() not implemented");
+            Perl_croak(aTHX_ "setegid() not implemented");
         }
 #endif
         break;
@@ -4292,7 +3361,7 @@ Perl_magic_set(pTHX_ SV *sv, MAGIC *mg)
                that same (UTF8-encoded) value. */
             sv_utf8_encode(GvSV(mg->mg_obj));
 
-            ck_warner_d(packWARN(WARN_UTF8), "Wide character in %s", "$0");
+            Perl_ck_warner_d(aTHX_ packWARN(WARN_UTF8), "Wide character in %s", "$0");
         }
 
         LOCK_DOLLARZERO_MUTEX;
@@ -4331,10 +3400,9 @@ C<whichsig_sv> takes the name from the PV stored in the SV C<sigsv>.
 I32
 Perl_whichsig_sv(pTHX_ SV *sigsv)
 {
-    PERL_ARGS_ASSERT_WHICHSIG_SV;
-
     const char *sigpv;
     STRLEN siglen;
+    PERL_ARGS_ASSERT_WHICHSIG_SV;
     sigpv = SvPV_const(sigsv, siglen);
     return whichsig_pvn(sigpv, siglen);
 }
@@ -4349,9 +3417,10 @@ Perl_whichsig_pv(pTHX_ const char *sig)
 I32
 Perl_whichsig_pvn(pTHX_ const char *sig, STRLEN len)
 {
-    PERL_ARGS_ASSERT_WHICHSIG_PVN;
-
     char* const* sigv;
+
+    PERL_ARGS_ASSERT_WHICHSIG_PVN;
+    PERL_UNUSED_CONTEXT;
 
     for (sigv = (char* const*)PL_sig_name; *sigv; sigv++)
         if (strlen(*sigv) == len && memEQ(sig,*sigv, len))
@@ -4386,8 +3455,6 @@ Perl_whichsig_pvn(pTHX_ const char *sig, STRLEN len)
 Signal_t
 Perl_sighandler(int sig, Siginfo_t *sip, void *uap)
 {
-    PERL_ARGS_ASSERT_SIGHANDLER;
-
     Perl_perly_sighandler(sig, sip, uap, 0);
 }
 
@@ -4396,8 +3463,6 @@ Perl_sighandler(int sig, Siginfo_t *sip, void *uap)
 Signal_t
 Perl_sighandler(int sig)
 {
-    PERL_ARGS_ASSERT_SIGHANDLER;
-
     Perl_perly_sighandler(sig, NULL, NULL, 0);
 }
 
@@ -4406,16 +3471,12 @@ Perl_sighandler(int sig)
 Signal_t
 Perl_sighandler1(int sig)
 {
-    PERL_ARGS_ASSERT_SIGHANDLER1;
-
     Perl_perly_sighandler(sig, NULL, NULL, 0);
 }
 
 Signal_t
-Perl_sighandler3(int sig, Siginfo_t *sip UNUSED, void *uap UNUSED)
+Perl_sighandler3(int sig, Siginfo_t *sip PERL_UNUSED_DECL, void *uap PERL_UNUSED_DECL)
 {
-    PERL_ARGS_ASSERT_SIGHANDLER3;
-
     Perl_perly_sighandler(sig, sip, uap, 0);
 }
 
@@ -4429,11 +3490,9 @@ Perl_sighandler3(int sig, Siginfo_t *sip UNUSED, void *uap UNUSED)
  */
 
 Signal_t
-Perl_perly_sighandler(int sig, Siginfo_t *sip UNUSED,
-                    void *uap UNUSED, bool safe)
+Perl_perly_sighandler(int sig, Siginfo_t *sip PERL_UNUSED_DECL,
+                    void *uap PERL_UNUSED_DECL, bool safe)
 {
-    PERL_ARGS_ASSERT_PERLY_SIGHANDLER;
-
 #ifdef PERL_GET_SIG_CONTEXT
     dTHXa(PERL_GET_SIG_CONTEXT);
 #else
@@ -4446,6 +3505,7 @@ Perl_perly_sighandler(int sig, Siginfo_t *sip UNUSED,
     CV *cv = NULL;
     OP *myop = PL_op;
     U32 flags = 0;
+    XPV * const tXpv = PL_Xpv;
     I32 old_ss_ix = PL_savestack_ix;
     SV *errsv_save = NULL;
 
@@ -4466,7 +3526,7 @@ Perl_perly_sighandler(int sig, Siginfo_t *sip UNUSED,
         }
     }
     /* sv_2cv is too complicated, try a simpler variant first: */
-    if (!SvROK(PL_psig_ptr[sig]) || !(cv = CV_FROM_REF(PL_psig_ptr[sig]))
+    if (!SvROK(PL_psig_ptr[sig]) || !(cv = MUTABLE_CV(SvRV(PL_psig_ptr[sig])))
         || SvTYPE(cv) != SVt_PVCV) {
         HV *st;
         cv = sv_2cv(PL_psig_ptr[sig], &st, &gv, GV_ADD);
@@ -4475,18 +3535,17 @@ Perl_perly_sighandler(int sig, Siginfo_t *sip UNUSED,
     if (!cv || !CvROOT(cv)) {
         const HEK * const hek = gv
                         ? GvENAME_HEK(gv)
-                        : cv && CvHasNAME_HEK(cv)
+                        : cv && CvNAMED(cv)
                            ? CvNAME_HEK(cv)
                            : cv && CvGV(cv) ? GvENAME_HEK(CvGV(cv)) : NULL;
         if (hek)
-            ck_warner(packWARN(WARN_SIGNAL),
-                      "SIG%s handler \"%" HEKf "\" not defined.\n",
-                      PL_sig_name[sig], HEKfARG(hek));
-        else
-            /* diag_listed_as: SIG%s handler "%s" not defined */
-            ck_warner(packWARN(WARN_SIGNAL),
-                      "SIG%s handler \"__ANON__\" not defined.\n",
-                      PL_sig_name[sig]);
+            Perl_ck_warner(aTHX_ packWARN(WARN_SIGNAL),
+                                "SIG%s handler \"%" HEKf "\" not defined.\n",
+                                 PL_sig_name[sig], HEKfARG(hek));
+             /* diag_listed_as: SIG%s handler "%s" not defined */
+        else Perl_ck_warner(aTHX_ packWARN(WARN_SIGNAL),
+                           "SIG%s handler \"__ANON__\" not defined.\n",
+                            PL_sig_name[sig]);
         goto cleanup;
     }
 
@@ -4559,6 +3618,7 @@ Perl_perly_sighandler(int sig, Siginfo_t *sip UNUSED,
         if (SvTRUE_NN(errsv)) {
             SvREFCNT_dec(errsv_save);
 
+#ifndef PERL_MICRO
             /* Handler "died", for example to get out of a restart-able read().
              * Before we re-do that on its behalf re-enable the signal which was
              * blocked by the system when we entered.
@@ -4580,11 +3640,11 @@ Perl_perly_sighandler(int sig, Siginfo_t *sip UNUSED,
             /* Not clear if this will work */
             /* XXX not clear if this should be protected by 'if (safe)'
              * too */
-            PERL_UNUSED_ARG(safe);
 
             (void)rsignal(sig, SIG_IGN);
             (void)rsignal(sig, PL_csighandlerp);
 #  endif
+#endif /* !PERL_MICRO */
 
             die_sv(errsv);
         }
@@ -4602,15 +3662,14 @@ Perl_perly_sighandler(int sig, Siginfo_t *sip UNUSED,
     PL_op = myop;			/* Apparently not needed... */
 
     PL_Sv = tSv;			/* Restore global temporaries. */
+    PL_Xpv = tXpv;
     return;
 }
 
 
 static void
-S_restore_magic(pTHX_ void *p)
+S_restore_magic(pTHX_ const void *p)
 {
-    PERL_ARGS_ASSERT_RESTORE_MAGIC;
-
     MGS* const mgs = SSPTR(PTR2IV(p), MGS*);
     SV* const sv = mgs->mgs_sv;
     bool bumped;
@@ -4666,9 +3725,8 @@ S_restore_magic(pTHX_ void *p)
  * skipped over. */
 
 static void
-S_unwind_handler_stack(pTHX_ void *p)
+S_unwind_handler_stack(pTHX_ const void *p)
 {
-    PERL_ARGS_ASSERT_UNWIND_HANDLER_STACK;
     PERL_UNUSED_ARG(p);
 
     PL_savestack_ix -= 5; /* Unprotect save in progress. */
@@ -4688,10 +3746,10 @@ reference.
 int
 Perl_magic_sethint(pTHX_ SV *sv, MAGIC *mg)
 {
-    PERL_ARGS_ASSERT_MAGIC_SETHINT;
-
     SV *key = (mg->mg_len == HEf_SVKEY) ? MUTABLE_SV(mg->mg_ptr)
         : newSVpvn_flags(mg->mg_ptr, mg->mg_len, SVs_TEMP);
+
+    PERL_ARGS_ASSERT_MAGIC_SETHINT;
 
     /* mg->mg_obj isn't being used.  If needed, it would be possible to store
        an alternative leaf in there, with PL_compiling.cop_hints being used if
@@ -4759,12 +3817,12 @@ int
 Perl_magic_copycallchecker(pTHX_ SV *sv, MAGIC *mg, SV *nsv,
                                  const char *name, I32 namlen)
 {
+    MAGIC *nmg;
+
     PERL_ARGS_ASSERT_MAGIC_COPYCALLCHECKER;
     PERL_UNUSED_ARG(sv);
     PERL_UNUSED_ARG(name);
     PERL_UNUSED_ARG(namlen);
-
-    MAGIC *nmg;
 
     sv_magic(nsv, &PL_sv_undef, mg->mg_type, NULL, 0);
     nmg = mg_find(nsv, mg->mg_type);
@@ -4777,8 +3835,7 @@ Perl_magic_copycallchecker(pTHX_ SV *sv, MAGIC *mg, SV *nsv,
 }
 
 int
-Perl_magic_setdebugvar(pTHX_ SV *sv, MAGIC *mg)
-{
+Perl_magic_setdebugvar(pTHX_ SV *sv, MAGIC *mg) {
     PERL_ARGS_ASSERT_MAGIC_SETDEBUGVAR;
 
 #if DBVARMG_SINGLE != 0
@@ -4786,14 +3843,23 @@ Perl_magic_setdebugvar(pTHX_ SV *sv, MAGIC *mg)
 #endif
     assert(mg->mg_private < DBVARMG_COUNT);
 
+#if PERL_IOS
+    /*
+     * The embedded iOS debugger can recursively re-enter overload dispatch
+     * while updating its private integer copy of an overloaded control
+     * scalar.  Avoid that recursion on iOS; preserve normal overload
+     * conversion semantics on other platforms.
+     */
+    PL_DBcontrol[mg->mg_private] = sv_2iv_flags(sv, SV_SKIP_OVERLOAD);
+#else
     PL_DBcontrol[mg->mg_private] = SvIV_nomg(sv);
+#endif
 
     return 1;
 }
 
 int
-Perl_magic_getdebugvar(pTHX_ SV *sv, MAGIC *mg)
-{
+Perl_magic_getdebugvar(pTHX_ SV *sv, MAGIC *mg) {
     PERL_ARGS_ASSERT_MAGIC_GETDEBUGVAR;
 
 #if DBVARMG_SINGLE != 0
@@ -4803,31 +3869,6 @@ Perl_magic_getdebugvar(pTHX_ SV *sv, MAGIC *mg)
     sv_setiv(sv, PL_DBcontrol[mg->mg_private]);
 
     return 0;
-}
-
-void
-Perl_valuemagic_from(pTHX_ SV *ssv)
-{
-    PERL_ARGS_ASSERT_VALUEMAGIC_FROM;
-
-    mg_propagate(ssv, PL_valuemagic_annotations);
-}
-
-void
-Perl_valuemagic_applyto(pTHX_ SV *dsv)
-{
-    PERL_ARGS_ASSERT_VALUEMAGIC_APPLYTO;
-
-    mg_unpropagate(dsv);
-    mg_propagate(PL_valuemagic_annotations, dsv);
-}
-
-void
-Perl_valuemagic_clear(pTHX)
-{
-    PERL_ARGS_ASSERT_VALUEMAGIC_CLEAR;
-
-    mg_unpropagate(PL_valuemagic_annotations);
 }
 
 /*

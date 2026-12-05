@@ -17,10 +17,16 @@ use IO::Uncompress::Unzip 'unzip' ;
 
 BEGIN
 {
+    plan(skip_all => "Needs Perl 5.005 or better - you have Perl $]" )
+        if $] < 5.005 ;
+
+    plan(skip_all => "iOS: backticks do not support <infile or >outfile redirection" )
+        if $^O =~ /darwin-ios/;
+
     # use Test::NoWarnings, if available
     my $extra = 0 ;
     $extra = 1
-        if eval { require Test::NoWarnings ;  Test::NoWarnings->import; 1 };
+        if eval { require Test::NoWarnings ;  import Test::NoWarnings; 1 };
 
     plan tests => 136 + $extra ;
 }
@@ -31,7 +37,7 @@ $Inc = '"-MExtUtils::testlib"'
     if ! $ENV{PERL_CORE} && eval " require ExtUtils::testlib; " ;
 
 my $Perl = ($ENV{'FULLPERL'} or $^X or 'perl') ;
-$Perl = qq["$Perl"];
+$Perl = qq["$Perl"] if $^O eq 'MSWin32' ;
 
 $Perl = "$Perl $Inc -w" ;
 #$Perl .= " -Mblib " ;
@@ -84,7 +90,7 @@ sub check
 
 
 # streamzip
-# #########
+# ########
 
 {
     title "streamzip" ;
@@ -120,33 +126,27 @@ for my $method (qw(store deflate bzip2 lzma xz zstd))
     {
         if ($method eq 'lzma')
         {
-            no warnings;
-            eval { require IO::Compress::Lzma && defined &{ 'IO::Compress::Adapter::Bzip2::mkRawZipCompObject' } } ;
+            eval { require IO::Compress::Lzma } ;
             skip "Method 'lzma' needs IO::Compress::Lzma\n", 8
                 if $@;
         }
 
         if ($method eq 'zstd')
         {
-            no warnings;
-            eval { require IO::Compress::Zstd && defined &{ 'IO::Compress::Adapter::Zstd::mkRawZipCompObject' }} ;
+            eval { require IO::Compress::Zstd } ;
             skip "Method 'zstd' needs IO::Compress::Zstd\n", 8
                 if $@;
         }
 
         if ($method eq 'xz')
         {
-            no warnings;
-            eval { require IO::Compress::Xz && defined &{ 'IO::Compress::Adapter::Xz::mkRawZipCompObject' }} ;
-            skip "Method 'xz' needs IO::Compress::Xz\n", 8
+            eval { require IO::Compress::Xz } ;
+            skip "Method 'zstd' needs IO::Compress::Xz\n", 8
                 if $@;
         }
 
         {
             title "streamzip method $method" ;
-
-            skip "streaming unzip not supported with zstd\n", 7
-                if $method eq 'zstd' ;
 
             my ($infile, $outfile);
             my $lex = LexFile->new( $infile, $outfile );

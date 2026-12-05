@@ -31,6 +31,18 @@
 #include "perl.h"
 #include "time64.h"
 
+#ifdef PERL_IOS
+typedef int (*Perl_ios_system_callback)(void *context, const char *program,
+                                        int argc, char **argv);
+static Perl_ios_system_callback PL_ios_system_callback;
+
+void
+Perl_ios_set_system_callback(Perl_ios_system_callback callback)
+{
+    PL_ios_system_callback = callback;
+}
+#endif
+
 #ifdef I_SHADOW
 /* Shadow password support for solaris - pdo@cs.umd.edu
  * Not just Solaris: at least HP-UX, IRIX, Linux.
@@ -58,10 +70,6 @@
 # endif
 #endif
 
-#ifdef I_SYS_SYSCALL
-# include <sys/syscall.h>
-#endif
-
 /* XXX Configure test needed.
    h_errno might not be a simple 'int', especially for multi-threaded
    applications, see "extern int errno in perl.h".  Creating such
@@ -69,7 +77,7 @@
    compiling multithreaded and singlethreaded ($ccflags et al).
    HOST_NOT_FOUND is typically defined in <netdb.h>.
 */
-#if defined(HOST_NOT_FOUND) && !defined(h_errno) && !defined(__CYGWIN__) && !defined(__serenity__)
+#if defined(HOST_NOT_FOUND) && !defined(h_errno) && !defined(__CYGWIN__)
 extern int h_errno;
 #endif
 
@@ -222,7 +230,7 @@ void endservent(void);
     && (defined(HAS_SETREUID) || defined(HAS_SETRESUID)		\
         || defined(HAS_SETREGID) || defined(HAS_SETRESGID))
 /* The Hard Way. */
-static int
+STATIC int
 S_emulate_eaccess(pTHX_ const char* path, Mode_t mode)
 {
     const Uid_t ruid = getuid();
@@ -232,7 +240,7 @@ S_emulate_eaccess(pTHX_ const char* path, Mode_t mode)
     int res;
 
 #if !defined(HAS_SETREUID) && !defined(HAS_SETRESUID)
-    croak("switching effective uid is not implemented");
+    Perl_croak(aTHX_ "switching effective uid is not implemented");
 #else
 #  ifdef HAS_SETREUID
     if (setreuid(euid, ruid))
@@ -240,11 +248,11 @@ S_emulate_eaccess(pTHX_ const char* path, Mode_t mode)
     if (setresuid(euid, ruid, (Uid_t)-1))
 #  endif
         /* diag_listed_as: entering effective %s failed */
-        croak("entering effective uid failed");
+        Perl_croak(aTHX_ "entering effective uid failed");
 #endif
 
 #if !defined(HAS_SETREGID) && !defined(HAS_SETRESGID)
-    croak("switching effective gid is not implemented");
+    Perl_croak(aTHX_ "switching effective gid is not implemented");
 #else
 #  ifdef HAS_SETREGID
     if (setregid(egid, rgid))
@@ -252,7 +260,7 @@ S_emulate_eaccess(pTHX_ const char* path, Mode_t mode)
     if (setresgid(egid, rgid, (Gid_t)-1))
 #  endif
         /* diag_listed_as: entering effective %s failed */
-        croak("entering effective gid failed");
+        Perl_croak(aTHX_ "entering effective gid failed");
 #endif
 
     res = access(path, mode);
@@ -263,7 +271,7 @@ S_emulate_eaccess(pTHX_ const char* path, Mode_t mode)
     if (setresuid(ruid, euid, (Uid_t)-1))
 #endif
         /* diag_listed_as: leaving effective %s failed */
-        croak("leaving effective uid failed");
+        Perl_croak(aTHX_ "leaving effective uid failed");
 
 #ifdef HAS_SETREGID
     if (setregid(rgid, egid))
@@ -271,7 +279,7 @@ S_emulate_eaccess(pTHX_ const char* path, Mode_t mode)
     if (setresgid(rgid, egid, (Gid_t)-1))
 #endif
         /* diag_listed_as: leaving effective %s failed */
-        croak("leaving effective gid failed");
+        Perl_croak(aTHX_ "leaving effective gid failed");
 
     return res;
 }
@@ -280,9 +288,9 @@ S_emulate_eaccess(pTHX_ const char* path, Mode_t mode)
 
 PP(pp_backtick)
 {
-    dTARGET;
+    dSP; dTARGET;
     PerlIO *fp;
-    const char * const tmps = SvPV_nolen(*PL_stack_sp);
+    const char * const tmps = POPpconstx;
     const U8 gimme = GIMME_V;
     const char *mode = "r";
 
@@ -292,7 +300,6 @@ PP(pp_backtick)
     else if (PL_op->op_private & OPpOPEN_IN_CRLF)
         mode = "rt";
     fp = PerlProc_popen(tmps, mode);
-    rpp_popfree_1();
     if (fp) {
         const char * const type = Perl_PerlIO_context_layers(aTHX_ NULL);
         if (type && *type)
@@ -311,7 +318,7 @@ PP(pp_backtick)
             while (sv_gets(TARG, fp, SvCUR(TARG)) != NULL)
                 NOOP;
             LEAVE_with_name("backtick");
-            rpp_push_1(TARG);
+            XPUSHs(TARG);
             SvTAINTED_on(TARG);
         }
         else {
@@ -321,8 +328,7 @@ PP(pp_backtick)
                     SvREFCNT_dec(sv);
                     break;
                 }
-                rpp_extend(1);
-                rpp_push_1_norc(sv);
+                mXPUSHs(sv);
                 if (SvLEN(sv) - SvCUR(sv) > 20) {
                     SvPV_shrink_to_cur(sv);
                 }
@@ -335,157 +341,35 @@ PP(pp_backtick)
     else {
         STATUS_NATIVE_CHILD_SET(-1);
         if (gimme == G_SCALAR)
-            rpp_push_1(&PL_sv_undef);
+            RETPUSHUNDEF;
     }
 
-    return NORMAL;
+    RETURN;
 }
-
-
-/* Implement glob('*.h'), and also <X> in the cases where the X is seen by
- * the parser as glob-ish rather than file-handle-ish.
- *
- * The first arg is the wildcard.
- *
- * The second arg is a gv which is just an empty
- * placeholder to temporarily assign to PL_last_in_gv. It's a GV unique to
- * this op with only a plain PVIO attached, which is in stash IO::File.
- * This is because do_readline() expects PL_last_in_gv to be set by the
- * caller. In addition, when built with PERL_EXTERNAL_GLOB (e.g. in
- * miniperl), a pipe filehandle is opened to an external glob program, and
- * this is stored in the PVIO for subsequent iterations in scalar context.
- *
- * With OPf_SPECIAL, the second arg isn't present, but a stack MARK is,
- * and the glob is done by following on in op_next to a perl-level
- * function call.
- *
- * Normally, the actual glob work is done within a tail-call to
- * do_readline().
- *
- * The parser decides whether '<something>' in the perl src code causes an
- * OP_GLOB or an OPREADLINE op to be planted.
- */
 
 PP(pp_glob)
 {
     OP *result;
-    GV *gv;
-    if (UNLIKELY(PL_op->op_flags & OPf_SPECIAL)) {
-        /* no GV on stack */
-        gv = NULL;
-    }
-    else {
-        gv = (GV*)*PL_stack_sp;
-        /* Normally things can't just be popped off the stack without risk
-         * of premature freeing, but in this case the GV is always
-         * referenced by a preceding OP_GV. */
-        assert(!rpp_is_lone((SV*)gv));
-        rpp_popfree_1_NN();
-    }
+    dSP;
+    GV * const gv = (PL_op->op_flags & OPf_SPECIAL) ? NULL : (GV *)POPs;
 
+    PUTBACK;
 
     /* make a copy of the pattern if it is gmagical, to ensure that magic
      * is called once and only once */
-    SV *arg = *PL_stack_sp;
-    if (SvGMAGICAL(arg))
-        rpp_replace_at_norc(PL_stack_sp, ((arg = newSVsv(arg)) ));
+    if (SvGMAGICAL(TOPs)) TOPs = sv_2mortal(newSVsv(TOPs));
 
-    /* unrolled
-      tryAMAGICunTARGETlist(iter_amg, (PL_op->op_flags & OPf_SPECIAL)); */
-    SV *tmpsv = NULL;
-    U8 gimme = GIMME_V;
-    if (UNLIKELY(SvAMAGIC(arg) &&
-        (tmpsv = amagic_call(arg, &PL_sv_undef, iter_amg,
-                             AMGf_want_list | AMGf_noright
-                            |AMGf_unary))))
-    {
-        if (gimme == G_VOID) {
-            NOOP;
-        }
-        else if (gimme == G_LIST) {
-            SSize_t i;
-            SSize_t len;
-            assert(SvTYPE(tmpsv) == SVt_PVAV);
-            len = av_count((AV *)tmpsv);
-            assert(*PL_stack_sp == arg);
-            rpp_popfree_1_NN(); /* pop the original wildcard arg */
-            rpp_extend(len);
-            for (i = 0; i < len; ++i)
-                /* amagic_call() naughtily doesn't increment the ref counts
-                 * of the items it pushes onto the temporary array. So we
-                 * don't need to decrement them when shifting off. */
-                rpp_push_1(av_shift((AV *)tmpsv));
-        }
-        else { /* AMGf_want_scalar */
-            SV *targ = PAD_SV(PL_op->op_targ);
-            sv_setsv(targ, tmpsv);
-            SvSETMAGIC(targ);
-            /* replace the original wildcard arg with result */
-            assert(*PL_stack_sp == arg);
-            rpp_replace_1_1_NN(targ);
-        }
-
-        if (PL_op->op_flags & OPf_SPECIAL) {
-            /* skip the following gv(CORE::GLOBAL::glob), entersub ops */
-            OP *jump_o = PL_op->op_next->op_next;
-            while (jump_o->op_type == OP_NULL)
-                jump_o = jump_o->op_next;
-            assert(jump_o->op_type == OP_ENTERSUB);
-            (void)POPMARK;
-            return jump_o->op_next;
-        }
-
-        return NORMAL;
-    }
-    /* end of unrolled tryAMAGICunTARGETlist */
-
+    tryAMAGICunTARGETlist(iter_amg, (PL_op->op_flags & OPf_SPECIAL));
 
     if (PL_op->op_flags & OPf_SPECIAL) {
-        /* call Perl-level glob function instead. E.g.
-         *    use File::DosGlob 'glob'; @files = glob('*.h');
-         * Stack args are: [MARK] wildcard
+        /* call Perl-level glob function instead. Stack args are:
+         * MARK, wildcard
          * and following OPs should be: gv(CORE::GLOBAL::glob), entersub
          * */
         return NORMAL;
     }
-
     if (PL_globhook) {
-#ifdef PERL_RC_STACK
-        /* Likely calling csh_glob_iter() in File::Glob, which doesn't
-         * understand PERL_RC_STACK yet. If it was an XS function we could
-         * use rpp_invoke_xs(); but as it's just a "raw" static function,
-         * wrap it ourselves. There's always one arg, and it will return
-         * one value in void/scalar context (possibly PL_sv_undef), or 0+
-         * values in list cxt. */
-
-        assert(AvREAL(PL_curstack));
-        assert(!PL_curstackinfo->si_stack_nonrc_base);
-
-        rpp_extend(1);
-        PL_stack_sp[1] = PL_stack_sp[0];
-        PL_stack_sp++;
-        PL_curstackinfo->si_stack_nonrc_base = PL_stack_sp - PL_stack_base;
-
         PL_globhook(aTHX);
-
-        I32 nret = (I32)(PL_stack_sp - PL_stack_base)
-                            - PL_curstackinfo->si_stack_nonrc_base + 1;
-        assert(nret >= 0);
-
-        /* bump any returned values */
-        for (I32 i = 0; i< nret; i++)
-            SvREFCNT_inc(PL_stack_sp[-i]);
-        PL_curstackinfo->si_stack_nonrc_base = 0;
-
-        /* free the original arg and shift the returned values down */
-        SV *arg = PL_stack_sp[-nret];
-        if (nret)
-            Move(PL_stack_sp - nret + 1, PL_stack_sp - nret, nret, SV*);
-        PL_stack_sp--;
-        SvREFCNT_dec_NN(arg);
-#else
-        PL_globhook(aTHX);
-#endif
         return NORMAL;
     }
 
@@ -522,19 +406,13 @@ PP(pp_glob)
     return result;
 }
 
-
-/* $x .= <FOO>
- * Where $x is on the stack and FOO is the GV attached to the op.
- */
-
 PP(pp_rcatline)
 {
     PL_last_in_gv = cGVOP_gv;
     return do_readline();
 }
 
-
-PP_wrapped(pp_warn, 0, 1)
+PP(pp_warn)
 {
     dSP; dMARK;
     SV *exsv;
@@ -563,12 +441,14 @@ PP_wrapped(pp_warn, 0, 1)
       SvGETMAGIC(errsv);
       if (SvROK(errsv)) {
         if (SvGMAGICAL(errsv)) {
-            exsv = sv_mortalcopy_flags(errsv, SV_DO_COW_SVSETSV);
+            exsv = sv_newmortal();
+            sv_setsv_nomg(exsv, errsv);
         }
         else exsv = errsv;
       }
       else if (SvPOKp(errsv) ? SvCUR(errsv) : SvNIOKp(errsv)) {
-        exsv = sv_mortalcopy_flags(errsv, SV_DO_COW_SVSETSV);
+        exsv = sv_newmortal();
+        sv_setsv_nomg(exsv, errsv);
         sv_catpvs(exsv, "\t...caught");
       }
       else {
@@ -576,12 +456,12 @@ PP_wrapped(pp_warn, 0, 1)
       }
     }
     if (SvROK(exsv) && !PL_warnhook)
-         warn("%" SVf, SVfARG(exsv));
+         Perl_warn(aTHX_ "%" SVf, SVfARG(exsv));
     else warn_sv(exsv);
     RETSETYES;
 }
 
-PP_wrapped(pp_die, 0, 1)
+PP(pp_die)
 {
     dSP; dMARK;
     SV *exsv;
@@ -639,75 +519,25 @@ PP_wrapped(pp_die, 0, 1)
     return NULL; /* avoid missing return from non-void function warning */
 }
 
-
-/* tied_method(): call a tied method (typically for a filehandle).
- * A variable number of args may be supplied to the method, obtained
- * either via the stack or as varargs to this function.
- *
- * With TIED_METHOD_ARGUMENTS_ON_STACK, tied_method() expects the stack to
- * look like this on entry:
- *     -  X  A0 A1 A2 ...
- *     |
- *  mark 
- * 
- * where X is an SV to be thrown away (it's typically the original
- * filehandle), then the method is called (on a new stack) with args:
- *   (tied_obj(sv), A0, A1, ...)
- * where there are (argc) arguments, not including the object.
- *
- * Without TIED_METHOD_ARGUMENTS_ON_STACK, the (argc) number of args are
- * taken as extra arguments to the function following argc.
- *
- * The current value of PL_stack_sp is ignored (it's not assumed that
- * the caller did a PUTBACK or whatever).
- *
- * On return, any original values on the stack above mark are discarded,
- * and any return values from the method call are pushed above mark.
- *
- */
+/* I/O. */
 
 OP *
-Perl_tied_method(pTHX_ SV *methname, SV **mark, SV *const sv,
+Perl_tied_method(pTHX_ SV *methname, SV **sp, SV *const sv,
                  const MAGIC *const mg, const U32 flags, U32 argc, ...)
 {
-    PERL_ARGS_ASSERT_TIED_METHOD;
-
+    SV **orig_sp = sp;
     I32 ret_args;
     SSize_t extend_size;
-#ifdef PERL_RC_STACK
-    bool was_rc = rpp_stack_is_rc();
-#endif
+
+    PERL_ARGS_ASSERT_TIED_METHOD;
 
     /* Ensure that our flag bits do not overlap.  */
     STATIC_ASSERT_STMT((TIED_METHOD_MORTALIZE_NOT_NEEDED & G_WANT) == 0);
     STATIC_ASSERT_STMT((TIED_METHOD_ARGUMENTS_ON_STACK & G_WANT) == 0);
     STATIC_ASSERT_STMT((TIED_METHOD_SAY & G_WANT) == 0);
 
-    if (flags & TIED_METHOD_ARGUMENTS_ON_STACK) {
-        /* Notionally pop all the args from the old stack. In fact they're
-         * still there, and very shortly they'll be copied across to the
-         * new stack, with (for PERL_RC_STACK) the ownership of one ref
-         * count being taken over as appropriate. Leave the unused SV (the
-         * 'X' in the comments above) at the base of the stack frame so it
-         * will be freed on croak. Otherwise it will be freed at the end.
-         */
-        PL_stack_sp = mark + 1;
-    }
-    else if (rpp_stack_is_rc())
-        rpp_popfree_to_NN(mark);
-    else
-        PL_stack_sp = mark;
-
-    /* Push a new stack for the method call. Make it ref-counted, and if
-     * our caller wasn't, then we'll need to adjust when copying the args
-     * and results between the two stacks.
-     */
-#ifdef PERL_RC_STACK
-    push_stackinfo(PERLSI_MAGIC, 1);
-#else
-    push_stackinfo(PERLSI_MAGIC, 0);
-#endif
-
+    PUTBACK; /* sp is at *foot* of args, so this pops args from old stack */
+    PUSHSTACKi(PERLSI_MAGIC);
     /* extend for object + args. If argc might wrap/truncate when cast
      * to SSize_t and incremented, set to -1, which will trigger a panic in
      * EXTEND().
@@ -721,24 +551,12 @@ Perl_tied_method(pTHX_ SV *methname, SV **mark, SV *const sv,
     extend_size =
         (argc > (sizeof(argc) >= sizeof(SSize_t) ? SSize_t_MAX - 1 : argc))
             ? -1 : (SSize_t)argc + 1;
-    rpp_extend(extend_size);
-
-    PUSHMARK(PL_stack_sp);
-    rpp_push_1(SvTIED_obj(sv, mg));
+    EXTEND(SP, extend_size);
+    PUSHMARK(sp);
+    PUSHs(SvTIED_obj(sv, mg));
     if (flags & TIED_METHOD_ARGUMENTS_ON_STACK) {
-        /* copy args to new stack */
-        Copy(mark + 2, PL_stack_sp + 1, argc, SV*);
-#ifdef PERL_RC_STACK
-        if (was_rc)
-            PL_stack_sp += argc;
-        else {
-            U32 i = argc;
-            while (i--)
-                SvREFCNT_inc(*++PL_stack_sp);
-        }
-#else
-        PL_stack_sp += argc;
-#endif
+        Copy(orig_sp + 2, sp + 1, argc, SV*); /* copy args to new stack */
+        sp += argc;
     }
     else if (argc) {
         const U32 mortalize_not_needed
@@ -748,13 +566,14 @@ Perl_tied_method(pTHX_ SV *methname, SV **mark, SV *const sv,
         do {
             SV *const arg = va_arg(args, SV *);
             if(mortalize_not_needed)
-                rpp_push_1(arg);
+                PUSHs(arg);
             else
-                rpp_push_1_norc(arg);
+                mPUSHs(arg);
         } while (--argc);
         va_end(args);
     }
 
+    PUTBACK;
     ENTER_with_name("call_tied_method");
     if (flags & TIED_METHOD_SAY) {
         /* local $\ = "\n" */
@@ -762,51 +581,28 @@ Perl_tied_method(pTHX_ SV *methname, SV **mark, SV *const sv,
         PL_ors_sv = newSVpvs("\n");
     }
     ret_args = call_sv(methname, (flags & G_WANT)|G_METHOD_NAMED);
-    SV **orig_sp = PL_stack_sp;
-    /* Ensure that the old stack is marked as empty before we abandon it.
-     * Otherwise, if it's AvREAL(), items could be double-freed some time
-     * after we copy the return SVs to the caller's stack. */
-    PL_stack_sp = PL_stack_base;
-    pop_stackinfo();
-    /* pop and free the spare SV (the 'X' in the comments above */
-    if (flags & TIED_METHOD_ARGUMENTS_ON_STACK) {
-#ifdef PERL_RC_STACK
-        if (was_rc)
-            rpp_popfree_1();
-        else
-#endif
-            PL_stack_sp--;
-    }
-
+    SPAGAIN;
+    orig_sp = sp;
+    POPSTACK;
+    SPAGAIN;
     if (ret_args) { /* copy results back to original stack */
-        rpp_extend(ret_args);
-        Copy(orig_sp - ret_args + 1, PL_stack_sp + 1, ret_args, SV*);
-#ifdef PERL_RC_STACK
-        if (was_rc)
-            PL_stack_sp += ret_args;
-        else
-        {
-            I32 i = ret_args;
-            while (i--)
-                sv_2mortal(*++PL_stack_sp);
-        }
-#else
-        PL_stack_sp += ret_args;
-#endif
+        EXTEND(sp, ret_args);
+        Copy(orig_sp - ret_args + 1, sp + 1, ret_args, SV*);
+        sp += ret_args;
+        PUTBACK;
     }
     LEAVE_with_name("call_tied_method");
     return NORMAL;
 }
 
-
 #define tied_method0(a,b,c,d)		\
-    tied_method(a,b,c,d,G_SCALAR,0)
+    Perl_tied_method(aTHX_ a,b,c,d,G_SCALAR,0)
 #define tied_method1(a,b,c,d,e)		\
-    tied_method(a,b,c,d,G_SCALAR,1,e)
+    Perl_tied_method(aTHX_ a,b,c,d,G_SCALAR,1,e)
 #define tied_method2(a,b,c,d,e,f)	\
-    tied_method(a,b,c,d,G_SCALAR,2,e,f)
+    Perl_tied_method(aTHX_ a,b,c,d,G_SCALAR,2,e,f)
 
-PP_wrapped(pp_open, 0, 1)
+PP(pp_open)
 {
     dSP;
     dMARK; dORIGMARK;
@@ -827,14 +623,14 @@ PP_wrapped(pp_open, 0, 1)
         IoFLAGS(GvIOp(gv)) &= ~IOf_UNTAINT;
 
         if (IoDIRP(io))
-            croak("Cannot open %" HEKf " as a filehandle: it is already open as a dirhandle",
+            Perl_croak(aTHX_ "Cannot open %" HEKf " as a filehandle: it is already open as a dirhandle",
                              HEKfARG(GvENAME_HEK(gv)));
 
         mg = SvTIED_mg((const SV *)io, PERL_MAGIC_tiedscalar);
         if (mg) {
             /* Method's args are same as ours ... */
             /* ... except handle is replaced by the object */
-            return tied_method(SV_CONST(OPEN), mark - 1, MUTABLE_SV(io), mg,
+            return Perl_tied_method(aTHX_ SV_CONST(OPEN), mark - 1, MUTABLE_SV(io), mg,
                                     G_SCALAR | TIED_METHOD_ARGUMENTS_ON_STACK,
                                     sp - mark);
         }
@@ -859,7 +655,7 @@ PP_wrapped(pp_open, 0, 1)
     RETURN;
 }
 
-PP_wrapped(pp_close, MAXARG, 0)
+PP(pp_close)
 {
     dSP;
     /* pp_coreargs pushes a NULL to indicate no args passed to
@@ -883,7 +679,7 @@ PP_wrapped(pp_close, MAXARG, 0)
     RETURN;
 }
 
-PP_wrapped(pp_pipe_op, 2, 0)
+PP(pp_pipe_op)
 {
 #ifdef HAS_PIPE
     dSP;
@@ -932,7 +728,7 @@ PP_wrapped(pp_pipe_op, 2, 0)
 #endif
 }
 
-PP_wrapped(pp_fileno, MAXARG, 0)
+PP(pp_fileno)
 {
     dSP; dTARGET;
     GV *gv;
@@ -980,7 +776,7 @@ PP_wrapped(pp_fileno, MAXARG, 0)
     RETURN;
 }
 
-PP_wrapped(pp_umask, MAXARG, 0)
+PP(pp_umask)
 {
     dSP;
 #ifdef HAS_UMASK
@@ -1010,7 +806,7 @@ PP_wrapped(pp_umask, MAXARG, 0)
     RETURN;
 }
 
-PP_wrapped(pp_binmode, MAXARG, 0)
+PP(pp_binmode)
 {
     dSP;
     GV *gv;
@@ -1034,7 +830,7 @@ PP_wrapped(pp_binmode, MAXARG, 0)
                function, which I don't think that the optimiser will be able to
                figure out. Although, as it's a static function, in theory it
                could.  */
-            return tied_method(SV_CONST(BINMODE), SP, MUTABLE_SV(io), mg,
+            return Perl_tied_method(aTHX_ SV_CONST(BINMODE), SP, MUTABLE_SV(io), mg,
                                     G_SCALAR|TIED_METHOD_MORTALIZE_NOT_NEEDED,
                                     discp ? 1 : 0, discp);
         }
@@ -1071,16 +867,16 @@ PP_wrapped(pp_binmode, MAXARG, 0)
     }
 }
 
-PP_wrapped(pp_tie, 0, 1)
+PP(pp_tie)
 {
     dSP; dMARK;
     HV* stash;
     GV *gv = NULL;
     SV *sv;
-    const SSize_t markoff = MARK - PL_stack_base;
+    const I32 markoff = MARK - PL_stack_base;
     const char *methname;
     int how = PERL_MAGIC_tied;
-    SSize_t items;
+    U32 items;
     SV *varsv = *++MARK;
 
     switch(SvTYPE(varsv)) {
@@ -1100,7 +896,7 @@ PP_wrapped(pp_tie, 0, 1)
             methname = "TIEARRAY";
             if (!AvREAL(varsv)) {
                 if (!AvREIFY(varsv))
-                    croak("Cannot tie unreifiable array");
+                    Perl_croak(aTHX_ "Cannot tie unreifiable array");
                 av_clear((AV *)varsv);
                 AvREIFY_off(varsv);
                 AvREAL_on(varsv);
@@ -1133,7 +929,7 @@ PP_wrapped(pp_tie, 0, 1)
         ENTER_with_name("call_TIE");
         PUSHSTACKi(PERLSI_MAGIC);
         PUSHMARK(SP);
-        EXTEND(SP, items);
+        EXTEND(SP,(I32)items);
         while (items--)
             PUSHs(*MARK++);
         PUTBACK;
@@ -1148,8 +944,7 @@ PP_wrapped(pp_tie, 0, 1)
        stash = gv_stashsv(*MARK, 0);
        if (!stash) {
            if (SvROK(*MARK))
-               DIE(aTHX_ "Can't locate object method %" PVf_QUOTEDPREFIX
-                         " via package %" SVf_QUOTEDPREFIX,
+               DIE(aTHX_ "Can't locate object method \"%s\" via package \"%" SVf "\"",
                    methname, SVfARG(*MARK));
            else if (isGV(*MARK)) {
                /* If the glob doesn't name an existing package, using
@@ -1157,17 +952,15 @@ PP_wrapped(pp_tie, 0, 1)
                 * generate the name for the error message explicitly. */
                SV *stashname = sv_newmortal();
                gv_fullname4(stashname, (GV *) *MARK, NULL, FALSE);
-               DIE(aTHX_ "Can't locate object method %" PVf_QUOTEDPREFIX
-                         " via package %" SVf_QUOTEDPREFIX,
+               DIE(aTHX_ "Can't locate object method \"%s\" via package \"%" SVf "\"",
                    methname, SVfARG(stashname));
            }
            else {
                SV *stashname = !SvPOK(*MARK) ? &PL_sv_no
                              : SvCUR(*MARK)  ? *MARK
                              :                 newSVpvs_flags("main", SVs_TEMP);
-               DIE(aTHX_ "Can't locate object method %" PVf_QUOTEDPREFIX
-                         " via package %" SVf_QUOTEDPREFIX
-                   " (perhaps you forgot to load %" SVf_QUOTEDPREFIX "?)",
+               DIE(aTHX_ "Can't locate object method \"%s\" via package \"%" SVf "\""
+                   " (perhaps you forgot to load \"%" SVf "\"?)",
                    methname, SVfARG(stashname), SVfARG(stashname));
            }
        }
@@ -1176,14 +969,13 @@ PP_wrapped(pp_tie, 0, 1)
             * been deleted from the symbol table, which this one can't
             * be, since we just looked it up by name.
             */
-           DIE(aTHX_ "Can't locate object method %" PVf_QUOTEDPREFIX
-                     " via package %" HEKf_QUOTEDPREFIX ,
+           DIE(aTHX_ "Can't locate object method \"%s\" via package \"%" HEKf "\"",
                methname, HvENAME_HEK_NN(stash));
        }
         ENTER_with_name("call_TIE");
         PUSHSTACKi(PERLSI_MAGIC);
         PUSHMARK(SP);
-        EXTEND(SP, items);
+        EXTEND(SP,(I32)items);
         while (items--)
             PUSHs(*MARK++);
         PUTBACK;
@@ -1199,7 +991,7 @@ PP_wrapped(pp_tie, 0, 1)
         if (varsv == SvRV(sv) &&
             (SvTYPE(varsv) == SVt_PVAV ||
              SvTYPE(varsv) == SVt_PVHV))
-            croak(
+            Perl_croak(aTHX_
                        "Self-ties of arrays and hashes are not supported");
         sv_magic(varsv, (SvRV(sv) == varsv ? NULL : sv), how, NULL, 0);
     }
@@ -1212,7 +1004,7 @@ PP_wrapped(pp_tie, 0, 1)
 
 /* also used for: pp_dbmclose() */
 
-PP_wrapped(pp_untie, 1, 0)
+PP(pp_untie)
 {
     dSP;
     MAGIC *mg;
@@ -1242,9 +1034,9 @@ PP_wrapped(pp_untie, 1, 0)
                SPAGAIN;
             }
             else if (mg && SvREFCNT(obj) > 1) {
-                ck_warner(packWARN(WARN_UNTIE),
-                          "untie attempted while %" UVuf " inner references still exist",
-                          (UV)SvREFCNT(obj) - 1 ) ;
+                Perl_ck_warner(aTHX_ packWARN(WARN_UNTIE),
+                               "untie attempted while %" UVuf " inner references still exist",
+                               (UV)SvREFCNT(obj) - 1 ) ;
             }
         }
     }
@@ -1264,7 +1056,7 @@ PP_wrapped(pp_untie, 1, 0)
     RETPUSHYES;
 }
 
-PP_wrapped(pp_tied, 1, 0)
+PP(pp_tied)
 {
     dSP;
     const MAGIC *mg;
@@ -1287,7 +1079,7 @@ PP_wrapped(pp_tied, 1, 0)
     return NORMAL;
 }
 
-PP_wrapped(pp_dbmopen, 3, 0)
+PP(pp_dbmopen)
 {
     dSP;
     dPOPPOPssrl;
@@ -1345,7 +1137,7 @@ PP_wrapped(pp_dbmopen, 3, 0)
     RETURN;
 }
 
-PP_wrapped(pp_sselect, 4, 0)
+PP(pp_sselect)
 {
 #ifdef HAS_SELECT
     dSP; dTARGET;
@@ -1382,16 +1174,13 @@ PP_wrapped(pp_sselect, 4, 0)
             continue;
         if (SvREADONLY(sv)) {
             if (!(SvPOK(sv) && SvCUR(sv) == 0))
-                croak_no_modify();
+                Perl_croak_no_modify();
         }
         else if (SvIsCOW(sv)) sv_force_normal_flags(sv, 0);
-        if (SvPOK(sv)) {
-            if (SvUTF8(sv)) sv_utf8_downgrade(sv, FALSE);
-        }
-        else {
+        if (!SvPOK(sv)) {
             if (!SvPOKp(sv))
-                ck_warner(packWARN(WARN_MISC),
-                          "Non-string passed as bitmask");
+                Perl_ck_warner(aTHX_ packWARN(WARN_MISC),
+                                    "Non-string passed as bitmask");
             if (SvGAMAGIC(sv)) {
                 svs[i] = sv_newmortal();
                 sv_copypv_nomg(svs[i], sv);
@@ -1440,7 +1229,7 @@ PP_wrapped(pp_sselect, 4, 0)
         value = SvNV_nomg(sv);
         if (value < 0.0)
             value = 0.0;
-        timebuf.tv_sec = (time_t)value;
+        timebuf.tv_sec = (long)value;
         value -= (NV)timebuf.tv_sec;
         timebuf.tv_usec = (long)(value * 1000000.0);
     }
@@ -1544,16 +1333,16 @@ See C<L</setdefout>>.
 void
 Perl_setdefout(pTHX_ GV *gv)
 {
-    PERL_ARGS_ASSERT_SETDEFOUT;
-
     GV *oldgv = PL_defoutgv;
+
+    PERL_ARGS_ASSERT_SETDEFOUT;
 
     SvREFCNT_inc_simple_void_NN(gv);
     PL_defoutgv = gv;
     SvREFCNT_dec(oldgv);
 }
 
-PP_wrapped(pp_select, MAXARG, 0)
+PP(pp_select)
 {
     dSP; dTARGET;
     HV *hv;
@@ -1564,7 +1353,7 @@ PP_wrapped(pp_select, MAXARG, 0)
     if (!egv)
         egv = PL_defoutgv;
     hv = isGV_with_GP(egv) ? GvSTASH(egv) : NULL;
-    gvp = hv && HvHasENAME(hv)
+    gvp = hv && HvENAME(hv)
                 ? (GV**)hv_fetch(hv, GvNAME(egv), HEK_UTF8(GvNAME_HEK(egv)) ? -GvNAMELEN(egv) : GvNAMELEN(egv), FALSE)
                 : NULL;
     if (gvp && *gvp == egv) {
@@ -1584,7 +1373,7 @@ PP_wrapped(pp_select, MAXARG, 0)
     RETURN;
 }
 
-PP_wrapped(pp_getc, MAXARG, 0)
+PP(pp_getc)
 {
     dSP; dTARGET;
     /* pp_coreargs pushes a NULL to indicate no args passed to
@@ -1600,7 +1389,7 @@ PP_wrapped(pp_getc, MAXARG, 0)
         const MAGIC * const mg = SvTIED_mg((const SV *)io, PERL_MAGIC_tiedscalar);
         if (mg) {
             const U8 gimme = GIMME_V;
-            tied_method(SV_CONST(GETC), SP, MUTABLE_SV(io), mg, gimme, 0);
+            Perl_tied_method(aTHX_ SV_CONST(GETC), SP, MUTABLE_SV(io), mg, gimme, 0);
             if (gimme == G_SCALAR) {
                 SPAGAIN;
                 SvSetMagicSV_nosteal(TARG, TOPs);
@@ -1609,14 +1398,9 @@ PP_wrapped(pp_getc, MAXARG, 0)
         }
     }
     if (!gv || do_eof(gv)) { /* make sure we have fp with something */
-        if (!io || (!IoIFP(io) && IoTYPE(io) != IoTYPE_WRONLY)) {
+        if (!io || (!IoIFP(io) && IoTYPE(io) != IoTYPE_WRONLY))
             report_evil_fh(gv);
-            SETERRNO(EBADF,RMS_IFI);
-        }
-#ifdef USE_PERLIO
-        else if (IoIFP(io) && PerlIO_error(IoIFP(io)))
-            PerlIO_restore_errno(IoIFP(io));
-#endif
+        SETERRNO(EBADF,RMS_IFI);
         RETPUSHUNDEF;
     }
     TAINT;
@@ -1637,13 +1421,13 @@ PP_wrapped(pp_getc, MAXARG, 0)
     RETURN;
 }
 
-static OP *
+STATIC OP *
 S_doform(pTHX_ CV *cv, GV *gv, OP *retop)
 {
-    PERL_ARGS_ASSERT_DOFORM;
-
     PERL_CONTEXT *cx;
     const U8 gimme = GIMME_V;
+
+    PERL_ARGS_ASSERT_DOFORM;
 
     if (CvCLONE(cv))
         cv = MUTABLE_CV(sv_2mortal(MUTABLE_SV(cv_clone(cv))));
@@ -1658,35 +1442,26 @@ S_doform(pTHX_ CV *cv, GV *gv, OP *retop)
     return CvSTART(cv);
 }
 
-
 PP(pp_enterwrite)
 {
+    dSP;
     GV *gv;
     IO *io;
     GV *fgv;
     CV *cv = NULL;
 
     if (MAXARG == 0) {
-        rpp_extend(1);
+        EXTEND(SP, 1);
         gv = PL_defoutgv;
     }
     else {
-        gv = MUTABLE_GV(*PL_stack_sp);
-        /* NB: in principle, decrementing gv's ref count could free it,
-         * and we aught to make the gv field of the struct block_format
-         * reference counted to compensate; in practice, since formats
-         * invariably use named GVs in the source which link to the GV,
-         * it's almost impossible to free a GV during format processing.
-         */
-        rpp_popfree_1();
+        gv = MUTABLE_GV(POPs);
         if (!gv)
             gv = PL_defoutgv;
     }
     io = GvIO(gv);
     if (!io) {
-        rpp_push_IMM(&PL_sv_no);
-	return NORMAL;
-
+        RETPUSHNO;
     }
     if (IoFMT_GV(io))
         fgv = IoFMT_GV(io);
@@ -1702,12 +1477,12 @@ PP(pp_enterwrite)
         DIE(aTHX_ "Undefined format \"%" SVf "\" called", SVfARG(tmpsv));
     }
     IoFLAGS(io) &= ~IOf_DIDTOP;
-    return doform(cv,gv,PL_op->op_next);
+    RETURNOP(doform(cv,gv,PL_op->op_next));
 }
-
 
 PP(pp_leavewrite)
 {
+    dSP;
     GV * const gv = CX_CUR()->blk_format.gv;
     IO * const io = GvIOp(gv);
     PerlIO *ofp;
@@ -1734,8 +1509,8 @@ PP(pp_leavewrite)
                 SV *topname;
                 if (!IoFMT_NAME(io))
                     IoFMT_NAME(io) = savepv(GvNAME(gv));
-                topname = sv_2mortal(newSVpvf("%" HEKf "_TOP",
-                                              HEKfARG(GvNAME_HEK(gv))));
+                topname = sv_2mortal(Perl_newSVpvf(aTHX_ "%" HEKf "_TOP",
+                                        HEKfARG(GvNAME_HEK(gv))));
                 topgv = gv_fetchsv(topname, 0, SVt_PVFM);
                 if ((topgv && GvFORM(topgv)) ||
                   !gv_fetchpvs("top", GV_NOTQUAL, SVt_PVFM))
@@ -1791,78 +1566,72 @@ PP(pp_leavewrite)
   forget_top:
     cx = CX_CUR();
     assert(CxTYPE(cx) == CXt_FORMAT);
-    rpp_popfree_to_NN(PL_stack_base + cx->blk_oldsp); /* ignore retval of formline */
+    SP = PL_stack_base + cx->blk_oldsp; /* ignore retval of formline */
     CX_LEAVE_SCOPE(cx);
     cx_popformat(cx);
     cx_popblock(cx);
     retop = cx->blk_sub.retop;
     CX_POP(cx);
 
-    rpp_extend(1);
+    EXTEND(SP, 1);
 
     if (is_return)
         /* XXX the semantics of doing 'return' in a format aren't documented.
          * Currently we ignore any args to 'return' and just return
          * a single undef in both scalar and list contexts
          */
-        rpp_push_IMM(&PL_sv_undef);
+        PUSHs(&PL_sv_undef);
     else if (!io || !(fp = IoOFP(io))) {
         if (io && IoIFP(io))
             report_wrongway_fh(gv, '<');
         else
             report_evil_fh(gv);
-        rpp_push_IMM(&PL_sv_no);
+        PUSHs(&PL_sv_no);
     }
     else {
         if ((IoLINES_LEFT(io) -= FmLINES(PL_formtarget)) < 0) {
-            ck_warner(packWARN(WARN_IO), "page overflow");
+            Perl_ck_warner(aTHX_ packWARN(WARN_IO), "page overflow");
         }
         if (!do_print(PL_formtarget, fp))
-            rpp_push_IMM(&PL_sv_no);
+            PUSHs(&PL_sv_no);
         else {
             FmLINES(PL_formtarget) = 0;
             SvCUR_set(PL_formtarget, 0);
             *SvEND(PL_formtarget) = '\0';
             if (IoFLAGS(io) & IOf_FLUSH)
                 (void)PerlIO_flush(fp);
-            rpp_push_IMM(&PL_sv_yes);
+            PUSHs(&PL_sv_yes);
         }
     }
     PL_formtarget = PL_bodytarget;
-    return retop;
+    RETURNOP(retop);
 }
-
 
 PP(pp_prtf)
 {
-    dMARK; dORIGMARK;
+    dSP; dMARK; dORIGMARK;
     PerlIO *fp;
 
-    /* OPf_STACKED if first argument is a file handle */
     GV * const gv
         = (PL_op->op_flags & OPf_STACKED) ? MUTABLE_GV(*++MARK) : PL_defoutgv;
     IO *const io = GvIO(gv);
 
     /* Treat empty list as "" */
-    if (MARK == PL_stack_sp)
-        rpp_xpush_IMM(&PL_sv_no);
+    if (MARK == SP) XPUSHs(&PL_sv_no);
 
-    SV * retval = &PL_sv_undef;
     if (io) {
         const MAGIC * const mg = SvTIED_mg((const SV *)io, PERL_MAGIC_tiedscalar);
         if (mg) {
             if (MARK == ORIGMARK) {
-                /* insert NULL hole at base of argument list if no FH */
-                rpp_extend(1);
-                MARK = ORIGMARK + 1;
-                Move(MARK, MARK + 1, (PL_stack_sp - MARK) + 1, SV*);
-                *MARK = NULL;
-                ++PL_stack_sp;
+                MEXTEND(SP, 1);
+                ++MARK;
+                Move(MARK, MARK + 1, (SP - MARK) + 1, SV*);
+                ++SP;
             }
-            return tied_method(SV_CONST(PRINTF), mark - 1, MUTABLE_SV(io),
+            return Perl_tied_method(aTHX_ SV_CONST(PRINTF), mark - 1, MUTABLE_SV(io),
                                     mg,
                                     G_SCALAR | TIED_METHOD_ARGUMENTS_ON_STACK,
-                                    PL_stack_sp - mark);
+                                    sp - mark);
         }
     }
 
@@ -1881,7 +1650,7 @@ PP(pp_prtf)
     }
     else {
         SV *sv = sv_newmortal();
-        do_sprintf(sv, PL_stack_sp - MARK, MARK + 1);
+        do_sprintf(sv, SP - MARK, MARK + 1);
         if (!do_print(sv, fp))
             goto just_say_no;
 
@@ -1889,16 +1658,17 @@ PP(pp_prtf)
             if (PerlIO_flush(fp) == EOF)
                 goto just_say_no;
     }
-    retval = &PL_sv_yes;;
+    SP = ORIGMARK;
+    PUSHs(&PL_sv_yes);
+    RETURN;
 
   just_say_no:
-    rpp_popfree_to_NN(ORIGMARK);
-    rpp_push_IMM(retval);
-    return NORMAL;
+    SP = ORIGMARK;
+    PUSHs(&PL_sv_undef);
+    RETURN;
 }
 
-
-PP_wrapped(pp_sysopen, MAXARG, 0)
+PP(pp_sysopen)
 {
     dSP;
     const int perm = (MAXARG > 3 && (TOPs || POPs)) ? POPi : 0666;
@@ -1922,7 +1692,7 @@ PP_wrapped(pp_sysopen, MAXARG, 0)
 
 /* also used for: pp_read() and pp_recv() (where supported) */
 
-PP_wrapped(pp_sysread, 0, 1)
+PP(pp_sysread)
 {
     dSP; dMARK; dORIGMARK; dTARGET;
     SSize_t offset;
@@ -1949,7 +1719,7 @@ PP_wrapped(pp_sysread, 0, 1)
     {
         const MAGIC *const mg = SvTIED_mg((const SV *)io, PERL_MAGIC_tiedscalar);
         if (mg) {
-            return tied_method(SV_CONST(READ), mark - 1, MUTABLE_SV(io), mg,
+            return Perl_tied_method(aTHX_ SV_CONST(READ), mark - 1, MUTABLE_SV(io), mg,
                                     G_SCALAR | TIED_METHOD_ARGUMENTS_ON_STACK,
                                     sp - mark);
         }
@@ -1980,7 +1750,7 @@ PP_wrapped(pp_sysread, 0, 1)
 
     if ((fp_utf8 = PerlIO_isutf8(IoIFP(io))) && !IN_BYTES) {
         if (PL_op->op_type == OP_SYSREAD || PL_op->op_type == OP_RECV) {
-            croak(
+            Perl_croak(aTHX_
                        "%s() isn't allowed on :utf8 handles",
                        OP_DESC(PL_op));
         }
@@ -2010,7 +1780,7 @@ PP_wrapped(pp_sysread, 0, 1)
             SETERRNO(EBADF,SS_IVCHAN);
             goto say_undef;
         }
-#if defined(__VMS) || defined(__QNXNTO__)
+#if (defined(VMS_DO_SOCKETS) && defined(DECCRTL_SOCKETS)) || defined(__QNXNTO__)
         bufsize = sizeof (struct sockaddr_in);
 #else
         bufsize = sizeof namebuf;
@@ -2019,7 +1789,6 @@ PP_wrapped(pp_sysread, 0, 1)
         if (bufsize >= 256)
             bufsize = 255;
 #endif
-        const Sock_size_t namesize = bufsize;
         buffer = SvGROW(bufsv, (STRLEN)(length+1));
         /* 'offset' means 'flags' here */
         count = PerlSock_recvfrom(fd, buffer, length, offset,
@@ -2047,12 +1816,6 @@ PP_wrapped(pp_sysread, 0, 1)
         if (bufsize == sizeof namebuf)
             bufsize = 0;
 #endif
-        /* recvfrom() may return a length larger than the supplied buffer. */
-        if (bufsize > namesize) {
-            ck_warner(packWARN(WARN_IO),
-                      "Socket address truncated in %s()", "recvfrom");
-            bufsize = namesize;
-        }
         sv_setpvn(TARG, namebuf, bufsize);
         PUSHs(TARG);
         RETURN;
@@ -2096,8 +1859,9 @@ PP_wrapped(pp_sysread, 0, 1)
            reading to:  */
         SvCUR_set(bufsv, offset);
 
-        read_target = newSV_type_mortal(SVt_PV);
-        buffer = sv_grow_fresh(read_target, (STRLEN)(length + 1));
+        read_target = sv_newmortal();
+        SvUPGRADE(read_target, SVt_PV);
+        buffer = SvGROW(read_target, (STRLEN)(length + 1));
     }
 
     if (PL_op->op_type == OP_SYSREAD) {
@@ -2192,7 +1956,7 @@ PP_wrapped(pp_sysread, 0, 1)
 
 /* also used for: pp_send() where defined */
 
-PP_wrapped(pp_syswrite, 0, 1)
+PP(pp_syswrite)
 {
     dSP; dMARK; dORIGMARK; dTARGET;
     SV *bufsv;
@@ -2201,6 +1965,7 @@ PP_wrapped(pp_syswrite, 0, 1)
     STRLEN blen;
     const int op_type = PL_op->op_type;
     bool doing_utf8;
+    U8 *tmpbuf = NULL;
     GV *const gv = MUTABLE_GV(*++MARK);
     IO *const io = GvIO(gv);
     int fd;
@@ -2214,7 +1979,7 @@ PP_wrapped(pp_syswrite, 0, 1)
                 PUTBACK;
             }
 
-            return tied_method(SV_CONST(WRITE), mark - 1, MUTABLE_SV(io), mg,
+            return Perl_tied_method(aTHX_ SV_CONST(WRITE), mark - 1, MUTABLE_SV(io), mg,
                                     G_SCALAR | TIED_METHOD_ARGUMENTS_ON_STACK,
                                     sp - mark);
         }
@@ -2246,16 +2011,21 @@ PP_wrapped(pp_syswrite, 0, 1)
     doing_utf8 = DO_UTF8(bufsv);
 
     if (PerlIO_isutf8(IoIFP(io))) {
-        croak(
+        Perl_croak(aTHX_
                    "%s() isn't allowed on :utf8 handles",
                    OP_DESC(PL_op));
     }
     else if (doing_utf8) {
-        if (utf8_to_bytes_temp_pv((const U8**)&buffer, &blen)) {
-            doing_utf8 = false;
+        STRLEN tmplen = blen;
+        U8 * const result = bytes_from_utf8((const U8*) buffer, &tmplen, &doing_utf8);
+        if (!doing_utf8) {
+            tmpbuf = result;
+            buffer = (char *) tmpbuf;
+            blen = tmplen;
         }
         else {
-            croak("Wide character in %s", OP_DESC(PL_op));
+            assert((char *)result == buffer);
+            Perl_croak(aTHX_ "Wide character in %s", OP_DESC(PL_op));
         }
     }
 
@@ -2287,6 +2057,7 @@ PP_wrapped(pp_syswrite, 0, 1)
             length = (Size_t)SvIVx(*++MARK);
 #endif
             if ((SSize_t)length < 0) {
+                Safefree(tmpbuf);
                 DIE(aTHX_ "Negative length");
             }
         }
@@ -2295,10 +2066,12 @@ PP_wrapped(pp_syswrite, 0, 1)
             offset = SvIVx(*++MARK);
             if (offset < 0) {
                 if (-offset > (IV)blen) {
+                    Safefree(tmpbuf);
                     DIE(aTHX_ "Offset outside string");
                 }
                 offset += blen;
             } else if (offset > (IV)blen) {
+                Safefree(tmpbuf);
                 DIE(aTHX_ "Offset outside string");
             }
         } else
@@ -2323,6 +2096,7 @@ PP_wrapped(pp_syswrite, 0, 1)
         goto say_undef;
     SP = ORIGMARK;
 
+    Safefree(tmpbuf);
 #if Size_t_size > IVSIZE
     PUSHn(retval);
 #else
@@ -2331,11 +2105,12 @@ PP_wrapped(pp_syswrite, 0, 1)
     RETURN;
 
   say_undef:
+    Safefree(tmpbuf);
     SP = ORIGMARK;
     RETPUSHUNDEF;
 }
 
-PP_wrapped(pp_eof, MAXARG, 0)
+PP(pp_eof)
 {
     dSP;
     GV *gv;
@@ -2402,7 +2177,7 @@ PP_wrapped(pp_eof, MAXARG, 0)
     RETURN;
 }
 
-PP_wrapped(pp_tell, MAXARG, 0)
+PP(pp_tell)
 {
     dSP; dTARGET;
     GV *gv;
@@ -2439,7 +2214,7 @@ PP_wrapped(pp_tell, MAXARG, 0)
 
 /* also used for: pp_seek() */
 
-PP_wrapped(pp_sysseek, 3, 0)
+PP(pp_sysseek)
 {
     dSP;
     const int whence = POPi;
@@ -2486,7 +2261,7 @@ PP_wrapped(pp_sysseek, 3, 0)
     RETURN;
 }
 
-PP_wrapped(pp_truncate, 2, 0)
+PP(pp_truncate)
 {
     dSP;
     /* There seems to be no consensus on the length type of truncate()
@@ -2596,7 +2371,7 @@ PP_wrapped(pp_truncate, 2, 0)
 
 /* also used for: pp_fcntl() */
 
-PP_wrapped(pp_ioctl, 3, 0)
+PP(pp_ioctl)
 {
     dSP; dTARGET;
     SV * const argsv = POPs;
@@ -2669,7 +2444,7 @@ PP_wrapped(pp_ioctl, 3, 0)
     RETURN;
 }
 
-PP_wrapped(pp_flock, 2, 0)
+PP(pp_flock)
 {
 #ifdef FLOCK
     dSP; dTARGET;
@@ -2700,7 +2475,7 @@ PP_wrapped(pp_flock, 2, 0)
 
 #ifdef HAS_SOCKET
 
-PP_wrapped(pp_socket, 4, 0)
+PP(pp_socket)
 {
     dSP;
     const int protocol = POPi;
@@ -2732,7 +2507,7 @@ PP_wrapped(pp_socket, 4, 0)
 }
 #endif
 
-PP_wrapped(pp_sockpair, 5, 0)
+PP(pp_sockpair)
 {
 #if defined (HAS_SOCKETPAIR) || (defined (HAS_SOCKET) && defined(SOCK_DGRAM) && defined(AF_INET) && defined(PF_INET))
     dSP;
@@ -2780,7 +2555,7 @@ PP_wrapped(pp_sockpair, 5, 0)
 
 /* also used for: pp_connect() */
 
-PP_wrapped(pp_bind, 2, 0)
+PP(pp_bind)
 {
     dSP;
     SV * const addrsv = POPs;
@@ -2815,7 +2590,7 @@ PP_wrapped(pp_bind, 2, 0)
     RETPUSHUNDEF;
 }
 
-PP_wrapped(pp_listen, 2, 0)
+PP(pp_listen)
 {
     dSP;
     const int backlog = POPi;
@@ -2836,17 +2611,16 @@ PP_wrapped(pp_listen, 2, 0)
     RETPUSHUNDEF;
 }
 
-PP_wrapped(pp_accept, 2, 0)
+PP(pp_accept)
 {
     dSP; dTARGET;
     IO *nstio;
     char namebuf[MAXPATHLEN];
-#if defined(__VMS) || defined(__QNXNTO__)
+#if (defined(VMS_DO_SOCKETS) && defined(DECCRTL_SOCKETS)) || defined(__QNXNTO__)
     Sock_size_t len = sizeof (struct sockaddr_in);
 #else
     Sock_size_t len = sizeof namebuf;
 #endif
-    const Sock_size_t namesize = len;
     GV * const ggv = MUTABLE_GV(POPs);
     GV * const ngv = MUTABLE_GV(POPs);
     int fd;
@@ -2886,13 +2660,6 @@ PP_wrapped(pp_accept, 2, 0)
     len = sizeof (struct sockaddr_in); /* OpenUNIX 8 somehow truncates info */
 #endif
 
-    /* accept() may return a length larger than the supplied buffer. */
-    if (len > namesize) {
-        ck_warner(packWARN(WARN_IO),
-                  "Socket address truncated in %s()", "accept");
-        len = namesize;
-    }
-
     PUSHp(namebuf, len);
     RETURN;
 
@@ -2905,7 +2672,7 @@ PP_wrapped(pp_accept, 2, 0)
 
 }
 
-PP_wrapped(pp_shutdown, 2, 0)
+PP(pp_shutdown)
 {
     dSP; dTARGET;
     const int how = POPi;
@@ -2924,17 +2691,14 @@ PP_wrapped(pp_shutdown, 2, 0)
     RETPUSHUNDEF;
 }
 
-#ifndef PERL_GETSOCKOPT_SIZE
-#define PERL_GETSOCKOPT_SIZE 1024
-#endif
 
 /* also used for: pp_gsockopt() */
 
-PP_wrapped(pp_ssockopt,(PL_op->op_type == OP_GSOCKOPT) ? 3 : 4 , 0)
+PP(pp_ssockopt)
 {
     dSP;
     const int optype = PL_op->op_type;
-    SV * const sv = (optype == OP_GSOCKOPT) ? sv_2mortal(newSV(PERL_GETSOCKOPT_SIZE+1)) : POPs;
+    SV * const sv = (optype == OP_GSOCKOPT) ? sv_2mortal(newSV(257)) : POPs;
     const unsigned int optname = (unsigned int) POPi;
     const unsigned int lvl = (unsigned int) POPi;
     GV * const gv = MUTABLE_GV(POPs);
@@ -2953,31 +2717,14 @@ PP_wrapped(pp_ssockopt,(PL_op->op_type == OP_GSOCKOPT) ? 3 : 4 , 0)
         /* Note: there used to be an explicit SvGROW(sv,257) here, but
          * this is redundant given the sv initialization ternary above */
         (void)SvPOK_only(sv);
-        SvCUR_set(sv, PERL_GETSOCKOPT_SIZE);
+        SvCUR_set(sv,256);
         *SvEND(sv) ='\0';
-
-#ifdef OEMVS
-
-        /* Work around z/OS limitation.  The buffer size parameter on this
-         * platform must be the precise sizeof the type being returned.  Other
-         * platforms, and the POSIX standard, require it to be large enough to
-         * hold the returned value, not necessarily the precise sizeof.  On
-         * z/OS 3.1 all currently handled options but SO_LINGER are of type
-         * int */
-        if (optname == SO_LINGER) {
-            len = sizeof(struct linger);
-        }
-        else {
-            len = sizeof(int);
-        }
-#else
         len = SvCUR(sv);
-#endif
         if (PerlSock_getsockopt(fd, lvl, optname, SvPVX(sv), &len) < 0)
             goto nuts2;
 #if defined(_AIX)
         /* XXX Configure test: does getsockopt set the length properly? */
-        if (len == PERL_GETSOCKOPT_SIZE)
+        if (len == 256)
             len = sizeof(int);
 #endif
         SvCUR_set(sv, len);
@@ -2988,7 +2735,7 @@ PP_wrapped(pp_ssockopt,(PL_op->op_type == OP_GSOCKOPT) ? 3 : 4 , 0)
             const char *buf;
             int aint;
             SvGETMAGIC(sv);
-            if (SvPOK(sv) && !SvIsBOOL(sv)) { /* sv is originally a string */
+            if (SvPOKp(sv)) {
                 STRLEN l;
                 buf = SvPVbyte_nomg(sv, l);
                 len = l;
@@ -3017,14 +2764,13 @@ PP_wrapped(pp_ssockopt,(PL_op->op_type == OP_GSOCKOPT) ? 3 : 4 , 0)
 
 /* also used for: pp_getsockname() */
 
-PP_wrapped(pp_getpeername, 1, 0)
+PP(pp_getpeername)
 {
     dSP;
     const int optype = PL_op->op_type;
     GV * const gv = MUTABLE_GV(POPs);
     IO * const io = GvIOn(gv);
     Sock_size_t len;
-    Sock_size_t namesize;
     SV *sv;
     int fd;
 
@@ -3036,7 +2782,6 @@ PP_wrapped(pp_getpeername, 1, 0)
 #else
     len = 256;
 #endif
-    namesize = len;
     sv = sv_2mortal(newSV(len+1));
     (void)SvPOK_only(sv);
     SvCUR_set(sv, len);
@@ -3052,7 +2797,7 @@ PP_wrapped(pp_getpeername, 1, 0)
     case OP_GETPEERNAME:
         if (PerlSock_getpeername(fd, (struct sockaddr *)SvPVX(sv), &len) < 0)
             goto nuts2;
-#ifdef __VMS
+#if defined(VMS_DO_SOCKETS) && defined (DECCRTL_SOCKETS)
         {
             static const char nowhere[] = "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
             /* If the call succeeded, make sure we don't have a zeroed port/addr */
@@ -3071,13 +2816,6 @@ PP_wrapped(pp_getpeername, 1, 0)
     if (len == BOGUS_GETNAME_RETURN)
         len = sizeof(struct sockaddr);
 #endif
-    /* getpeername() and getsockname() may return a length larger than the
-     * supplied buffer. */
-    if (len > namesize) {
-        ck_warner(packWARN(WARN_IO),
-                  "Socket address truncated in %s()", OP_NAME(PL_op));
-        len = namesize;
-    }
     SvCUR_set(sv, len);
     *SvEND(sv) ='\0';
     PUSHs(sv);
@@ -3096,7 +2834,7 @@ PP_wrapped(pp_getpeername, 1, 0)
 
 /* also used for: pp_lstat() */
 
-PP_wrapped(pp_stat, !(PL_op->op_flags & OPf_REF), 0)
+PP(pp_stat)
 {
     dSP;
     GV *gv = NULL;
@@ -3111,15 +2849,15 @@ PP_wrapped(pp_stat, !(PL_op->op_flags & OPf_REF), 0)
         if (PL_op->op_type == OP_LSTAT) {
             if (gv != PL_defgv) {
             do_fstat_warning_check:
-                ck_warner(packWARN(WARN_IO),
-                          "lstat() on filehandle%s%" SVf,
-                          gv ? " " : "",
-                          SVfARG(gv
-                                 ? newSVhek_mortal(GvENAME_HEK(gv))
-                                 : &PL_sv_no));
+                Perl_ck_warner(aTHX_ packWARN(WARN_IO),
+                               "lstat() on filehandle%s%" SVf,
+                                gv ? " " : "",
+                                SVfARG(gv
+                                        ? sv_2mortal(newSVhek(GvENAME_HEK(gv)))
+                                        : &PL_sv_no));
             } else if (PL_laststype != OP_LSTAT)
                 /* diag_listed_as: The stat preceding %s wasn't an lstat */
-                croak("The stat preceding lstat() wasn't an lstat");
+                Perl_croak(aTHX_ "The stat preceding lstat() wasn't an lstat");
         }
 
         if (gv == PL_defgv) {
@@ -3189,7 +2927,7 @@ PP_wrapped(pp_stat, !(PL_op->op_flags & OPf_REF), 0)
             if (ckWARN(WARN_NEWLINE) && should_warn_nl(file)) {
                 /* PL_warn_nl is constant */
                 GCC_DIAG_IGNORE_STMT(-Wformat-nonliteral);
-                warner(packWARN(WARN_NEWLINE), PL_warn_nl, "stat");
+                Perl_warner(aTHX_ packWARN(WARN_NEWLINE), PL_warn_nl, "stat");
                 GCC_DIAG_RESTORE_STMT;
             }
             max = 0;
@@ -3254,13 +2992,7 @@ PP_wrapped(pp_stat, !(PL_op->op_flags & OPf_REF), 0)
             Stat_t s;
             CLANG_DIAG_IGNORE_STMT(-Wtautological-compare);
             GCC_DIAG_IGNORE_STMT(-Wtype-limits);
-#if defined(__HP_cc) || defined(__HP_aCC)
-#pragma diag_suppress 2186
-#endif
             neg = PL_statcache.st_ino < 0;
-#if defined(__HP_cc) || defined(__HP_aCC)
-#pragma diag_default 2186
-#endif
             GCC_DIAG_RESTORE_STMT;
             CLANG_DIAG_RESTORE_STMT;
             if (neg) {
@@ -3339,7 +3071,9 @@ PP_wrapped(pp_stat, !(PL_op->op_flags & OPf_REF), 0)
 /* All filetest ops avoid manipulating the perl stack pointer in their main
    bodies (since commit d2c4d2d1e22d3125), and return using either
    S_ft_return_false() or S_ft_return_true().  These two helper functions are
-   the only two which manipulate the perl stack. */
+   the only two which manipulate the perl stack.  To ensure that no stack
+   manipulation macros are used, the filetest ops avoid defining a local copy
+   of the stack pointer with dSP.  */
 
 /* If the next filetest is stacked up with this one
    (PL_op->op_private & OPpFT_STACKING), we leave
@@ -3349,15 +3083,13 @@ PP_wrapped(pp_stat, !(PL_op->op_flags & OPf_REF), 0)
 */
 
 static OP *
-S_ft_return_false(pTHX_ SV *ret)
-{
+S_ft_return_false(pTHX_ SV *ret) {
     OP *next = NORMAL;
+    dSP;
 
-    if (PL_op->op_flags & OPf_REF) {
-        rpp_xpush_1(ret);
-    }
-    else
-        rpp_replace_1_1(ret);
+    if (PL_op->op_flags & OPf_REF) XPUSHs(ret);
+    else			   SETs(ret);
+    PUTBACK;
 
     if (PL_op->op_private & OPpFT_STACKING) {
         while (next && OP_IS_FILETEST(next->op_type)
@@ -3368,14 +3100,13 @@ S_ft_return_false(pTHX_ SV *ret)
 }
 
 PERL_STATIC_INLINE OP *
-S_ft_return_true(pTHX_ SV *ret)
-{
-    if (PL_op->op_flags & OPf_REF) {
-        rpp_xpush_1((PL_op->op_private & OPpFT_STACKING)
-                    ? (SV*)cGVOP_gv : ret);
-    }
+S_ft_return_true(pTHX_ SV *ret) {
+    dSP;
+    if (PL_op->op_flags & OPf_REF)
+        XPUSHs(PL_op->op_private & OPpFT_STACKING ? (SV *)cGVOP_gv : (ret));
     else if (!(PL_op->op_private & OPpFT_STACKING))
-        rpp_replace_1_1(ret);
+        SETs(ret);
+    PUTBACK;
     return NORMAL;
 }
 
@@ -3383,19 +3114,16 @@ S_ft_return_true(pTHX_ SV *ret)
 #define FT_RETURNUNDEF	return S_ft_return_false(aTHX_ &PL_sv_undef)
 #define FT_RETURNYES	return S_ft_return_true(aTHX_ &PL_sv_yes)
 
-/* NB: OPf_REF implies '-X _' and thus no arg on the stack */
 #define tryAMAGICftest_MG(chr) STMT_START { \
-        if (   !(PL_op->op_flags & OPf_REF)                   \
-            && (SvFLAGS(*PL_stack_sp) & (SVf_ROK|SVs_GMG)))   \
-        {                                                     \
+        if ( (SvFLAGS(*PL_stack_sp) & (SVf_ROK|SVs_GMG)) \
+                && PL_op->op_flags & OPf_KIDS) {     \
             OP *next = S_try_amagic_ftest(aTHX_ chr);	\
             if (next) return next;			  \
         }						   \
     } STMT_END
 
-static OP *
-S_try_amagic_ftest(pTHX_ char chr)
-{
+STATIC OP *
+S_try_amagic_ftest(pTHX_ char chr) {
     SV *const arg = *PL_stack_sp;
 
     assert(chr != '?');
@@ -3842,7 +3570,7 @@ PP(pp_fttext)
             if (ckWARN(WARN_NEWLINE) && should_warn_nl(file)) {
                 /* PL_warn_nl is constant */
                 GCC_DIAG_IGNORE_STMT(-Wformat-nonliteral);
-                warner(packWARN(WARN_NEWLINE), PL_warn_nl, "open");
+                Perl_warner(aTHX_ packWARN(WARN_NEWLINE), PL_warn_nl, "open");
                 GCC_DIAG_RESTORE_STMT;
             }
             FT_RETURNUNDEF;
@@ -3936,24 +3664,25 @@ PP(pp_fttext)
 
 /* File calls. */
 
-PP_wrapped(pp_chdir, MAXARG, 0)
+PP(pp_chdir)
 {
-    dSP;
+    dSP; dTARGET;
     const char *tmps = NULL;
     GV *gv = NULL;
-    /* pp_coreargs pushes a NULL to indicate no args passed to
-     * CORE::chdir() */
-    SV * const sv = MAXARG == 1 ? POPs : NULL;
 
-    if (sv) {
+    if( MAXARG == 1 ) {
+        SV * const sv = POPs;
         if (PL_op->op_flags & OPf_SPECIAL) {
             gv = gv_fetchsv(sv, 0, SVt_PVIO);
             if (!gv) {
-                ck_warner(packWARN(WARN_UNOPENED),
-                          "chdir() on unopened filehandle %" SVf, sv);
+                if (ckWARN(WARN_UNOPENED)) {
+                    Perl_warner(aTHX_ packWARN(WARN_UNOPENED),
+                                "chdir() on unopened filehandle %" SVf, sv);
+                }
                 SETERRNO(EBADF,RMS_IFI);
+                PUSHs(&PL_sv_zero);
                 TAINT_PROPER("chdir");
-                RETPUSHNO;
+                RETURN;
             }
         }
         else if (!(gv = MAYBE_DEREF_GV(sv)))
@@ -3974,9 +3703,10 @@ PP_wrapped(pp_chdir, MAXARG, 0)
             tmps = SvPV_nolen_const(*svp);
         }
         else {
+            PUSHs(&PL_sv_zero);
             SETERRNO(EINVAL, LIB_INVARG);
             TAINT_PROPER("chdir");
-            RETPUSHNO;
+            RETURN;
         }
     }
 
@@ -3984,45 +3714,59 @@ PP_wrapped(pp_chdir, MAXARG, 0)
     if (gv) {
 #ifdef HAS_FCHDIR
         IO* const io = GvIO(gv);
-        const int fd =
-            !io        ? -1 :
-            IoDIRP(io) ? my_dirfd(IoDIRP(io)) :
-            IoIFP(io)  ? PerlIO_fileno(IoIFP(io)) :
-                         -1;
-        if (fd < 0) {
-            report_evil_fh(gv);
-            SETERRNO(EBADF,RMS_IFI);
-            RETPUSHNO;
+        if (io) {
+            if (IoDIRP(io)) {
+                PUSHi(fchdir(my_dirfd(IoDIRP(io))) >= 0);
+            } else if (IoIFP(io)) {
+                int fd = PerlIO_fileno(IoIFP(io));
+                if (fd < 0) {
+                    goto nuts;
+                }
+                PUSHi(fchdir(fd) >= 0);
+            }
+            else {
+                goto nuts;
+            }
+        } else {
+            goto nuts;
         }
-        PUSHs(boolSV(fchdir(fd) >= 0));
+
 #else
         DIE(aTHX_ PL_no_func, "fchdir");
 #endif
     }
     else 
-        PUSHs(boolSV( PerlDir_chdir(tmps) >= 0 ));
+        PUSHi( PerlDir_chdir(tmps) >= 0 );
 #ifdef VMS
     /* Clear the DEFAULT element of ENV so we'll get the new value
      * in the future. */
     hv_delete(GvHVn(PL_envgv),"DEFAULT",7,G_DISCARD);
 #endif
     RETURN;
+
+#ifdef HAS_FCHDIR
+ nuts:
+    report_evil_fh(gv);
+    SETERRNO(EBADF,RMS_IFI);
+    PUSHs(&PL_sv_zero);
+    RETURN;
+#endif
 }
 
 
 /* also used for: pp_chmod() pp_kill() pp_unlink() pp_utime() */
 
-PP_wrapped(pp_chown, 0, 1)
+PP(pp_chown)
 {
     dSP; dMARK; dTARGET;
-    const IV value = apply(PL_op->op_type, MARK, SP);
+    const I32 value = (I32)apply(PL_op->op_type, MARK, SP);
 
     SP = MARK;
     XPUSHi(value);
     RETURN;
 }
 
-PP_wrapped(pp_chroot, 1, 0)
+PP(pp_chroot)
 {
 #ifdef HAS_CHROOT
     dSP; dTARGET;
@@ -4035,7 +3779,7 @@ PP_wrapped(pp_chroot, 1, 0)
 #endif
 }
 
-PP_wrapped(pp_rename, 2, 0)
+PP(pp_rename)
 {
     dSP; dTARGET;
     int anum;
@@ -4067,7 +3811,7 @@ PP_wrapped(pp_rename, 2, 0)
 /* also used for: pp_symlink() */
 
 #if defined(HAS_LINK) || defined(HAS_SYMLINK)
-PP_wrapped(pp_link, 2, 0)
+PP(pp_link)
 {
     dSP; dTARGET;
     const int op_type = PL_op->op_type;
@@ -4114,7 +3858,7 @@ PP(pp_link)
 }
 #endif
 
-PP_wrapped(pp_readlink, 1, 0)
+PP(pp_readlink)
 {
     dSP;
 #ifdef HAS_SYMLINK
@@ -4140,17 +3884,17 @@ PP_wrapped(pp_readlink, 1, 0)
 }
 
 #if !defined(HAS_MKDIR) || !defined(HAS_RMDIR)
-static int
+STATIC int
 S_dooneliner(pTHX_ const char *cmd, const char *filename)
 {
-    PERL_ARGS_ASSERT_DOONELINER;
-
     char * const save_filename = filename;
     char *cmdline;
     char *s;
     PerlIO *myfp;
     int anum = 1;
     Size_t size = strlen(cmd) + (strlen(filename) * 2) + 10;
+
+    PERL_ARGS_ASSERT_DOONELINER;
 
     Newx(cmdline, size, char);
     my_strlcpy(cmdline, cmd, size);
@@ -4245,7 +3989,7 @@ S_dooneliner(pTHX_ const char *cmd, const char *filename)
         (copy) = TRUE; \
     }
 
-PP_wrapped(pp_mkdir, MAXARG, 0)
+PP(pp_mkdir)
 {
     dSP; dTARGET;
     STRLEN len;
@@ -4272,7 +4016,7 @@ PP_wrapped(pp_mkdir, MAXARG, 0)
     RETURN;
 }
 
-PP_wrapped(pp_rmdir, 1, 0)
+PP(pp_rmdir)
 {
     dSP; dTARGET;
     STRLEN len;
@@ -4293,7 +4037,7 @@ PP_wrapped(pp_rmdir, 1, 0)
 
 /* Directory calls. */
 
-PP_wrapped(pp_open_dir, 2, 0)
+PP(pp_open_dir)
 {
 #if defined(Direntry_t) && defined(HAS_READDIR)
     dSP;
@@ -4302,7 +4046,7 @@ PP_wrapped(pp_open_dir, 2, 0)
     IO * const io = GvIOn(gv);
 
     if ((IoIFP(io) || IoOFP(io)))
-        croak("Cannot open %" HEKf " as a dirhandle: it is already open as a filehandle",
+        Perl_croak(aTHX_ "Cannot open %" HEKf " as a dirhandle: it is already open as a filehandle",
                          HEKfARG(GvENAME_HEK(gv)));
     if (IoDIRP(io))
         PerlDir_close(IoDIRP(io));
@@ -4319,29 +4063,8 @@ PP_wrapped(pp_open_dir, 2, 0)
 #endif
 }
 
-static void
-S_warn_not_dirhandle(pTHX_ GV *gv)
+PP(pp_readdir)
 {
-    PERL_ARGS_ASSERT_WARN_NOT_DIRHANDLE;
-
-    IO *io = GvIOn(gv);
-
-    if (IoIFP(io)) {
-        ck_warner(packWARN(WARN_IO),
-                  "%s() attempted on handle %" HEKf
-                  " opened with open()",
-                  OP_DESC(PL_op), HEKfARG(GvENAME_HEK(gv)));
-    }
-    else {
-        ck_warner(packWARN(WARN_IO),
-                  "%s() attempted on invalid dirhandle %" HEKf,
-                  OP_DESC(PL_op), HEKfARG(GvENAME_HEK(gv)));
-    }
-}
-
-PP_wrapped(pp_readdir, 1, 0)
-{
-
 #if !defined(Direntry_t) || !defined(HAS_READDIR)
     DIE(aTHX_ PL_no_dir_func, "readdir");
 #else
@@ -4357,7 +4080,9 @@ PP_wrapped(pp_readdir, 1, 0)
     IO * const io = GvIOn(gv);
 
     if (!IoDIRP(io)) {
-        warn_not_dirhandle(gv);
+        Perl_ck_warner(aTHX_ packWARN(WARN_IO),
+                       "readdir() attempted on invalid dirhandle %" HEKf,
+                            HEKfARG(GvENAME_HEK(gv)));
         goto nope;
     }
 
@@ -4390,7 +4115,7 @@ PP_wrapped(pp_readdir, 1, 0)
 #endif
 }
 
-PP_wrapped(pp_telldir, 1, 0)
+PP(pp_telldir)
 {
 #if defined(HAS_TELLDIR) || defined(telldir)
     dSP; dTARGET;
@@ -4405,7 +4130,9 @@ PP_wrapped(pp_telldir, 1, 0)
     IO * const io = GvIOn(gv);
 
     if (!IoDIRP(io)) {
-        warn_not_dirhandle(gv);
+        Perl_ck_warner(aTHX_ packWARN(WARN_IO),
+                       "telldir() attempted on invalid dirhandle %" HEKf,
+                            HEKfARG(GvENAME_HEK(gv)));
         goto nope;
     }
 
@@ -4420,7 +4147,7 @@ PP_wrapped(pp_telldir, 1, 0)
 #endif
 }
 
-PP_wrapped(pp_seekdir, 2, 0)
+PP(pp_seekdir)
 {
 #if defined(HAS_SEEKDIR) || defined(seekdir)
     dSP;
@@ -4429,7 +4156,9 @@ PP_wrapped(pp_seekdir, 2, 0)
     IO * const io = GvIOn(gv);
 
     if (!IoDIRP(io)) {
-        warn_not_dirhandle(gv);
+        Perl_ck_warner(aTHX_ packWARN(WARN_IO),
+                       "seekdir() attempted on invalid dirhandle %" HEKf,
+                                HEKfARG(GvENAME_HEK(gv)));
         goto nope;
     }
     (void)PerlDir_seek(IoDIRP(io), along);
@@ -4444,7 +4173,7 @@ PP_wrapped(pp_seekdir, 2, 0)
 #endif
 }
 
-PP_wrapped(pp_rewinddir, 1, 0)
+PP(pp_rewinddir)
 {
 #if defined(HAS_REWINDDIR) || defined(rewinddir)
     dSP;
@@ -4452,7 +4181,9 @@ PP_wrapped(pp_rewinddir, 1, 0)
     IO * const io = GvIOn(gv);
 
     if (!IoDIRP(io)) {
-        warn_not_dirhandle(gv);
+        Perl_ck_warner(aTHX_ packWARN(WARN_IO),
+                       "rewinddir() attempted on invalid dirhandle %" HEKf,
+                                HEKfARG(GvENAME_HEK(gv)));
         goto nope;
     }
     (void)PerlDir_rewind(IoDIRP(io));
@@ -4466,7 +4197,7 @@ PP_wrapped(pp_rewinddir, 1, 0)
 #endif
 }
 
-PP_wrapped(pp_closedir, 1, 0)
+PP(pp_closedir)
 {
 #if defined(Direntry_t) && defined(HAS_READDIR)
     dSP;
@@ -4474,7 +4205,9 @@ PP_wrapped(pp_closedir, 1, 0)
     IO * const io = GvIOn(gv);
 
     if (!IoDIRP(io)) {
-        warn_not_dirhandle(gv);
+        Perl_ck_warner(aTHX_ packWARN(WARN_IO),
+                       "closedir() attempted on invalid dirhandle %" HEKf,
+                                HEKfARG(GvENAME_HEK(gv)));
         goto nope;
     }
 #ifdef VOID_CLOSEDIR
@@ -4499,7 +4232,7 @@ PP_wrapped(pp_closedir, 1, 0)
 
 /* Process control. */
 
-PP_wrapped(pp_fork, 0, 0)
+PP(pp_fork)
 {
 #ifdef HAS_FORK
     dSP; dTARGET;
@@ -4507,7 +4240,6 @@ PP_wrapped(pp_fork, 0, 0)
 #ifdef HAS_SIGPROCMASK
     sigset_t oldmask, newmask;
 #endif
-
 
     EXTEND(SP, 1);
     PERL_FLUSHALL_FOR_CHILD;
@@ -4536,13 +4268,10 @@ PP_wrapped(pp_fork, 0, 0)
 #ifdef PERL_USES_PL_PIDSTATUS
         hv_clear(PL_pidstatus);	/* no kids, so don't wait for 'em */
 #endif
-        PERL_SRAND_OVERRIDE_NEXT_CHILD();
-    } else {
-        PERL_SRAND_OVERRIDE_NEXT_PARENT();
     }
     PUSHi(childpid);
     RETURN;
-#elif (defined(USE_ITHREADS) && defined(PERL_IMPLICIT_SYS)) || defined(__amigaos4__)
+#elif (defined(USE_ITHREADS) && defined(PERL_IMPLICIT_SYS)) || defined(__amigaos4__) || (defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK))
     dSP; dTARGET;
     Pid_t childpid;
 
@@ -4551,19 +4280,6 @@ PP_wrapped(pp_fork, 0, 0)
     childpid = PerlProc_fork();
     if (childpid == -1)
         RETPUSHUNDEF;
-    else if (childpid) {
-        /* we are in the parent */
-        PERL_SRAND_OVERRIDE_NEXT_PARENT();
-    }
-    else {
-        /* This is part of the logic supporting the env var
-         * PERL_RAND_SEED which causes use of rand() without an
-         * explicit srand() to use a deterministic seed. This logic is
-         * intended to give most forked children of a process a
-         * deterministic but different srand seed.
-         */
-        PERL_SRAND_OVERRIDE_NEXT_CHILD();
-    }
     PUSHi(childpid);
     RETURN;
 #else
@@ -4571,7 +4287,7 @@ PP_wrapped(pp_fork, 0, 0)
 #endif
 }
 
-PP_wrapped(pp_wait, 0, 0)
+PP(pp_wait)
 {
 #if (!defined(DOSISH) || defined(OS2) || defined(WIN32)) && !defined(__LIBCATAMOUNT__)
     dSP; dTARGET;
@@ -4586,7 +4302,8 @@ PP_wrapped(pp_wait, 0, 0)
           PERL_ASYNC_CHECK();
         }
     }
-#  if defined(USE_ITHREADS) && defined(PERL_IMPLICIT_SYS)
+#  if (defined(USE_ITHREADS) && defined(PERL_IMPLICIT_SYS)) \
+      || (defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK))
     /* 0 and -1 are both error returns (the former applies to WNOHANG case) */
     STATUS_NATIVE_CHILD_SET((childpid && childpid != -1) ? argflags : -1);
 #  else
@@ -4599,7 +4316,7 @@ PP_wrapped(pp_wait, 0, 0)
 #endif
 }
 
-PP_wrapped(pp_waitpid, 2, 0)
+PP(pp_waitpid)
 {
 #if (!defined(DOSISH) || defined(OS2) || defined(WIN32)) && !defined(__LIBCATAMOUNT__)
     dSP; dTARGET;
@@ -4622,7 +4339,8 @@ PP_wrapped(pp_waitpid, 2, 0)
           PERL_ASYNC_CHECK();
         }
     }
-#  if defined(USE_ITHREADS) && defined(PERL_IMPLICIT_SYS)
+#  if (defined(USE_ITHREADS) && defined(PERL_IMPLICIT_SYS)) \
+      || (defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK))
     /* 0 and -1 are both error returns (the former applies to WNOHANG case) */
     STATUS_NATIVE_CHILD_SET((result && result != -1) ? argflags : -1);
 #  else
@@ -4636,13 +4354,69 @@ PP_wrapped(pp_waitpid, 2, 0)
 #endif
 }
 
-PP_wrapped(pp_system, 0, 1)
+PP(pp_system)
 {
     dSP; dMARK; dORIGMARK; dTARGET;
 #if defined(__LIBCATAMOUNT__)
     PL_statusvalue = -1;
     SP = ORIGMARK;
     XPUSHi(-1);
+#elif PERL_IOS
+    I32 argc = SP - MARK;
+    char **argv;
+    I32 index;
+    I32 status;
+    int saved_errno;
+    const I32 program_offset = (PL_op->op_flags & OPf_STACKED) ? 1 : 0;
+
+    assert(argc >= program_offset);
+
+    for (index = 0; index < argc; index++) {
+        SV *origsv = MARK[index + 1];
+        STRLEN len;
+        const char *pv;
+
+        SvGETMAGIC(origsv);
+        pv = SvPV_nomg(origsv, len);
+        MARK[index + 1] = newSVpvn_flags(pv, len,
+                            (SvFLAGS(origsv) & SVf_UTF8) | SVs_TEMP);
+    }
+
+    if (TAINTING_get) {
+        TAINT_ENV();
+        TAINT_PROPER("system");
+    }
+
+    if (PL_ios_system_callback == NULL) {
+        SETERRNO(ENOSYS, LIB_INVARG);
+        STATUS_NATIVE_CHILD_SET(-1);
+        SP = ORIGMARK;
+        XPUSHi(STATUS_CURRENT);
+        RETURN;
+    }
+
+    ENTER;
+    Newx(argv, argc + 1, char *);
+    SAVEFREEPV(argv);
+    for (index = 0; index < argc; index++) {
+        STRLEN len;
+        const char *pv = SvPV_nomg(MARK[index + 1], len);
+        argv[index] = savepvn(pv, len);
+        SAVEFREEPV(argv[index]);
+    }
+    argv[argc] = NULL;
+
+    status = PL_ios_system_callback(PERL_GET_CONTEXT,
+                                    program_offset ? argv[0] : NULL,
+                                    argc - program_offset,
+                                    argv + program_offset);
+    saved_errno = errno;
+    LEAVE;
+    errno = saved_errno;
+    STATUS_NATIVE_CHILD_SET(status);
+    SP = ORIGMARK;
+    XPUSHi(STATUS_CURRENT);
+    RETURN;
 #else
     I32 value;
 # ifdef __amigaos4__
@@ -4663,7 +4437,8 @@ PP_wrapped(pp_system, 0, 1)
          * as numeric, not just retain the string value.
          */
         if (SvNIOK(origsv) || SvNIOKp(origsv)) {
-            copysv = newSV_type_mortal(SVt_PVNV);
+            copysv = newSV_type(SVt_PVNV);
+            sv_2mortal(copysv);
             if (SvPOK(origsv) || SvPOKp(origsv)) {
                 pv = SvPV_nomg(origsv, len);
                 sv_setpvn_fresh(copysv, pv, len);
@@ -4692,7 +4467,7 @@ PP_wrapped(pp_system, 0, 1)
         TAINT_PROPER("system");
     }
     PERL_FLUSHALL_FOR_CHILD;
-#if (defined(HAS_FORK) || defined(__amigaos4__)) && !defined(VMS) && !defined(OS2)
+#if (defined(HAS_FORK) || defined(__amigaos4__)) && !defined(VMS) && !defined(OS2) || defined(PERL_MICRO)
     {
 #ifdef __amigaos4__
         struct UserData userdata;
@@ -4750,8 +4525,10 @@ PP_wrapped(pp_system, 0, 1)
             if (did_pipes)
                 PerlLIO_close(pp[1]);
 #endif
+#ifndef PERL_MICRO
             rsignal_save(SIGINT,  (Sighandler_t) SIG_IGN, &ihand);
             rsignal_save(SIGQUIT, (Sighandler_t) SIG_IGN, &qhand);
+#endif
 #ifdef __amigaos4__
             result = pthread_join(proc, (void **)&status);
 #else
@@ -4759,11 +4536,13 @@ PP_wrapped(pp_system, 0, 1)
                 result = wait4pid(childpid, &status, 0);
             } while (result == -1 && errno == EINTR);
 #endif
+#ifndef PERL_MICRO
 #ifdef HAS_SIGPROCMASK
             sigprocmask(SIG_SETMASK, &oldset, NULL);
 #endif
             (void)rsignal_restore(SIGINT, &ihand);
             (void)rsignal_restore(SIGQUIT, &qhand);
+#endif
             STATUS_NATIVE_CHILD_SET(result == -1 ? -1 : status);
             SP = ORIGMARK;
             if (did_pipes) {
@@ -4845,7 +4624,7 @@ PP_wrapped(pp_system, 0, 1)
     RETURN;
 }
 
-PP_wrapped(pp_exec, 0, 1)
+PP(pp_exec)
 {
     dSP; dMARK; dORIGMARK; dTARGET;
     I32 value;
@@ -4861,6 +4640,11 @@ PP_wrapped(pp_exec, 0, 1)
         TAINT_PROPER("exec");
     }
 
+#if PERL_IOS
+    /* iOS apps cannot replace their process image */
+    SETERRNO(ENOSYS, LIB_INVARG);
+    value = 0;
+#else
     PERL_FLUSHALL_FOR_CHILD;
     if (PL_op->op_flags & OPf_STACKED) {
         SV * const really = *++MARK;
@@ -4879,6 +4663,7 @@ PP_wrapped(pp_exec, 0, 1)
         value = (I32)do_exec(SvPVx_nolen(sv_mortalcopy(*SP)));
 #endif
     }
+#endif /* PERL_IOS */
     SP = ORIGMARK;
     XPUSHi(value);
     RETURN;
@@ -4887,16 +4672,19 @@ PP_wrapped(pp_exec, 0, 1)
 PP(pp_getppid)
 {
 #ifdef HAS_GETPPID
-    dTARGET;
-    TARGi(getppid(), 1);
-    rpp_xpush_1(targ);
-    return NORMAL;
+    dSP; dTARGET;
+#  if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+    XPUSHi( Perl_ios_interpreter_getppid() );
+#  else
+    XPUSHi( getppid() );
+#  endif
+    RETURN;
 #else
     DIE(aTHX_ PL_no_func, "getppid");
 #endif
 }
 
-PP_wrapped(pp_getpgrp, MAXARG, 0)
+PP(pp_getpgrp)
 {
 #ifdef HAS_GETPGRP
     dSP; dTARGET;
@@ -4907,7 +4695,12 @@ PP_wrapped(pp_getpgrp, MAXARG, 0)
 #ifdef BSD_GETPGRP
     pgrp = (I32)BSD_GETPGRP(pid);
 #else
-    if (pid != 0 && pid != PerlProc_getpid())
+    if (pid != 0 &&
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+        pid != PerlProc_native_pid())
+#else
+        pid != PerlProc_getpid())
+#endif
         DIE(aTHX_ "POSIX getpgrp can't take an argument");
     pgrp = getpgrp();
 #endif
@@ -4918,7 +4711,7 @@ PP_wrapped(pp_getpgrp, MAXARG, 0)
 #endif
 }
 
-PP_wrapped(pp_setpgrp, MAXARG, 0)
+PP(pp_setpgrp)
 {
 #ifdef HAS_SETPGRP
     dSP; dTARGET;
@@ -4936,8 +4729,18 @@ PP_wrapped(pp_setpgrp, MAXARG, 0)
 #ifdef BSD_SETPGRP
     SETi( BSD_SETPGRP(pid, pgrp) >= 0 );
 #else
-    if ((pgrp != 0 && pgrp != PerlProc_getpid())
-        || (pid != 0 && pid != PerlProc_getpid()))
+    if ((pgrp != 0 &&
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+         pgrp != PerlProc_native_pid())
+#else
+         pgrp != PerlProc_getpid())
+#endif
+        || (pid != 0 &&
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+             pid != PerlProc_native_pid()))
+#else
+             pid != PerlProc_getpid()))
+#endif
     {
         DIE(aTHX_ "setpgrp can't take arguments");
     }
@@ -4960,7 +4763,7 @@ PP_wrapped(pp_setpgrp, MAXARG, 0)
 #  define PRIORITY_WHICH_T(which) which
 #endif
 
-PP_wrapped(pp_getpriority, 2, 0)
+PP(pp_getpriority)
 {
 #ifdef HAS_GETPRIORITY
     dSP; dTARGET;
@@ -4973,7 +4776,7 @@ PP_wrapped(pp_getpriority, 2, 0)
 #endif
 }
 
-PP_wrapped(pp_setpriority, 3, 0)
+PP(pp_setpriority)
 {
 #ifdef HAS_SETPRIORITY
     dSP; dTARGET;
@@ -4994,17 +4797,16 @@ PP_wrapped(pp_setpriority, 3, 0)
 
 PP(pp_time)
 {
-    dTARGET;
+    dSP; dTARGET;
 #ifdef BIG_TIME
-    TARGn((NV)time(NULL),1);
+    XPUSHn( (NV)time(NULL) );
 #else
-    TARGu((UV)time(NULL),1);
+    XPUSHu( (UV)time(NULL) );
 #endif
-    rpp_xpush_1(TARG);
-    return NORMAL;
+    RETURN;
 }
 
-PP_wrapped(pp_tms, 0, 0)
+PP(pp_tms)
 {
 #ifdef HAS_TIMES
     dSP;
@@ -5018,6 +4820,16 @@ PP_wrapped(pp_tms, 0, 0)
         mPUSHn(((NV)timesbuf.tms_stime)/(NV)PL_clocktick);
         mPUSHn(((NV)timesbuf.tms_cutime)/(NV)PL_clocktick);
         mPUSHn(((NV)timesbuf.tms_cstime)/(NV)PL_clocktick);
+    }
+    RETURN;
+#elif defined(PERL_MICRO)
+    dSP;
+    mPUSHn(0.0);
+    EXTEND(SP, 4);
+    if (GIMME_V == G_LIST) {
+         mPUSHn(0.0);
+         mPUSHn(0.0);
+         mPUSHn(0.0);
     }
     RETURN;
 #else
@@ -5037,7 +4849,7 @@ PP_wrapped(pp_tms, 0, 0)
 
 /* also used for: pp_localtime() */
 
-PP_wrapped(pp_gmtime, MAXARG, 0)
+PP(pp_gmtime)
 {
     dSP;
     Time64_T when;
@@ -5061,8 +4873,8 @@ PP_wrapped(pp_gmtime, MAXARG, 0)
         when = (Time64_T)input;
         if (UNLIKELY(pl_isnan || when != input)) {
             /* diag_listed_as: gmtime(%f) too large */
-            ck_warner(packWARN(WARN_OVERFLOW),
-                      "%s(%.0" NVff ") too large", opname, input);
+            Perl_ck_warner(aTHX_ packWARN(WARN_OVERFLOW),
+                           "%s(%.0" NVff ") too large", opname, input);
             if (pl_isnan) {
                 err = NULL;
                 goto failed;
@@ -5072,14 +4884,14 @@ PP_wrapped(pp_gmtime, MAXARG, 0)
 
     if ( TIME_LOWER_BOUND > when ) {
         /* diag_listed_as: gmtime(%f) too small */
-        ck_warner(packWARN(WARN_OVERFLOW),
-                  "%s(%.0" NVff ") too small", opname, when);
+        Perl_ck_warner(aTHX_ packWARN(WARN_OVERFLOW),
+                       "%s(%.0" NVff ") too small", opname, when);
         err = NULL;
     }
     else if( when > TIME_UPPER_BOUND ) {
         /* diag_listed_as: gmtime(%f) too small */
-        ck_warner(packWARN(WARN_OVERFLOW),
-                  "%s(%.0" NVff ") too large", opname, when);
+        Perl_ck_warner(aTHX_ packWARN(WARN_OVERFLOW),
+                       "%s(%.0" NVff ") too large", opname, when);
         err = NULL;
     }
     else {
@@ -5093,8 +4905,8 @@ PP_wrapped(pp_gmtime, MAXARG, 0)
         /* diag_listed_as: gmtime(%f) failed */
         /* XXX %lld broken for quads */
       failed:
-        ck_warner(packWARN(WARN_OVERFLOW),
-                  "%s(%.0" NVff ") failed", opname, when);
+        Perl_ck_warner(aTHX_ packWARN(WARN_OVERFLOW),
+                       "%s(%.0" NVff ") failed", opname, when);
     }
 
     if (GIMME_V != G_LIST) {	/* scalar context */
@@ -5104,7 +4916,7 @@ PP_wrapped(pp_gmtime, MAXARG, 0)
        else {
            dTARGET;
            PUSHs(TARG);
-           sv_setpvf_mg(TARG, "%s %s %2d %02d:%02d:%02d %" IVdf,
+           Perl_sv_setpvf_mg(aTHX_ TARG, "%s %s %2d %02d:%02d:%02d %" IVdf,
                                 dayname[tmbuf.tm_wday],
                                 monname[tmbuf.tm_mon],
                                 tmbuf.tm_mday,
@@ -5133,7 +4945,7 @@ PP_wrapped(pp_gmtime, MAXARG, 0)
     RETURN;
 }
 
-PP_wrapped(pp_alarm, 1, 0)
+PP(pp_alarm)
 {
 #ifdef HAS_ALARM
     dSP; dTARGET;
@@ -5149,8 +4961,8 @@ PP_wrapped(pp_alarm, 1, 0)
          * setitimer() and often being implemented in terms of
          * setitimer(), can fail. */
         /* diag_listed_as: %s() with negative argument */
-        ck_warner_d(packWARN(WARN_MISC),
-                    "alarm() with negative argument");
+        Perl_ck_warner_d(aTHX_ packWARN(WARN_MISC),
+                         "alarm() with negative argument");
         SETERRNO(EINVAL, LIB_INVARG);
         RETPUSHUNDEF;
     }
@@ -5166,7 +4978,7 @@ PP_wrapped(pp_alarm, 1, 0)
 #endif
 }
 
-PP_wrapped(pp_sleep, MAXARG, 0)
+PP(pp_sleep)
 {
     dSP; dTARGET;
     Time_t lasttime;
@@ -5176,11 +4988,11 @@ PP_wrapped(pp_sleep, MAXARG, 0)
     if (MAXARG < 1 || (!TOPs && !POPs))
         PerlProc_pause();
     else {
-        const IV duration = POPi;
+        const I32 duration = POPi;
         if (duration < 0) {
           /* diag_listed_as: %s() with negative argument */
-          ck_warner_d(packWARN(WARN_MISC),
-                      "sleep() with negative argument");
+          Perl_ck_warner_d(aTHX_ packWARN(WARN_MISC),
+                           "sleep() with negative argument");
           SETERRNO(EINVAL, LIB_INVARG);
           XPUSHs(&PL_sv_zero);
           RETURN;
@@ -5198,7 +5010,7 @@ PP_wrapped(pp_sleep, MAXARG, 0)
 
 /* also used for: pp_msgrcv() pp_msgsnd() pp_semop() pp_shmread() */
 
-PP_wrapped(pp_shmwrite, 0, 1)
+PP(pp_shmwrite)
 {
 #if defined(HAS_MSG) || defined(HAS_SEM) || defined(HAS_SHM)
     dSP; dMARK; dTARGET;
@@ -5232,7 +5044,7 @@ PP_wrapped(pp_shmwrite, 0, 1)
 
 /* also used for: pp_msgget() pp_shmget() */
 
-PP_wrapped(pp_semget, 0, 1)
+PP(pp_semget)
 {
 #if defined(HAS_MSG) || defined(HAS_SEM) || defined(HAS_SHM)
     dSP; dMARK; dTARGET;
@@ -5249,7 +5061,7 @@ PP_wrapped(pp_semget, 0, 1)
 
 /* also used for: pp_msgctl() pp_shmctl() */
 
-PP_wrapped(pp_semctl, 0, 1)
+PP(pp_semctl)
 {
 #if defined(HAS_MSG) || defined(HAS_SEM) || defined(HAS_SHM)
     dSP; dMARK; dTARGET;
@@ -5274,8 +5086,6 @@ PP_wrapped(pp_semctl, 0, 1)
 static SV *
 S_space_join_names_mortal(pTHX_ char *const *array)
 {
-    PERL_ARGS_ASSERT_SPACE_JOIN_NAMES_MORTAL;
-
     SV *target;
 
     if (array && *array) {
@@ -5296,10 +5106,7 @@ S_space_join_names_mortal(pTHX_ char *const *array)
 
 /* also used for: pp_ghbyaddr() pp_ghbyname() */
 
-PP_wrapped(pp_ghostent,
-            ((PL_op->op_type == OP_GHBYNAME) ? 1 :
-             (PL_op->op_type == OP_GHBYADDR) ? 2 : 0),
-            0)
+PP(pp_ghostent)
 {
 #if defined(HAS_GETHOSTBYNAME) || defined(HAS_GETHOSTBYADDR) || defined(HAS_GETHOSTENT)
     dSP;
@@ -5393,10 +5200,7 @@ PP_wrapped(pp_ghostent,
 
 /* also used for: pp_gnbyaddr() pp_gnbyname() */
 
-PP_wrapped(pp_gnetent,
-            ((PL_op->op_type == OP_GNBYNAME) ? 1 :
-             (PL_op->op_type == OP_GNBYADDR) ? 2 : 0),
-            0)
+PP(pp_gnetent)
 {
 #if defined(HAS_GETNETBYNAME) || defined(HAS_GETNETBYADDR) || defined(HAS_GETNETENT)
     dSP;
@@ -5472,10 +5276,7 @@ PP_wrapped(pp_gnetent,
 
 /* also used for: pp_gpbyname() pp_gpbynumber() */
 
-PP_wrapped(pp_gprotoent,
-            ((PL_op->op_type == OP_GPBYNAME) ? 1 :
-             (PL_op->op_type == OP_GPBYNUMBER) ? 1 : 0),
-            0)
+PP(pp_gprotoent)
 {
 #if defined(HAS_GETPROTOBYNAME) || defined(HAS_GETPROTOBYNUMBER) || defined(HAS_GETPROTOENT)
     dSP;
@@ -5538,10 +5339,7 @@ PP_wrapped(pp_gprotoent,
 
 /* also used for: pp_gsbyname() pp_gsbyport() */
 
-PP_wrapped(pp_gservent,
-            ((PL_op->op_type == OP_GSBYNAME) ? 2 :
-             (PL_op->op_type == OP_GSBYPORT) ? 2 : 0),
-            0)
+PP(pp_gservent)
 {
 #if defined(HAS_GETSERVBYNAME) || defined(HAS_GETSERVBYPORT) || defined(HAS_GETSERVENT)
     dSP;
@@ -5609,11 +5407,10 @@ PP_wrapped(pp_gservent,
 
 /* also used for: pp_snetent() pp_sprotoent() pp_sservent() */
 
-PP_wrapped(pp_shostent, 1, 0)
+PP(pp_shostent)
 {
     dSP;
     const int stayopen = TOPi;
-    PERL_UNUSED_VAR(stayopen);
     switch(PL_op->op_type) {
     case OP_SHOSTENT:
 #ifdef HAS_SETHOSTENT
@@ -5653,6 +5450,7 @@ PP_wrapped(pp_shostent, 1, 0)
 
 PP(pp_ehostent)
 {
+    dSP;
     switch(PL_op->op_type) {
     case OP_EHOSTENT:
 #ifdef HAS_ENDHOSTENT
@@ -5711,17 +5509,14 @@ PP(pp_ehostent)
 #endif
         break;
     }
-    rpp_xpush_IMM(&PL_sv_yes);
-    return NORMAL;
+    EXTEND(SP,1);
+    RETPUSHYES;
 }
 
 
 /* also used for: pp_gpwnam() pp_gpwuid() */
 
-PP_wrapped(pp_gpwent,
-            ((PL_op->op_type == OP_GPWNAM) ? 1 :
-             (PL_op->op_type == OP_GPWUID) ? 1 : 0),
-            0)
+PP(pp_gpwent)
 {
 #ifdef HAS_PASSWD
     dSP;
@@ -5798,28 +5593,20 @@ PP_wrapped(pp_gpwent,
     case OP_GPWNAM:
       {
         const char* const name = POPpbytex;
-        GETPWNAM_LOCK;
         pwent  = getpwnam(name);
-        GETPWNAM_UNLOCK;
       }
       break;
     case OP_GPWUID:
       {
         Uid_t uid = POPi;
-        GETPWUID_LOCK;
         pwent = getpwuid(uid);
-        GETPWUID_UNLOCK;
       }
         break;
     case OP_GPWENT:
 #   ifdef HAS_GETPWENT
         pwent  = getpwent();
 #ifdef POSIX_BC   /* In some cases pw_passwd has invalid addresses */
-        if (pwent) {
-            GETPWNAM_LOCK;
-            pwent = getpwnam(pwent->pw_name);
-            GETPWNAM_UNLOCK;
-        }
+        if (pwent) pwent = getpwnam(pwent->pw_name);
 #endif
 #   else
         DIE(aTHX_ PL_no_func, "getpwent");
@@ -5864,10 +5651,8 @@ PP_wrapped(pp_gpwent,
          * has a different API than the Solaris/IRIX one. */
 #   if defined(HAS_GETSPNAM) && !defined(_AIX)
         {
-            const struct spwd * spwent;
             dSAVE_ERRNO;
-            GETSPNAM_LOCK;
-            spwent = getspnam(pwent->pw_name);
+            const struct spwd * const spwent = getspnam(pwent->pw_name);
                           /* Save and restore errno so that
                            * underprivileged attempts seem
                            * to have never made the unsuccessful
@@ -5875,7 +5660,6 @@ PP_wrapped(pp_gpwent,
             RESTORE_ERRNO;
             if (spwent && spwent->sp_pwdp)
                 sv_setpv(sv, spwent->sp_pwdp);
-            GETSPNAM_UNLOCK;
         }
 #   endif
 #   ifdef PWPASSWD
@@ -5948,10 +5732,7 @@ PP_wrapped(pp_gpwent,
 
 /* also used for: pp_ggrgid() pp_ggrnam() */
 
-PP_wrapped(pp_ggrent,
-            ((PL_op->op_type == OP_GGRNAM) ? 1 :
-             (PL_op->op_type == OP_GGRGID) ? 1 : 0),
-            0)
+PP(pp_ggrent)
 {
 #ifdef HAS_GROUP
     dSP;
@@ -6026,16 +5807,14 @@ PP_wrapped(pp_ggrent,
 PP(pp_getlogin)
 {
 #ifdef HAS_GETLOGIN
-    dTARGET;
+    dSP; dTARGET;
     char *tmps;
-    rpp_extend(1);
-    if (!(tmps = PerlProc_getlogin())) {
-        rpp_push_IMM(&PL_sv_undef);
-        return NORMAL;
-    }
+    EXTEND(SP, 1);
+    if (!(tmps = PerlProc_getlogin()))
+        RETPUSHUNDEF;
     sv_setpv_mg(TARG, tmps);
-    rpp_push_1(TARG);
-    return NORMAL;
+    PUSHs(TARG);
+    RETURN;
 #else
     DIE(aTHX_ PL_no_func, "getlogin");
 #endif
@@ -6043,11 +5822,11 @@ PP(pp_getlogin)
 
 /* Miscellaneous. */
 
-PP_wrapped(pp_syscall, 0, 1)
+PP(pp_syscall)
 {
 #ifdef HAS_SYSCALL
     dSP; dMARK; dORIGMARK; dTARGET;
-    SSize_t items = SP - MARK;
+    I32 items = SP - MARK;
     unsigned long a[20];
     I32 i = 0;
     IV retval = -1;

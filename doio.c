@@ -63,35 +63,25 @@
 void
 Perl_setfd_cloexec(int fd)
 {
-    PERL_ARGS_ASSERT_SETFD_CLOEXEC;
     assert(fd >= 0);
-
 #if defined(HAS_FCNTL) && defined(F_SETFD) && defined(FD_CLOEXEC)
     (void) fcntl(fd, F_SETFD, FD_CLOEXEC);
-#elif !defined(DEBUGGING)
-    PERL_UNUSED_ARG(fd);
 #endif
 }
 
 void
 Perl_setfd_inhexec(int fd)
 {
-    PERL_ARGS_ASSERT_SETFD_INHEXEC;
     assert(fd >= 0);
-
 #if defined(HAS_FCNTL) && defined(F_SETFD) && defined(FD_CLOEXEC)
     (void) fcntl(fd, F_SETFD, 0);
-#elif !defined(DEBUGGING)
-    PERL_UNUSED_ARG(fd);
 #endif
 }
 
 void
 Perl_setfd_cloexec_for_nonsysfd(pTHX_ int fd)
 {
-    PERL_ARGS_ASSERT_SETFD_CLOEXEC_FOR_NONSYSFD;
     assert(fd >= 0);
-
     if(fd > PL_maxsysfd)
         setfd_cloexec(fd);
 }
@@ -99,18 +89,14 @@ Perl_setfd_cloexec_for_nonsysfd(pTHX_ int fd)
 void
 Perl_setfd_inhexec_for_sysfd(pTHX_ int fd)
 {
-    PERL_ARGS_ASSERT_SETFD_INHEXEC_FOR_SYSFD;
     assert(fd >= 0);
-
     if(fd <= PL_maxsysfd)
         setfd_inhexec(fd);
 }
 void
 Perl_setfd_cloexec_or_inhexec_by_sysfdness(pTHX_ int fd)
 {
-    PERL_ARGS_ASSERT_SETFD_CLOEXEC_OR_INHEXEC_BY_SYSFDNESS;
     assert(fd >= 0);
-
     if(fd <= PL_maxsysfd)
         setfd_inhexec(fd);
     else
@@ -199,8 +185,6 @@ enum { CLOEXEC_EXPERIMENT = 0, CLOEXEC_AT_OPEN, CLOEXEC_AFTER_OPEN };
 int
 Perl_PerlLIO_dup_cloexec(pTHX_ int oldfd)
 {
-    PERL_ARGS_ASSERT_PERLLIO_DUP_CLOEXEC;
-
 #if !defined(PERL_IMPLICIT_SYS) && defined(F_DUPFD_CLOEXEC)
     /*
      * struct IPerlLIO doesn't cover fcntl(), and there's no clear way
@@ -219,8 +203,6 @@ Perl_PerlLIO_dup_cloexec(pTHX_ int oldfd)
 int
 Perl_PerlLIO_dup2_cloexec(pTHX_ int oldfd, int newfd)
 {
-    PERL_ARGS_ASSERT_PERLLIO_DUP2_CLOEXEC;
-
 #if !defined(PERL_IMPLICIT_SYS) && defined(HAS_DUP3) && defined(O_CLOEXEC)
     /*
      * struct IPerlLIO doesn't cover dup3(), and there's no clear way
@@ -235,6 +217,57 @@ Perl_PerlLIO_dup2_cloexec(pTHX_ int oldfd, int newfd)
     DO_ONEOPEN_THEN_CLOEXEC(PerlLIO_dup2(oldfd, newfd));
 #endif
 }
+
+#if defined(OEMVS)
+  #if (__CHARSET_LIB == 1)
+#   include <stdio.h>
+#   include <stdlib.h>
+
+    static int setccsid(int fd, int ccsid) 
+    {
+      attrib_t attr;
+      int rc;
+
+      memset(&attr, 0, sizeof(attr));
+      attr.att_filetagchg = 1;
+      attr.att_filetag.ft_ccsid = ccsid;
+      attr.att_filetag.ft_txtflag = 1;
+
+      rc = __fchattr(fd, &attr, sizeof(attr));
+      return rc;
+    }
+
+    static void updateccsid(int fd, const char* path, int oflag, int perm) 
+    { 
+      int rc;
+      if (oflag & O_CREAT) {
+        rc = setccsid(fd, 819);
+      }
+    }
+
+    int asciiopen(const char* path, int oflag) 
+    {
+      int rc;
+      int fd = open(path, oflag);
+      if (fd == -1) { 
+        return fd;
+      }
+      updateccsid(fd, path, oflag, -1);
+      return fd; 
+    }
+
+    int asciiopen3(const char* path, int oflag, int perm) 
+    {
+      int rc;
+      int fd = open(path, oflag, perm);
+      if (fd == -1) { 
+        return fd;
+      }
+      updateccsid(fd, path, oflag, perm);
+      return fd;
+    } 
+  #endif
+#endif
 
 int
 Perl_PerlLIO_open_cloexec(pTHX_ const char *file, int flag)
@@ -265,6 +298,9 @@ Perl_PerlLIO_open3_cloexec(pTHX_ const char *file, int flag, int perm)
 }
 
 #if defined(OEMVS)
+  #if (__CHARSET_LIB == 1)
+    #define TEMP_CCSID 819
+  #endif
 static int Internal_Perl_my_mkstemp_cloexec(char *templte)
 {     
     PERL_ARGS_ASSERT_MY_MKSTEMP_CLOEXEC;
@@ -281,6 +317,9 @@ int
 Perl_my_mkstemp_cloexec(char *templte) 
 {
     int tempfd = Internal_Perl_my_mkstemp_cloexec(templte);
+#  if defined(TEMP_CCSID)
+    setccsid(tempfd, TEMP_CCSID);
+#  endif
     return tempfd;
 }
 
@@ -339,8 +378,6 @@ Perl_PerlProc_pipe_cloexec(pTHX_ int *pipefd)
 int
 Perl_PerlSock_socket_cloexec(pTHX_ int domain, int type, int protocol)
 {
-    PERL_ARGS_ASSERT_PERLSOCK_SOCKET_CLOEXEC;
-
 #  if defined(SOCK_CLOEXEC)
     DO_ONEOPEN_EXPERIMENTING_CLOEXEC(
         PL_strategy_socket,
@@ -355,8 +392,6 @@ int
 Perl_PerlSock_accept_cloexec(pTHX_ int listenfd, struct sockaddr *addr,
     Sock_size_t *addrlen)
 {
-    PERL_ARGS_ASSERT_PERLSOCK_ACCEPT_CLOEXEC;
-
 #  if !defined(PERL_IMPLICIT_SYS) && \
         defined(HAS_ACCEPT4) && defined(SOCK_CLOEXEC)
     /*
@@ -398,9 +433,9 @@ static IO *
 S_openn_setup(pTHX_ GV *gv, char *mode, PerlIO **saveifp, PerlIO **saveofp,
               int *savefd,  char *savetype)
 {
-    PERL_ARGS_ASSERT_OPENN_SETUP;
-
     IO * const io = GvIOn(gv);
+
+    PERL_ARGS_ASSERT_OPENN_SETUP;
 
     *saveifp = NULL;
     *saveofp = NULL;
@@ -467,7 +502,7 @@ Perl_do_openn(pTHX_ GV *gv, const char *oname, I32 len, int as_raw,
         /* sysopen style args, i.e. integer mode and permissions */
 
         if (num_svs != 0) {
-            croak("panic: sysopen with multiple args, num_svs=%ld",
+            Perl_croak(aTHX_ "panic: sysopen with multiple args, num_svs=%ld",
                        (long) num_svs);
         }
         return do_open_raw(gv, oname, len, rawmode, rawperm, NULL);
@@ -479,8 +514,6 @@ bool
 Perl_do_open_raw(pTHX_ GV *gv, const char *oname, STRLEN len,
                  int rawmode, int rawperm, Stat_t *statbufp)
 {
-    PERL_ARGS_ASSERT_DO_OPEN_RAW;
-
     PerlIO *saveifp;
     PerlIO *saveofp;
     int savefd;
@@ -489,6 +522,8 @@ Perl_do_open_raw(pTHX_ GV *gv, const char *oname, STRLEN len,
     IO * const io = openn_setup(gv, mode, &saveifp, &saveofp, &savefd, &savetype);
     int writing = 0;
     PerlIO *fp;
+
+    PERL_ARGS_ASSERT_DO_OPEN_RAW;
 
     /* For ease of blame back to 5.000, keep the existing indenting. */
     {
@@ -548,8 +583,6 @@ bool
 Perl_do_open6(pTHX_ GV *gv, const char *oname, STRLEN len,
               PerlIO *supplied_fp, SV **svp, U32 num_svs)
 {
-    PERL_ARGS_ASSERT_DO_OPEN6;
-
     PerlIO *saveifp;
     PerlIO *saveofp;
     int savefd;
@@ -560,6 +593,8 @@ Perl_do_open6(pTHX_ GV *gv, const char *oname, STRLEN len,
     PerlIO *fp;
     bool was_fdopen = FALSE;
     char *type  = NULL;
+
+    PERL_ARGS_ASSERT_DO_OPEN6;
 
     /* For ease of blame back to 5.000, keep the existing indenting. */
     {
@@ -596,7 +631,9 @@ Perl_do_open6(pTHX_ GV *gv, const char *oname, STRLEN len,
             /* New style explicit name, type is just mode and layer info */
 #ifdef USE_STDIO
             if (SvROK(*svp) && !memchr(oname, '&', len)) {
-                ck_warner(packWARN(WARN_IO), "Can't open a reference");
+                if (ckWARN(WARN_IO))
+                    Perl_warner(aTHX_ packWARN(WARN_IO),
+                            "Can't open a reference");
                 SETERRNO(EINVAL, LIB_INVARG);
                 fp = NULL;
                 goto say_false;
@@ -630,7 +667,7 @@ Perl_do_open6(pTHX_ GV *gv, const char *oname, STRLEN len,
             if (num_svs) {
                 if (type[1] != IoTYPE_STD) {
                   unknown_open_mode:
-                    croak("Unknown open() mode '%.*s'", (int)olen, oname);
+                    Perl_croak(aTHX_ "Unknown open() mode '%.*s'", (int)olen, oname);
                 }
                 type++;
             }
@@ -643,7 +680,8 @@ Perl_do_open6(pTHX_ GV *gv, const char *oname, STRLEN len,
             }
             if (*name == '\0') {
                 /* command is missing 19990114 */
-                ck_warner(packWARN(WARN_PIPE), "Missing command in piped open");
+                if (ckWARN(WARN_PIPE))
+                    Perl_warner(aTHX_ packWARN(WARN_PIPE), "Missing command in piped open");
                 errno = EPIPE;
                 fp = NULL;
                 goto say_false;
@@ -653,7 +691,8 @@ Perl_do_open6(pTHX_ GV *gv, const char *oname, STRLEN len,
             TAINT_PROPER("piped open");
             if (!num_svs && name[len-1] == '|') {
                 name[--len] = '\0' ;
-                ck_warner(packWARN(WARN_PIPE), "Can't open bidirectional pipe");
+                if (ckWARN(WARN_PIPE))
+                    Perl_warner(aTHX_ packWARN(WARN_PIPE), "Can't open bidirectional pipe");
             }
             mode[0] = 'w';
             writing = 1;
@@ -711,7 +750,7 @@ Perl_do_open6(pTHX_ GV *gv, const char *oname, STRLEN len,
                     UV uv;
                     if (num_svs > 1) {
                         /* diag_listed_as: More than one argument to '%s' open */
-                        croak("More than one argument to '%c&' open",IoTYPE(io));
+                        Perl_croak(aTHX_ "More than one argument to '%c&' open",IoTYPE(io));
                     }
                     while (isSPACE(*type))
                         type++;
@@ -801,7 +840,7 @@ Perl_do_open6(pTHX_ GV *gv, const char *oname, STRLEN len,
                     IoTYPE(io) = IoTYPE_STD;
                     if (num_svs > 1) {
                         /* diag_listed_as: More than one argument to '%s' open */
-                        croak("More than one argument to '>%c' open",IoTYPE_STD);
+                        Perl_croak(aTHX_ "More than one argument to '>%c' open",IoTYPE_STD);
                     }
                 }
                 else {
@@ -836,7 +875,7 @@ Perl_do_open6(pTHX_ GV *gv, const char *oname, STRLEN len,
                 IoTYPE(io) = IoTYPE_STD;
                 if (num_svs > 1) {
                     /* diag_listed_as: More than one argument to '%s' open */
-                    croak("More than one argument to '<%c' open",IoTYPE_STD);
+                    Perl_croak(aTHX_ "More than one argument to '<%c' open",IoTYPE_STD);
                 }
             }
             else {
@@ -869,7 +908,8 @@ Perl_do_open6(pTHX_ GV *gv, const char *oname, STRLEN len,
             }
             if (*name == '\0') {
                 /* command is missing 19990114 */
-                ck_warner(packWARN(WARN_PIPE), "Missing command in piped open");
+                if (ckWARN(WARN_PIPE))
+                    Perl_warner(aTHX_ packWARN(WARN_PIPE), "Missing command in piped open");
                 errno = EPIPE;
                 fp = NULL;
                 goto say_false;
@@ -921,9 +961,14 @@ Perl_do_open6(pTHX_ GV *gv, const char *oname, STRLEN len,
                 IoTYPE(io) = IoTYPE_STD;
             }
             else {
-                SV *namesv = newSVpvn_flags(type, tend - type, SVs_TEMP);
-                type = NULL;
-                fp = PerlIO_openn(aTHX_ type,mode,-1,0,0,NULL,1,&namesv);
+                if (num_svs) {
+                    fp = PerlIO_openn(aTHX_ type,mode,-1,0,0,NULL,num_svs,svp);
+                }
+                else {
+                    SV *namesv = newSVpvn_flags(type, tend - type, SVs_TEMP);
+                    type = NULL;
+                    fp = PerlIO_openn(aTHX_ type,mode,-1,0,0,NULL,1,&namesv);
+                }
             }
         }
     }
@@ -940,10 +985,10 @@ S_openn_cleanup(pTHX_ GV *gv, IO *io, PerlIO *fp, char *mode, const char *oname,
                 PerlIO *saveifp, PerlIO *saveofp, int savefd, char savetype,
                 int writing, bool was_fdopen, const char *type, Stat_t *statbufp)
 {
-    PERL_ARGS_ASSERT_OPENN_CLEANUP;
-
     int fd;
     Stat_t statbuf;
+
+    PERL_ARGS_ASSERT_OPENN_CLEANUP;
 
     Zero(&statbuf, 1, Stat_t);
 
@@ -954,7 +999,7 @@ S_openn_cleanup(pTHX_ GV *gv, IO *io, PerlIO *fp, char *mode, const char *oname,
         )
         {
             GCC_DIAG_IGNORE_STMT(-Wformat-nonliteral); /* PL_warn_nl is constant */
-            warner(packWARN(WARN_NEWLINE), PL_warn_nl, "open");
+            Perl_warner(aTHX_ packWARN(WARN_NEWLINE), PL_warn_nl, "open");
             GCC_DIAG_RESTORE_STMT;
         }
         goto say_false;
@@ -963,16 +1008,17 @@ S_openn_cleanup(pTHX_ GV *gv, IO *io, PerlIO *fp, char *mode, const char *oname,
     if (ckWARN(WARN_IO)) {
         if ((IoTYPE(io) == IoTYPE_RDONLY) &&
             (fp == PerlIO_stdout() || fp == PerlIO_stderr())) {
-                warner(packWARN(WARN_IO),
-                       "Filehandle STD%s reopened as %" HEKf
-                       " only for input",
-                       ((fp == PerlIO_stdout()) ? "OUT" : "ERR"),
-                       HEKfARG(GvENAME_HEK(gv)));
+                Perl_warner(aTHX_ packWARN(WARN_IO),
+                            "Filehandle STD%s reopened as %" HEKf
+                            " only for input",
+                            ((fp == PerlIO_stdout()) ? "OUT" : "ERR"),
+                            HEKfARG(GvENAME_HEK(gv)));
         }
         else if ((IoTYPE(io) == IoTYPE_WRONLY) && fp == PerlIO_stdin()) {
-                warner(packWARN(WARN_IO),
-                       "Filehandle STDIN reopened as %" HEKf " only for output",
-                       HEKfARG(GvENAME_HEK(gv)));
+                Perl_warner(aTHX_ packWARN(WARN_IO),
+                    "Filehandle STDIN reopened as %" HEKf " only for output",
+                     HEKfARG(GvENAME_HEK(gv))
+                );
         }
     }
 
@@ -987,6 +1033,7 @@ S_openn_cleanup(pTHX_ GV *gv, IO *io, PerlIO *fp, char *mode, const char *oname,
             (void) PerlIO_close(fp);
             goto say_false;
         }
+#ifndef PERL_MICRO
         if (S_ISSOCK(statbuf.st_mode))
             IoTYPE(io) = IoTYPE_SOCKET;	/* in case a socket was passed in to us */
 #ifdef HAS_SOCKET
@@ -1003,6 +1050,7 @@ S_openn_cleanup(pTHX_ GV *gv, IO *io, PerlIO *fp, char *mode, const char *oname,
                                                 /* but some return 0 for streams too, sigh */
         }
 #endif /* HAS_SOCKET */
+#endif /* !PERL_MICRO */
     }
 
     /* Eeek - FIXME !!!
@@ -1044,6 +1092,9 @@ S_openn_cleanup(pTHX_ GV *gv, IO *io, PerlIO *fp, char *mode, const char *oname,
             }
 #endif
 
+#if !defined(WIN32)
+           /* PL_fdpid isn't used on Windows, so avoid this useless work.
+            * XXX Probably the same for a lot of other places. */
             {
                 Pid_t pid;
                 SV *sv;
@@ -1056,6 +1107,7 @@ S_openn_cleanup(pTHX_ GV *gv, IO *io, PerlIO *fp, char *mode, const char *oname,
                 SvUPGRADE(sv, SVt_IV);
                 SvIV_set(sv, pid);
             }
+#endif
 
             if (was_fdopen) {
                 /* need to close fp without closing underlying fd */
@@ -1112,8 +1164,7 @@ S_openn_cleanup(pTHX_ GV *gv, IO *io, PerlIO *fp, char *mode, const char *oname,
 */
 
 static bool
-S_openindirtemp(pTHX_ GV *gv, SV *orig_name, SV *temp_out_name)
-{
+S_openindirtemp(pTHX_ GV *gv, SV *orig_name, SV *temp_out_name) {
     int fd;
     PerlIO *fp;
     const char *p = SvPV_nolen(orig_name);
@@ -1205,25 +1256,22 @@ S_openindirtemp(pTHX_ GV *gv, SV *orig_name, SV *temp_out_name)
 #define NotSupported(e) ((e) == ENOSYS)
 #endif
 
-static void
-S_argvout_free(pTHX_ SV *io, MAGIC *mg)
-{
+static int
+S_argvout_free(pTHX_ SV *io, MAGIC *mg) {
     PERL_UNUSED_ARG(io);
 
     /* note this can be entered once the file has been
        successfully deleted too */
     assert(IoTYPE(io) != IoTYPE_PIPE);
 
-    /* MgAUXSV can be NULL if a thread is created with the handle open, in which
+    /* mg_obj can be NULL if a thread is created with the handle open, in which
      case we leave any clean up to the parent thread */
-    if (MgAUXSV(mg)) {
-        SV *auxsv = MgAUXSV(mg);
-
+    if (mg->mg_obj) {
 #ifdef ARGV_USE_ATFUNCTIONS
         SV **dir_psv;
         DIR *dir;
 
-        dir_psv = av_fetch((AV*)auxsv, ARGVMG_ORIG_DIRP, FALSE);
+        dir_psv = av_fetch((AV*)mg->mg_obj, ARGVMG_ORIG_DIRP, FALSE);
         assert(dir_psv && *dir_psv && SvIOK(*dir_psv));
         dir = INT2PTR(DIR *, SvIV(*dir_psv));
 #endif
@@ -1235,9 +1283,9 @@ S_argvout_free(pTHX_ SV *io, MAGIC *mg)
                 SV **pid_psv;
                 PerlIO *iop = IoIFP(io);
 
-                assert(SvTYPE(auxsv) == SVt_PVAV);
+                assert(SvTYPE(mg->mg_obj) == SVt_PVAV);
 
-                pid_psv = av_fetch((AV*)auxsv, ARGVMG_ORIG_PID, FALSE);
+                pid_psv = av_fetch((AV*)mg->mg_obj, ARGVMG_ORIG_PID, FALSE);
 
                 assert(pid_psv && *pid_psv);
 
@@ -1245,7 +1293,7 @@ S_argvout_free(pTHX_ SV *io, MAGIC *mg)
                     /* if we get here the file hasn't been closed explicitly by the
                        user and hadn't been closed implicitly by nextargv(), so
                        abandon the edit */
-                    SV **temp_psv = av_fetch((AV*)auxsv, ARGVMG_TEMP_NAME, FALSE);
+                    SV **temp_psv = av_fetch((AV*)mg->mg_obj, ARGVMG_TEMP_NAME, FALSE);
                     const char *temp_pv = SvPVX(*temp_psv);
 
                     assert(temp_psv && *temp_psv && SvPOK(*temp_psv));
@@ -1268,18 +1316,19 @@ S_argvout_free(pTHX_ SV *io, MAGIC *mg)
             closedir(dir);
 #endif
     }
+
+    return 0;
 }
 
-static void
-S_argvout_clone(pTHX_ SV *sv, MAGIC *mg, SV *osv, MAGIC *omg, CLONE_PARAMS *param)
-{
-    PERL_UNUSED_ARG(sv);
-    PERL_UNUSED_ARG(osv);
-    PERL_UNUSED_ARG(omg);
+static int
+S_argvout_dup(pTHX_ MAGIC *mg, CLONE_PARAMS *param) {
     PERL_UNUSED_ARG(param);
 
     /* ideally we could just remove the magic from the SV but we don't get the SV here */
-    MgAUXSV_set(mg, NULL);
+    SvREFCNT_dec(mg->mg_obj);
+    mg->mg_obj = NULL;
+
+    return 0;
 }
 
 /* Magic of this type has an AV containing the following:
@@ -1297,54 +1346,25 @@ If we have unlinkat(), renameat(), fchmodat(), dirfd() we also keep:
    6: the DIR * for the current directory when we open the file, stored as an IV
  */
 
-static const struct MagicFunctions magicfuncs_argvout = {
-    .ver   = 2,
-    .shape = MGv2s_BASE,
-
-    .free_mg  = &S_argvout_free,
-    .clone_mg = &S_argvout_clone,
-};
-
-static bool
-S_is_fork_open(const char *name)
-{
-    PERL_ARGS_ASSERT_IS_FORK_OPEN;
-
-    /* return true if name matches /^\A\s*(\|\s+-|\-\s+|)\s*\z/ */
-    while (isSPACE(*name))
-        name++;
-    if (*name == '|') {
-        ++name;
-        while (isSPACE(*name))
-            name++;
-        if (*name != '-')
-            return false;
-        ++name;
-    }
-    else if (*name == '-') {
-        ++name;
-        while (isSPACE(*name))
-            name++;
-        if (*name != '|')
-            return false;
-        ++name;
-    }
-    else
-        return false;
-
-    while (isSPACE(*name))
-        name++;
-
-    return *name == 0;
-}
+static const MGVTBL argvout_vtbl =
+    {
+        NULL, /* svt_get */
+        NULL, /* svt_set */
+        NULL, /* svt_len */
+        NULL, /* svt_clear */
+        S_argvout_free, /* svt_free */
+        NULL, /* svt_copy */
+        S_argvout_dup,  /* svt_dup */
+        NULL /* svt_local */
+    };
 
 PerlIO *
 Perl_nextargv(pTHX_ GV *gv, bool nomagicopen)
 {
-    PERL_ARGS_ASSERT_NEXTARGV;
-
     IO * const io = GvIOp(gv);
     SV *const old_out_name = PL_inplace ? newSVsv(GvSV(gv)) : NULL;
+
+    PERL_ARGS_ASSERT_NEXTARGV;
 
     if (old_out_name)
         SAVEFREESV(old_out_name);
@@ -1355,8 +1375,8 @@ Perl_nextargv(pTHX_ GV *gv, bool nomagicopen)
         IoFLAGS(io) &= ~IOf_START;
         if (PL_inplace) {
             assert(PL_defoutgv);
-            av_create_and_push(&PL_argvout_stack,
-                               SvREFCNT_inc_simple_NN(PL_defoutgv));
+            Perl_av_create_and_push(aTHX_ &PL_argvout_stack,
+                                    SvREFCNT_inc_simple_NN(PL_defoutgv));
         }
     }
 
@@ -1380,22 +1400,11 @@ Perl_nextargv(pTHX_ GV *gv, bool nomagicopen)
         SvSETMAGIC(GvSV(gv));
         PL_oldname = SvPVx(GvSV(gv), oldlen);
         if (LIKELY(!PL_inplace)) {
-            if (nomagicopen) {
-                if (do_open6(gv, "<", 1, NULL, &GvSV(gv), 1)) {
-                    return IoIFP(GvIOp(gv));
-                }
-            }
-            else {
-                if (is_fork_open(PL_oldname)) {
-                    ck_warner_d(packWARN(WARN_INPLACE),
-                                "Forked open '%s' not meaningful in <>",
-                                PL_oldname);
-                    continue;
-                }
-
-                if ( do_open6(gv, PL_oldname, oldlen, NULL, NULL, 0) ) {
-                    return IoIFP(GvIOp(gv));
-                }
+            if (nomagicopen
+                    ? do_open6(gv, "<", 1, NULL, &GvSV(gv), 1)
+                    : do_open6(gv, PL_oldname, oldlen, NULL, NULL, 0)
+               ) {
+                return IoIFP(GvIOp(gv));
             }
         }
         else {
@@ -1416,6 +1425,7 @@ Perl_nextargv(pTHX_ GV *gv, bool nomagicopen)
                 Gid_t filegid;
                 AV *magic_av = NULL;
                 SV *temp_name_sv = NULL;
+                MAGIC *mg;
 
                 TAINT_PROPER("inplace open");
                 if (oldlen == 1 && *PL_oldname == '-') {
@@ -1429,15 +1439,11 @@ Perl_nextargv(pTHX_ GV *gv, bool nomagicopen)
 #endif
                 PL_filemode = statbuf.st_mode;
                 fileuid = statbuf.st_uid;
-#ifdef __MVS__
-                int txtflag = statbuf.st_tag.ft_txtflag;
-                int ccsid = statbuf.st_tag.ft_ccsid;
-#endif
                 filegid = statbuf.st_gid;
                 if (!S_ISREG(PL_filemode)) {
-                    ck_warner_d(packWARN(WARN_INPLACE),
-                                "Can't do inplace edit: %s is not a regular file",
-                                PL_oldname );
+                    Perl_ck_warner_d(aTHX_ packWARN(WARN_INPLACE),
+                                     "Can't do inplace edit: %s is not a regular file",
+                                     PL_oldname );
                     do_close(gv,FALSE);
                     continue;
                 }
@@ -1464,10 +1470,10 @@ Perl_nextargv(pTHX_ GV *gv, bool nomagicopen)
                          && statbuf.st_ino == fileino)
                       )
                     {
-                        ck_warner_d(packWARN(WARN_INPLACE),
-                                    "Can't do inplace edit: %"
-                                    SVf " would not be unique",
-                                    SVfARG(sv));
+                        Perl_ck_warner_d(aTHX_ packWARN(WARN_INPLACE),
+                                         "Can't do inplace edit: %"
+                                         SVf " would not be unique",
+                                         SVfARG(sv));
                         goto cleanup_argv;
                     }
 #endif
@@ -1480,8 +1486,8 @@ Perl_nextargv(pTHX_ GV *gv, bool nomagicopen)
                 if (!S_openindirtemp(aTHX_ PL_argvoutgv, GvSV(gv), temp_name_sv)) {
                     SvREFCNT_dec(temp_name_sv);
                     /* diag_listed_as: Can't do inplace edit on %s: %s */
-                    ck_warner_d(packWARN(WARN_INPLACE), "Can't do inplace edit on %s: Cannot make temp name: %s",
-                                PL_oldname, Strerror(errno) );
+                    Perl_ck_warner_d(aTHX_ packWARN(WARN_INPLACE), "Can't do inplace edit on %s: Cannot make temp name: %s",
+                                     PL_oldname, Strerror(errno) );
 #ifndef FLEXFILENAMES
                 cleanup_argv:
 #endif
@@ -1504,13 +1510,12 @@ Perl_nextargv(pTHX_ GV *gv, bool nomagicopen)
 #endif
                 setdefout(PL_argvoutgv);
                 sv_setsv(GvSVn(PL_argvoutgv), temp_name_sv);
-                sv_magicv2_add((SV *)GvIOp(PL_argvoutgv), &magicfuncs_argvout, 0, (SV *)magic_av);
+                mg = sv_magicext((SV*)GvIOp(PL_argvoutgv), (SV*)magic_av, PERL_MAGIC_uvar, &argvout_vtbl, NULL, 0);
+                mg->mg_flags |= MGf_DUP;
+                SvREFCNT_dec(magic_av);
                 PL_lastfd = PerlIO_fileno(IoIFP(GvIOp(PL_argvoutgv)));
                 if (PL_lastfd >= 0) {
                     (void)PerlLIO_fstat(PL_lastfd,&statbuf);
-#ifdef __MVS__
-                    __setfdccsid(PL_lastfd, (txtflag << 16) | ccsid);
-#endif
 #ifdef HAS_FCHMOD
                     (void)fchmod(PL_lastfd,PL_filemode);
 #else
@@ -1534,13 +1539,13 @@ Perl_nextargv(pTHX_ GV *gv, bool nomagicopen)
             Stat_t statbuf;
             if (PerlLIO_stat(PL_oldname, &statbuf) >= 0
                 && !S_ISREG(statbuf.st_mode)) {
-                warner(packWARN(WARN_INPLACE),
-                       "Can't do inplace edit: %s is not a regular file",
-                       PL_oldname);
+                Perl_warner(aTHX_ packWARN(WARN_INPLACE),
+                            "Can't do inplace edit: %s is not a regular file",
+                            PL_oldname);
             }
             else {
-                warner(packWARN(WARN_INPLACE), "Can't open %s: %s",
-                       PL_oldname, Strerror(eno));
+                Perl_warner(aTHX_ packWARN(WARN_INPLACE), "Can't open %s: %s",
+                            PL_oldname, Strerror(eno));
             }
         }
     }
@@ -1567,8 +1572,7 @@ Perl_nextargv(pTHX_ GV *gv, bool nomagicopen)
  * equivalent rename() succeeds
  */
 static int
-S_my_renameat(int olddfd, const char *oldpath, int newdfd, const char *newpath)
-{
+S_my_renameat(int olddfd, const char *oldpath, int newdfd, const char *newpath) {
     /* this is intended only for use in Perl_do_close() */
     assert(olddfd == newdfd);
     assert(PERL_FILE_IS_ABSOLUTE(oldpath) == PERL_FILE_IS_ABSOLUTE(newpath));
@@ -1586,8 +1590,7 @@ S_my_renameat(int olddfd, const char *oldpath, int newdfd, const char *newpath)
 #endif
 
 static bool
-S_dir_unchanged(pTHX_ const char *orig_pv, MAGIC *mg)
-{
+S_dir_unchanged(pTHX_ const char *orig_pv, MAGIC *mg) {
     Stat_t statbuf;
 
 #ifdef ARGV_USE_STAT_INO
@@ -1605,7 +1608,7 @@ S_dir_unchanged(pTHX_ const char *orig_pv, MAGIC *mg)
         && PerlLIO_stat(".", &statbuf) >= 0
         && ( statbuf.st_dev != orig_cwd_stat->st_dev
                      || statbuf.st_ino != orig_cwd_stat->st_ino)) {
-        croak("Cannot complete in-place edit of %s: %s",
+        Perl_croak(aTHX_ "Cannot complete in-place edit of %s: %s",
                    orig_pv, "Current directory has changed");
     }
 #else
@@ -1616,7 +1619,7 @@ S_dir_unchanged(pTHX_ const char *orig_pv, MAGIC *mg)
     */
     if (!PERL_FILE_IS_ABSOLUTE(orig_pv)
         && PerlLIO_stat(SvPVX(*temp_psv), &statbuf) < 0) {
-        croak("Cannot complete in-place edit of %s: %s",
+        Perl_croak(aTHX_ "Cannot complete in-place edit of %s: %s",
                    orig_pv,
                    "Work file is missing - did you change directory?");
     }
@@ -1628,14 +1631,12 @@ S_dir_unchanged(pTHX_ const char *orig_pv, MAGIC *mg)
 #define dir_unchanged(orig_psv, mg) \
     S_dir_unchanged(aTHX_ (orig_psv), (mg))
 
-static bool
-S_argvout_final(pTHX_ MAGIC *mg, IO *io, bool is_explict)
-{
-    PERL_ARGS_ASSERT_ARGVOUT_FINAL;
-
+STATIC bool
+S_argvout_final(pTHX_ MAGIC *mg, IO *io, bool is_explict) {
     bool retval;
 
     /* ensure args are checked before we start using them */
+    PERL_ARGS_ASSERT_ARGVOUT_FINAL;
 
     {
         /* handle to an in-place edit work file */
@@ -1732,7 +1733,7 @@ S_argvout_final(pTHX_ MAGIC *mg, IO *io, bool is_explict)
 #  else
                             UNLINK(SvPVX(*temp_psv));
 #  endif
-                            croak("Can't rename %s to %s: %s, skipping file",
+                            Perl_croak(aTHX_ "Can't rename %s to %s: %s, skipping file",
                                        SvPVX(*orig_psv), SvPVX(*back_psv), Strerror(errno));
                         }
                         /* should we warn here? */
@@ -1742,7 +1743,7 @@ S_argvout_final(pTHX_ MAGIC *mg, IO *io, bool is_explict)
                     (void)UNLINK(SvPVX(*back_psv));
                     if (link(orig_pv, SvPVX(*back_psv))) {
                         if (!is_explict) {
-                            croak("Can't rename %s to %s: %s, skipping file",
+                            Perl_croak(aTHX_ "Can't rename %s to %s: %s, skipping file",
                                        SvPVX(*orig_psv), SvPVX(*back_psv), Strerror(errno));
                         }
                         goto abort_inplace;
@@ -1779,7 +1780,7 @@ S_argvout_final(pTHX_ MAGIC *mg, IO *io, bool is_explict)
                     UNLINK(SvPVX(*temp_psv));
 #endif
                     /* diag_listed_as: Cannot complete in-place edit of %s: %s */
-                    croak("Cannot complete in-place edit of %s: failed to rename work file '%s' to '%s': %s",
+                    Perl_croak(aTHX_ "Cannot complete in-place edit of %s: failed to rename work file '%s' to '%s': %s",
                                orig_pv, SvPVX(*temp_psv), orig_pv, Strerror(errno));
                 }
             abort_inplace:
@@ -1800,7 +1801,7 @@ S_argvout_final(pTHX_ MAGIC *mg, IO *io, bool is_explict)
             UNLINK(SvPVX_const(*temp_psv));
 #endif
             if (!is_explict) {
-                croak("Failed to close in-place work file %s: %s",
+                Perl_croak(aTHX_ "Failed to close in-place work file %s: %s",
                            SvPVX(*temp_psv), Strerror(errno));
             }
         }
@@ -1830,8 +1831,6 @@ indicate the cause.
 bool
 Perl_do_close(pTHX_ GV *gv, bool is_explict)
 {
-    PERL_ARGS_ASSERT_DO_CLOSE;
-
     bool retval;
     IO *io;
     MAGIC *mg;
@@ -1851,10 +1850,10 @@ Perl_do_close(pTHX_ GV *gv, bool is_explict)
         }
         return FALSE;
     }
-    if ((mg = sv_magicv2_find_by_funcs((SV*)io, &magicfuncs_argvout))
-        && MgAUXSV(mg)) {
+    if ((mg = mg_findext((SV*)io, PERL_MAGIC_uvar, &argvout_vtbl))
+        && mg->mg_obj) {
         retval = argvout_final(mg, io, is_explict);
-        sv_magicv2_remove((SV*)io, mg);
+        mg_freeext((SV*)io, PERL_MAGIC_uvar, &argvout_vtbl);
     }
     else {
         retval = io_close(io, NULL, is_explict, FALSE);
@@ -1871,9 +1870,9 @@ Perl_do_close(pTHX_ GV *gv, bool is_explict)
 bool
 Perl_io_close(pTHX_ IO *io, GV *gv, bool is_explict, bool warn_on_fail)
 {
-    PERL_ARGS_ASSERT_IO_CLOSE;
-
     bool retval = FALSE;
+
+    PERL_ARGS_ASSERT_IO_CLOSE;
 
     if (IoIFP(io)) {
         if (IoTYPE(io) == IoTYPE_PIPE) {
@@ -1921,16 +1920,16 @@ Perl_io_close(pTHX_ IO *io, GV *gv, bool is_explict, bool warn_on_fail)
 
         if (warn_on_fail && !retval) {
             if (gv)
-                ck_warner_d(packWARN(WARN_IO),
-                            "Warning: unable to close filehandle %"
-                            HEKf " properly: %" SVf,
-                            HEKfARG(GvNAME_HEK(gv)),
-                            SVfARG(get_sv("!",GV_ADD)));
+                Perl_ck_warner_d(aTHX_ packWARN(WARN_IO),
+                                "Warning: unable to close filehandle %"
+                                 HEKf " properly: %" SVf,
+                                 HEKfARG(GvNAME_HEK(gv)),
+                                 SVfARG(get_sv("!",GV_ADD)));
             else
-                ck_warner_d(packWARN(WARN_IO),
-                            "Warning: unable to close filehandle "
-                            "properly: %" SVf,
-                            SVfARG(get_sv("!",GV_ADD)));
+                Perl_ck_warner_d(aTHX_ packWARN(WARN_IO),
+                                "Warning: unable to close filehandle "
+                                "properly: %" SVf,
+                                 SVfARG(get_sv("!",GV_ADD)));
         }
     }
     else if (is_explict) {
@@ -1943,9 +1942,9 @@ Perl_io_close(pTHX_ IO *io, GV *gv, bool is_explict, bool warn_on_fail)
 bool
 Perl_do_eof(pTHX_ GV *gv)
 {
-    PERL_ARGS_ASSERT_DO_EOF;
-
     IO * const io = GvIO(gv);
+
+    PERL_ARGS_ASSERT_DO_EOF;
 
     if (!io)
         return TRUE;
@@ -1987,10 +1986,10 @@ Perl_do_eof(pTHX_ GV *gv)
 Off_t
 Perl_do_tell(pTHX_ GV *gv)
 {
-    PERL_ARGS_ASSERT_DO_TELL;
-
     IO *const io = GvIO(gv);
     PerlIO *fp;
+
+    PERL_ARGS_ASSERT_DO_TELL;
 
     if (io && (fp = IoIFP(io))) {
         return PerlIO_tell(fp);
@@ -2003,8 +2002,6 @@ Perl_do_tell(pTHX_ GV *gv)
 bool
 Perl_do_seek(pTHX_ GV *gv, Off_t pos, int whence)
 {
-    PERL_ARGS_ASSERT_DO_SEEK;
-
     IO *const io = GvIO(gv);
     PerlIO *fp;
 
@@ -2019,10 +2016,10 @@ Perl_do_seek(pTHX_ GV *gv, Off_t pos, int whence)
 Off_t
 Perl_do_sysseek(pTHX_ GV *gv, Off_t pos, int whence)
 {
-    PERL_ARGS_ASSERT_DO_SYSSEEK;
-
     IO *const io = GvIO(gv);
     PerlIO *fp;
+
+    PERL_ARGS_ASSERT_DO_SYSSEEK;
 
     if (io && (fp = IoIFP(io))) {
         int fd = PerlIO_fileno(fp);
@@ -2041,9 +2038,8 @@ Perl_do_sysseek(pTHX_ GV *gv, Off_t pos, int whence)
 int
 Perl_mode_from_discipline(pTHX_ const char *s, STRLEN len)
 {
-    PERL_ARGS_ASSERT_MODE_FROM_DISCIPLINE;
-
     int mode = O_BINARY;
+    PERL_UNUSED_CONTEXT;
     if (s) {
         while (*s) {
             if (*s == ':') {
@@ -2083,7 +2079,7 @@ Perl_mode_from_discipline(pTHX_ const char *s, STRLEN len)
                 if (!end)
                     end = s+len;
 #ifndef PERLIO_LAYERS
-                croak("IO layers (like '%.*s') unavailable", end-s, s);
+                Perl_croak(aTHX_ "IO layers (like '%.*s') unavailable", end-s, s);
 #else
                 len -= end-s;
                 s = end;
@@ -2106,8 +2102,6 @@ The C library L<chsize(3)> if available, or a Perl implementation of it.
 I32
 my_chsize(int fd, Off_t length)
 {
-    PERL_ARGS_ASSERT_MY_CHSIZE;
-
 #  ifdef F_FREESP
         /* code courtesy of William Kucharski */
 #  define HAS_CHSIZE
@@ -2167,53 +2161,49 @@ Perl_do_print(pTHX_ SV *sv, PerlIO *fp)
         return TRUE;
     if (SvTYPE(sv) == SVt_IV && SvIOK(sv)) {
         assert(!SvGMAGICAL(sv));
-
-        /* Adapted from Perl_sv_2pv_flags */
-        const U32 isUIOK = SvIsUV(sv);
-        /* The purpose of this union is to ensure that arr is aligned on
-           a 2 byte boundary, because that is what uiv_2buf() requires */
-        union {
-            char arr[TYPE_CHARS(UV)];
-            U16 dummy;
-        } buf;
-        char *ebuf, *ptr;
-        STRLEN len;
-        UV tempuv = SvUVX(sv);
-        ptr = uiv_2buf(buf.arr, SvIVX(sv), tempuv, isUIOK, &ebuf);
-        len = ebuf - ptr;
-
-        bool happy = !(len && (PerlIO_write(fp,ptr,len) == 0));
-        return happy && !PerlIO_error(fp);
+        if (SvIsUV(sv))
+            PerlIO_printf(fp, "%" UVuf, (UV)SvUVX(sv));
+        else
+            PerlIO_printf(fp, "%" IVdf, (IV)SvIVX(sv));
+        return !PerlIO_error(fp);
     }
     else {
         STRLEN len;
         /* Do this first to trigger any overloading.  */
-        const U8 *tmps = (const U8 *) SvPV_const(sv, len);
-
-        /* If 'tmps' doesn't need converting, this will remain NULL and
-         * Safefree(free_me) will do nothing;  Otherwise it points to the newly
-         * allocated memory that tmps will also be changed to point to, so
-         * Safefree(free_me) will free it.  This saves having to have extra
-         * logic. */
-        void *free_me = NULL;
+        const char *tmps = SvPV_const(sv, len);
+        U8 *tmpbuf = NULL;
+        bool happy = TRUE;
 
         if (PerlIO_isutf8(fp)) { /* If the stream is utf8 ... */
             if (!SvUTF8(sv)) {	/* Convert to utf8 if necessary */
-                /* This doesn't modify the original scalar.  */
-                tmps = bytes_to_utf8_free_me(tmps, &len, &free_me);
+                /* We don't modify the original scalar.  */
+                tmpbuf = bytes_to_utf8((const U8*) tmps, &len);
+                tmps = (char *) tmpbuf;
             }
             else if (ckWARN4_d(WARN_UTF8, WARN_SURROGATE, WARN_NON_UNICODE, WARN_NONCHAR)) {
-                (void) check_utf8_print(tmps, len);
+                (void) check_utf8_print((const U8*) tmps, len);
             }
         } /* else stream isn't utf8 */
         else if (DO_UTF8(sv)) { /* But if is utf8 internally, attempt to
                                    convert to bytes */
-            if (! utf8_to_bytes_new_pv(&tmps, &len, &free_me)) {
-                /* Non-utf8 output stream, but string only representable in
-                   utf8 */
-                ck_warner_d(packWARN(WARN_UTF8),
-                            "Wide character in %s",
-                            PL_op ? OP_DESC(PL_op) : "print");
+            STRLEN tmplen = len;
+            bool utf8 = TRUE;
+            U8 * const result = bytes_from_utf8((const U8*) tmps, &tmplen, &utf8);
+            if (!utf8) {
+
+                /* Here, succeeded in downgrading from utf8.  Set up to below
+                 * output the converted value */
+                tmpbuf = result;
+                tmps = (char *) tmpbuf;
+                len = tmplen;
+            }
+            else {  /* Non-utf8 output stream, but string only representable in
+                       utf8 */
+                assert((char *)result == tmps);
+                Perl_ck_warner_d(aTHX_ packWARN(WARN_UTF8),
+                                 "Wide character in %s",
+                                   PL_op ? OP_DESC(PL_op) : "print"
+                                );
                     /* Could also check that isn't one of the things to avoid
                      * in utf8 by using check_utf8_print(), but not doing so,
                      * since the stream isn't a UTF8 stream */
@@ -2225,17 +2215,17 @@ Perl_do_print(pTHX_ SV *sv, PerlIO *fp)
          * but only until the system hard limit/the filesystem limit,
          * at which we would get EPERM.  Note that when using buffered
          * io the write failure can be delayed until the flush/close. --jhi */
-        bool happy = !(len && (PerlIO_write(fp,tmps,len) == 0));
-        Safefree(free_me);
-        return happy && !PerlIO_error(fp);
+        if (len && (PerlIO_write(fp,tmps,len) == 0))
+            happy = FALSE;
+        Safefree(tmpbuf);
+        return happy ? !PerlIO_error(fp) : FALSE;
     }
 }
 
 I32
 Perl_my_stat_flags(pTHX_ const U32 flags)
 {
-    PERL_ARGS_ASSERT_MY_STAT_FLAGS;
-
+    dSP;
     IO *io;
     GV* gv;
 
@@ -2275,7 +2265,7 @@ Perl_my_stat_flags(pTHX_ const U32 flags)
              == OPpFT_STACKED)
         return PL_laststatval;
     else {
-        SV* const sv = *PL_stack_sp;
+        SV* const sv = TOPs;
         const char *s, *d;
         STRLEN len;
         if ((gv = MAYBE_DEREF_GV_flags(sv,flags))) {
@@ -2300,7 +2290,7 @@ Perl_my_stat_flags(pTHX_ const U32 flags)
         }
         if (PL_laststatval < 0 && ckWARN(WARN_NEWLINE) && should_warn_nl(s)) {
             GCC_DIAG_IGNORE_STMT(-Wformat-nonliteral); /* PL_warn_nl is constant */
-            warner(packWARN(WARN_NEWLINE), PL_warn_nl, "stat");
+            Perl_warner(aTHX_ packWARN(WARN_NEWLINE), PL_warn_nl, "stat");
             GCC_DIAG_RESTORE_STMT;
         }
         return PL_laststatval;
@@ -2311,33 +2301,34 @@ Perl_my_stat_flags(pTHX_ const U32 flags)
 I32
 Perl_my_lstat_flags(pTHX_ const U32 flags)
 {
-    PERL_ARGS_ASSERT_MY_LSTAT_FLAGS;
-
     static const char* const no_prev_lstat = "The stat preceding -l _ wasn't an lstat";
+    dSP;
     const char *file;
     STRLEN len;
-    SV* const sv = *PL_stack_sp;
+    SV* const sv = TOPs;
     bool isio = FALSE;
     if (PL_op->op_flags & OPf_REF) {
         if (cGVOP_gv == PL_defgv) {
             if (PL_laststype != OP_LSTAT)
-                croak("%s", no_prev_lstat);
+                Perl_croak(aTHX_ "%s", no_prev_lstat);
             if (PL_laststatval < 0)
                 SETERRNO(EBADF,RMS_IFI);
             return PL_laststatval;
         }
         PL_laststatval = -1;
-        /* diag_listed_as: Use of -l on filehandle%s */
-        ck_warner(packWARN(WARN_IO),
-                  "Use of -l on filehandle %" HEKf,
-                  HEKfARG(GvENAME_HEK(cGVOP_gv)));
+        if (ckWARN(WARN_IO)) {
+            /* diag_listed_as: Use of -l on filehandle%s */
+            Perl_warner(aTHX_ packWARN(WARN_IO),
+                              "Use of -l on filehandle %" HEKf,
+                              HEKfARG(GvENAME_HEK(cGVOP_gv)));
+        }
         SETERRNO(EBADF,RMS_IFI);
         return -1;
     }
     if ((PL_op->op_private & (OPpFT_STACKED|OPpFT_AFTER_t))
              == OPpFT_STACKED) {
       if (PL_laststype != OP_LSTAT)
-        croak("%s", no_prev_lstat);
+        Perl_croak(aTHX_ "%s", no_prev_lstat);
       return PL_laststatval;
     }
 
@@ -2351,14 +2342,14 @@ Perl_my_lstat_flags(pTHX_ const U32 flags)
       && ckWARN(WARN_IO)) {
         if (isio)
             /* diag_listed_as: Use of -l on filehandle%s */
-            warner(packWARN(WARN_IO),
-                   "Use of -l on filehandle");
+            Perl_warner(aTHX_ packWARN(WARN_IO),
+                             "Use of -l on filehandle");
         else
             /* diag_listed_as: Use of -l on filehandle%s */
-            warner(packWARN(WARN_IO),
-                   "Use of -l on filehandle %" HEKf,
-                   HEKfARG(GvENAME_HEK((const GV *)
-                                       (SvROK(sv) ? SvRV(sv) : sv))));
+            Perl_warner(aTHX_ packWARN(WARN_IO),
+                             "Use of -l on filehandle %" HEKf,
+                              HEKfARG(GvENAME_HEK((const GV *)
+                                          (SvROK(sv) ? SvRV(sv) : sv))));
     }
     file = SvPV_flags_const(sv, len, flags);
     sv_setpv(PL_statname,file);
@@ -2370,7 +2361,7 @@ Perl_my_lstat_flags(pTHX_ const U32 flags)
     }
     if (PL_laststatval < 0 && ckWARN(WARN_NEWLINE) && should_warn_nl(file)) {
         GCC_DIAG_IGNORE_STMT(-Wformat-nonliteral); /* PL_warn_nl is constant */
-        warner(packWARN(WARN_NEWLINE), PL_warn_nl, "lstat");
+        Perl_warner(aTHX_ packWARN(WARN_NEWLINE), PL_warn_nl, "lstat");
         GCC_DIAG_RESTORE_STMT;
     }
     return PL_laststatval;
@@ -2379,12 +2370,12 @@ Perl_my_lstat_flags(pTHX_ const U32 flags)
 static void
 S_exec_failed(pTHX_ const char *cmd, int fd, int do_report)
 {
+    const int e = errno;
     PERL_ARGS_ASSERT_EXEC_FAILED;
 
-    const int e = errno;
-
-    ck_warner(packWARN(WARN_EXEC), "Can't exec \"%s\": %s",
-              cmd, Strerror(e));
+    if (ckWARN(WARN_EXEC))
+        Perl_warner(aTHX_ packWARN(WARN_EXEC), "Can't exec \"%s\": %s",
+                    cmd, Strerror(e));
     if (do_report) {
         /* XXX silently ignore failures */
         PERL_UNUSED_RESULT(PerlLIO_write(fd, (void*)&e, sizeof(int)));
@@ -2397,8 +2388,8 @@ Perl_do_aexec5(pTHX_ SV *really, SV **mark, SV **sp,
                int fd, int do_report)
 {
     PERL_ARGS_ASSERT_DO_AEXEC5;
-#if defined(__LIBCATAMOUNT__)
-    croak("exec? I'm not *that* kind of operating system");
+#if defined(__LIBCATAMOUNT__) || PERL_IOS
+    Perl_croak(aTHX_ "exec? I'm not *that* kind of operating system");
 #else
     assert(sp >= mark);
     ENTER;
@@ -2446,14 +2437,18 @@ Perl_do_aexec5(pTHX_ SV *really, SV **mark, SV **sp,
 bool
 Perl_do_exec3(pTHX_ const char *incmd, int fd, int do_report)
 {
-    PERL_ARGS_ASSERT_DO_EXEC3;
-
     const char **argv, **a;
     char *s;
     char *buf;
     char *cmd;
+#if defined(PERL_APPLEWATCH) || defined(PERL_APPLETV)
+    PERL_ARGS_ASSERT_DO_EXEC3;
+    Perl_croak(aTHX_ "exec? I'm not *that* kind of operating system");
+#else
     /* Make a copy so we can change it */
     const Size_t cmdlen = strlen(incmd) + 1;
+
+    PERL_ARGS_ASSERT_DO_EXEC3;
 
     ENTER;
     Newx(buf, cmdlen, char);
@@ -2537,11 +2532,6 @@ Perl_do_exec3(pTHX_ const char *incmd, int fd, int do_report)
             }
           doshell:
             PERL_FPU_PRE_EXEC
-#if defined(OEMVS)
-  #if (__CHARSET_LIB == 1)
-            unsetenv("_TAG_REDIR_ERR");
-  #endif
-#endif
             PerlProc_execl(PL_sh_path, "sh", "-c", cmd, (char *)NULL);
             PERL_FPU_POST_EXEC
             S_exec_failed(aTHX_ PL_sh_path, fd, do_report);
@@ -2576,22 +2566,23 @@ Perl_do_exec3(pTHX_ const char *incmd, int fd, int do_report)
 leave:
     LEAVE;
     return FALSE;
+#endif
 }
 
 #endif /* OS2 || WIN32 */
 
-SSize_t
+I32
 Perl_apply(pTHX_ I32 type, SV **mark, SV **sp)
 {
-    PERL_ARGS_ASSERT_APPLY;
-
     I32 val;
-    SSize_t tot = 0;
+    I32 tot = 0;
     const char *const what = PL_op_name[type];
     const char *s;
     STRLEN len;
     SV ** const oldmark = mark;
     bool killgp = FALSE;
+
+    PERL_ARGS_ASSERT_APPLY;
 
     PERL_UNUSED_VAR(what); /* may not be used depending on compile options */
 
@@ -2600,11 +2591,11 @@ Perl_apply(pTHX_ I32 type, SV **mark, SV **sp)
        platforms where kill was not defined.  */
 #ifndef HAS_KILL
     if (type == OP_KILL)
-        die(PL_no_func, what);
+        Perl_die(aTHX_ PL_no_func, what);
 #endif
 #ifndef HAS_CHOWN
     if (type == OP_CHOWN)
-        die(PL_no_func, what);
+        Perl_die(aTHX_ PL_no_func, what);
 #endif
 
 
@@ -2643,7 +2634,7 @@ Perl_apply(pTHX_ I32 type, SV **mark, SV **sp)
                         } else if (fchmod(fd, val))
                             tot--;
 #else
-                        die(PL_no_func, "fchmod");
+                        Perl_die(aTHX_ PL_no_func, "fchmod");
 #endif
                     }
                     else {
@@ -2684,7 +2675,7 @@ Perl_apply(pTHX_ I32 type, SV **mark, SV **sp)
                         } else if (fchown(fd, val, val2))
                             tot--;
 #else
-                        die(PL_no_func, "fchown");
+                        Perl_die(aTHX_ PL_no_func, "fchown");
 #endif
                     }
                     else {
@@ -2728,7 +2719,7 @@ nothing in the core.
                 len -= 3;
             }
            if ((val = whichsig_pvn(s, len)) < 0)
-               croak("Unrecognized signal name \"%" SVf "\"",
+               Perl_croak(aTHX_ "Unrecognized signal name \"%" SVf "\"",
                                 SVfARG(*mark));
         }
         else
@@ -2745,19 +2736,33 @@ nothing in the core.
 
         while (++mark <= sp) {
             Pid_t proc;
+            int kill_result;
             SvGETMAGIC(*mark);
             if (!(SvNIOK(*mark) || looks_like_number(*mark)))
-                croak("Can't kill a non-numeric process ID");
+                Perl_croak(aTHX_ "Can't kill a non-numeric process ID");
             proc = SvIV_nomg(*mark);
             APPLY_TAINT_PROPER();
 #ifdef HAS_KILLPG
             /* use killpg in preference, as the killpg() wrapper for Win32
              * understands process groups, but the kill() wrapper doesn't */
-            if (killgp ? PerlProc_killpg(proc, val)
-                       : PerlProc_kill(proc, val))
-#else
-            if (PerlProc_kill(killgp ? -proc: proc, val))
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+            if (!killgp && proc < 0) {
+                kill_result = Perl_ios_interpreter_kill(aTHX_ proc, val);
+            }
+            else
 #endif
+                kill_result = killgp ? PerlProc_killpg(proc, val)
+                                     : PerlProc_kill(proc, val);
+#else
+# if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+            if (!killgp && proc < 0) {
+                kill_result = Perl_ios_interpreter_kill(aTHX_ proc, val);
+            }
+            else
+# endif
+                kill_result = PerlProc_kill(killgp ? -proc: proc, val);
+#endif
+            if (kill_result)
                 tot--;
         }
         PERL_ASYNC_CHECK();
@@ -2808,7 +2813,7 @@ nothing in the core.
                         {
                                 /* Under AmigaOS4 unlink only 'fails' if the filename is invalid */
                                 /* It may not remove the file if it's Locked, so check if it's still */
-                                /* around */
+                                /* arround */
                                 if((access(s,F_OK) != -1))
                                 {
                                         tot--;
@@ -2849,9 +2854,9 @@ nothing in the core.
            else {
                 Zero(&utbuf, sizeof utbuf, char);
 #ifdef HAS_FUTIMES
-                utbuf[0].tv_sec = (time_t)SvIV(accessed);  /* time accessed */
+                utbuf[0].tv_sec = (long)SvIV(accessed);  /* time accessed */
                 utbuf[0].tv_usec = 0;
-                utbuf[1].tv_sec = (time_t)SvIV(modified);  /* time modified */
+                utbuf[1].tv_sec = (long)SvIV(modified);  /* time modified */
                 utbuf[1].tv_usec = 0;
 #elif defined(BIG_TIME)
                 utbuf.actime = (Time_t)SvNV(accessed);  /* time accessed */
@@ -2876,7 +2881,7 @@ nothing in the core.
                         } else if (futimes(fd, (struct timeval *) utbufp))
                             tot--;
 #else
-                        die(PL_no_func, "futimes");
+                        Perl_die(aTHX_ PL_no_func, "futimes");
 #endif
                     }
                     else {
@@ -2920,6 +2925,7 @@ Perl_cando(pTHX_ Mode_t mode, bool effective, const Stat_t *statbufp)
  */
 {
     PERL_ARGS_ASSERT_CANDO;
+    PERL_UNUSED_CONTEXT;
 
 #ifdef DOSISH
     /* [Comments and code from Len Reed]
@@ -2943,7 +2949,6 @@ Perl_cando(pTHX_ Mode_t mode, bool effective, const Stat_t *statbufp)
      /* Atari stat() does pretty much the same thing. we set x_bit_set_in_stat
       * too so it will actually look into the files for magic numbers
       */
-    PERL_UNUSED_ARG(effective);
     return cBOOL(mode & statbufp->st_mode);
 
 #else /* ! DOSISH */
@@ -2975,18 +2980,16 @@ Perl_cando(pTHX_ Mode_t mode, bool effective, const Stat_t *statbufp)
 }
 #endif /* ! VMS */
 
-#ifndef DOSISH
 static bool
 S_ingroup(pTHX_ Gid_t testgid, bool effective)
 {
-    PERL_ARGS_ASSERT_INGROUP;
-
-# ifndef PERL_IMPLICIT_SYS
+#ifndef PERL_IMPLICIT_SYS
     /* PERL_IMPLICIT_SYS like Win32: getegid() etc. require the context. */
-# endif
+    PERL_UNUSED_CONTEXT;
+#endif
     if (testgid == (effective ? PerlProc_getegid() : PerlProc_getgid()))
         return TRUE;
-# ifdef HAS_GETGROUPS
+#ifdef HAS_GETGROUPS
     {
         Groups_t *gary = NULL;
         I32 anum;
@@ -3006,23 +3009,21 @@ S_ingroup(pTHX_ Gid_t testgid, bool effective)
         }
         return rc;
     }
-# else
+#else
     return FALSE;
-# endif
+#endif
 }
-#endif /* ! DOSISH */
 
 #if defined(HAS_MSG) || defined(HAS_SEM) || defined(HAS_SHM)
 
 I32
 Perl_do_ipcget(pTHX_ I32 optype, SV **mark, SV **sp)
 {
-    PERL_ARGS_ASSERT_DO_IPCGET;
-
     const key_t key = (key_t)SvNVx(*++mark);
     SV *nsv = optype == OP_MSGGET ? NULL : *++mark;
     const I32 flags = SvIVx(*++mark);
 
+    PERL_ARGS_ASSERT_DO_IPCGET;
     PERL_UNUSED_ARG(sp);
 
     SETERRNO(0,0);
@@ -3043,7 +3044,7 @@ Perl_do_ipcget(pTHX_ I32 optype, SV **mark, SV **sp)
 #if !defined(HAS_MSG) || !defined(HAS_SEM) || !defined(HAS_SHM)
     default:
         /* diag_listed_as: msg%s not implemented */
-        croak("%s not implemented", PL_op_desc[optype]);
+        Perl_croak(aTHX_ "%s not implemented", PL_op_desc[optype]);
 #endif
     }
     return -1;			/* should never happen */
@@ -3052,8 +3053,6 @@ Perl_do_ipcget(pTHX_ I32 optype, SV **mark, SV **sp)
 I32
 Perl_do_ipcctl(pTHX_ I32 optype, SV **mark, SV **sp)
 {
-    PERL_ARGS_ASSERT_DO_IPCCTL;
-
     char *a;
     I32 ret = -1;
     const I32 id  = SvIVx(*++mark);
@@ -3065,6 +3064,7 @@ Perl_do_ipcctl(pTHX_ I32 optype, SV **mark, SV **sp)
     STRLEN infosize = 0;
     I32 getinfo = (cmd == IPC_STAT);
 
+    PERL_ARGS_ASSERT_DO_IPCCTL;
     PERL_UNUSED_ARG(sp);
 
     switch (optype)
@@ -3104,14 +3104,14 @@ Perl_do_ipcctl(pTHX_ I32 optype, SV **mark, SV **sp)
         }
 #else
         /* diag_listed_as: sem%s not implemented */
-        croak("%s not implemented", PL_op_desc[optype]);
+        Perl_croak(aTHX_ "%s not implemented", PL_op_desc[optype]);
 #endif
         break;
 #endif
 #if !defined(HAS_MSG) || !defined(HAS_SEM) || !defined(HAS_SHM)
     default:
         /* diag_listed_as: shm%s not implemented */
-        croak("%s not implemented", PL_op_desc[optype]);
+        Perl_croak(aTHX_ "%s not implemented", PL_op_desc[optype]);
 #endif
     }
 
@@ -3131,7 +3131,7 @@ Perl_do_ipcctl(pTHX_ I32 optype, SV **mark, SV **sp)
             STRLEN len;
             a = SvPVbyte(astr, len);
             if (len != infosize)
-                croak("Bad arg length for %s, is %lu, should be %ld",
+                Perl_croak(aTHX_ "Bad arg length for %s, is %lu, should be %ld",
                       PL_op_desc[optype],
                       (unsigned long)len,
                       (long)infosize);
@@ -3178,7 +3178,7 @@ Perl_do_ipcctl(pTHX_ I32 optype, SV **mark, SV **sp)
             ret = Semctl(id, n, cmd, unsemds);
 #else
             /* diag_listed_as: sem%s not implemented */
-            croak("%s not implemented", PL_op_desc[optype]);
+            Perl_croak(aTHX_ "%s not implemented", PL_op_desc[optype]);
 #endif
         }
         break;
@@ -3201,21 +3201,19 @@ Perl_do_ipcctl(pTHX_ I32 optype, SV **mark, SV **sp)
 I32
 Perl_do_msgsnd(pTHX_ SV **mark, SV **sp)
 {
-    PERL_ARGS_ASSERT_DO_MSGSND;
 #ifdef HAS_MSG
-    PERL_UNUSED_ARG(sp);
-
     STRLEN len;
     const I32 id = SvIVx(*++mark);
     SV * const mstr = *++mark;
     const I32 flags = SvIVx(*++mark);
     const char * const mbuf = SvPVbyte(mstr, len);
+    const I32 msize = len - sizeof(long);
 
-    if (len < sizeof(long))
-        croak("Arg too short for msgsnd");
+    PERL_ARGS_ASSERT_DO_MSGSND;
+    PERL_UNUSED_ARG(sp);
 
-    const STRLEN msize = len - sizeof(long);
-
+    if (msize < 0)
+        Perl_croak(aTHX_ "Arg too short for msgsnd");
     SETERRNO(0,0);
     if (id >= 0 && flags >= 0) {
       return msgsnd(id, (struct msgbuf *)mbuf, msize, flags);
@@ -3227,37 +3225,35 @@ Perl_do_msgsnd(pTHX_ SV **mark, SV **sp)
     PERL_UNUSED_ARG(sp);
     PERL_UNUSED_ARG(mark);
     /* diag_listed_as: msg%s not implemented */
-    croak("msgsnd not implemented");
+    Perl_croak(aTHX_ "msgsnd not implemented");
     return -1;
 #endif
 }
 
-SSize_t
+I32
 Perl_do_msgrcv(pTHX_ SV **mark, SV **sp)
 {
-    PERL_ARGS_ASSERT_DO_MSGRCV;
-
 #ifdef HAS_MSG
     char *mbuf;
     long mtype;
-    I32 flags;
+    I32 msize, flags, ret;
     const I32 id = SvIVx(*++mark);
     SV * const mstr = *++mark;
 
+    PERL_ARGS_ASSERT_DO_MSGRCV;
     PERL_UNUSED_ARG(sp);
 
     /* suppress warning when reading into undef var --jhi */
     if (! SvOK(mstr))
         SvPVCLEAR(mstr);
-    SSize_t msize = SvIVx(*++mark);
+    msize = SvIVx(*++mark);
     mtype = (long)SvIVx(*++mark);
     flags = SvIVx(*++mark);
-    SvPV_force_nomg_nolen(mstr);
+    SvPV_force_nolen(mstr);
+    mbuf = SvGROW(mstr, sizeof(long)+msize+1);
 
     SETERRNO(0,0);
-    SSize_t ret;
     if (id >= 0 && msize >= 0 && flags >= 0) {
-        mbuf = SvGROW(mstr, sizeof(long)+msize+1);
         ret = msgrcv(id, (struct msgbuf *)mbuf, msize, mtype, flags);
     } else {
         SETERRNO(EINVAL,LIB_INVARG);
@@ -3267,17 +3263,15 @@ Perl_do_msgrcv(pTHX_ SV **mark, SV **sp)
         SvCUR_set(mstr, sizeof(long)+ret);
         SvPOK_only(mstr);
         *SvEND(mstr) = '\0';
-        SvSETMAGIC(mstr);
         /* who knows who has been playing with this message? */
         SvTAINTED_on(mstr);
     }
-
     return ret;
 #else
     PERL_UNUSED_ARG(sp);
     PERL_UNUSED_ARG(mark);
     /* diag_listed_as: msg%s not implemented */
-    croak("msgrcv not implemented");
+    Perl_croak(aTHX_ "msgrcv not implemented");
     return -1;
 #endif
 }
@@ -3285,14 +3279,13 @@ Perl_do_msgrcv(pTHX_ SV **mark, SV **sp)
 I32
 Perl_do_semop(pTHX_ SV **mark, SV **sp)
 {
-    PERL_ARGS_ASSERT_DO_SEMOP;
-
 #ifdef HAS_SEM
     STRLEN opsize;
     const I32 id = SvIVx(*++mark);
     SV * const opstr = *++mark;
     const char * const opbuf = SvPVbyte(opstr, opsize);
 
+    PERL_ARGS_ASSERT_DO_SEMOP;
     PERL_UNUSED_ARG(sp);
 
     if (opsize < 3 * SHORTSIZE
@@ -3324,7 +3317,7 @@ Perl_do_semop(pTHX_ SV **mark, SV **sp)
     }
 #else
     /* diag_listed_as: sem%s not implemented */
-    croak("semop not implemented");
+    Perl_croak(aTHX_ "semop not implemented");
 #endif
 }
 
@@ -3332,83 +3325,54 @@ I32
 Perl_do_shmio(pTHX_ I32 optype, SV **mark, SV **sp)
 {
 #ifdef HAS_SHM
+    char *shm;
+    struct shmid_ds shmds;
+    const I32 id = SvIVx(*++mark);
+    SV * const mstr = *++mark;
+    const I32 mpos = SvIVx(*++mark);
+    const I32 msize = SvIVx(*++mark);
+
     PERL_ARGS_ASSERT_DO_SHMIO;
     PERL_UNUSED_ARG(sp);
 
-    const IV iv_id = SvIVx(*++mark);
-    SV *const mstr = *++mark;
-    const IV iv_mpos = SvIVx(*++mark);
-    const IV iv_msize = SvIVx(*++mark);
-
-    /* must fit in int */
-    if (
-        iv_id < 0
-        || (sizeof (IV) > sizeof (int) && iv_id > PERL_INT_MAX)
-    ) {
+    SETERRNO(0,0);
+    if (shmctl(id, IPC_STAT, &shmds) == -1)
+        return -1;
+    if (mpos < 0 || msize < 0
+        || (size_t)mpos + msize > (size_t)shmds.shm_segsz) {
+        SETERRNO(EFAULT,SS_ACCVIO);		/* can't do as caller requested */
+        return -1;
+    }
+    if (id >= 0) {
+        shm = (char *)shmat(id, NULL, (optype == OP_SHMREAD) ? SHM_RDONLY : 0);
+    } else {
         SETERRNO(EINVAL,LIB_INVARG);
         return -1;
     }
-    const int id = iv_id;
-
-    /* must fit in both size_t and STRLEN (a.k.a Size_t) */
-    if (
-        iv_mpos < 0
-        || (sizeof (IV) > sizeof (size_t) && iv_mpos > (IV)SIZE_MAX)
-        || (sizeof (IV) > sizeof (STRLEN) && iv_mpos > (IV)(STRLEN)-1)
-    ) {
-        SETERRNO(EFAULT,SS_ACCVIO);
+    if (shm == (char *)-1)	/* I hate System V IPC, I really do */
         return -1;
-    }
-    const size_t mpos = iv_mpos;
-
-    /* must fit in both size_t and STRLEN (a.k.a Size_t) */
-    if (
-        iv_msize < 0
-        || (sizeof (IV) > sizeof (size_t) && iv_msize > (IV)SIZE_MAX)
-        || (sizeof (IV) > sizeof (STRLEN) && iv_msize > (IV)(STRLEN)-1)
-        /* for shmread(), we need one extra byte for the NUL terminator */
-        || (optype == OP_SHMREAD && (STRLEN)iv_msize > (STRLEN)-1 - 1)
-    ) {
-        SETERRNO(EFAULT,SS_ACCVIO);
-        return -1;
-    }
-    const size_t msize = iv_msize;
-
-    if (SIZE_MAX - mpos < msize) {
-        /* overflow */
-        SETERRNO(EFAULT,SS_ACCVIO);
-        return -1;
-    }
-    const size_t mpos_end = mpos + msize;
-
-    SETERRNO(0,0);
-
-    struct shmid_ds shmds;
-    if (shmctl(id, IPC_STAT, &shmds) == -1)
-        return -1;
-
-    if (mpos_end > (size_t)shmds.shm_segsz) {
-        SETERRNO(EFAULT,SS_ACCVIO);
-        return -1;
-    }
-
-    char *const shm = (char *)shmat(id, NULL, (optype == OP_SHMREAD) ? SHM_RDONLY : 0);
-    if (shm == (char *)-1)      /* I hate System V IPC, I really do */
-        return -1;
-
     if (optype == OP_SHMREAD) {
-        sv_setpvn(mstr, shm + mpos, msize);
-        SvUTF8_off(mstr);
+        char *mbuf;
+        /* suppress warning when reading into undef var (tchrist 3/Mar/00) */
+        SvGETMAGIC(mstr);
+        SvUPGRADE(mstr, SVt_PV);
+        if (! SvOK(mstr))
+            SvPVCLEAR(mstr);
+        SvPOK_only(mstr);
+        mbuf = SvGROW(mstr, (STRLEN)msize+1);
+
+        Copy(shm + mpos, mbuf, msize, char);
+        SvCUR_set(mstr, msize);
+        *SvEND(mstr) = '\0';
         SvSETMAGIC(mstr);
         /* who knows who has been playing with this shared memory? */
         SvTAINTED_on(mstr);
     }
     else {
-        assert(optype == OP_SHMWRITE);
-
         STRLEN len;
-        const char *const mbuf = SvPVbyte(mstr, len);
-        const STRLEN n = (len > msize) ? msize : len;
+
+        const char *mbuf = SvPVbyte(mstr, len);
+        const I32 n = ((I32)len > msize) ? msize : (I32)len;
         Copy(mbuf, shm + mpos, n, char);
         if (n < msize)
             memzero(shm + mpos + n, msize - n);
@@ -3416,7 +3380,7 @@ Perl_do_shmio(pTHX_ I32 optype, SV **mark, SV **sp)
     return shmdt(shm);
 #else
     /* diag_listed_as: shm%s not implemented */
-    croak("shm I/O not implemented");
+    Perl_croak(aTHX_ "shm I/O not implemented");
     return -1;
 #endif
 }
@@ -3438,12 +3402,12 @@ Moving it away shrinks F<pp_hot.c>; shrinking F<pp_hot.c> helps speed perl up.
 PerlIO *
 Perl_start_glob (pTHX_ SV *tmpglob, IO *io)
 {
-    PERL_ARGS_ASSERT_START_GLOB;
-
     SV * const tmpcmd = newSV(0);
     PerlIO *fp;
     STRLEN len;
     const char *s = SvPV(tmpglob, len);
+
+    PERL_ARGS_ASSERT_START_GLOB;
 
     if (!IS_SAFE_SYSCALL(s, len, "pattern", "glob"))
         return NULL;
@@ -3494,9 +3458,9 @@ Perl_vms_start_glob
 #endif /* !VMS */
     LEAVE;
 
-    if (!fp) {
-        ck_warner(packWARN(WARN_GLOB), "glob failed (can't start child: %s)",
-                  Strerror(errno));
+    if (!fp && ckWARN(WARN_GLOB)) {
+        Perl_warner(aTHX_ packWARN(WARN_GLOB), "glob failed (can't start child: %s)",
+                    Strerror(errno));
     }
 
     return fp;

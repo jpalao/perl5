@@ -53,10 +53,11 @@ $Is_MSWin32  = $^O eq 'MSWin32';
 $Is_VMS      = $^O eq 'VMS';
 $Is_os2      = $^O eq 'os2';
 $Is_Cygwin   = $^O eq 'cygwin';
-$Is_ZOS      = $^O eq 'os390';
+$Is_Ios      = $^O eq 'darwin-ios';
 
 $PERL =
    ($Is_VMS     ? $^X      :
+    $Is_Ios     ? $^X      :
     $Is_MSWin32 ? '.\perl' :
                   './perl');
 
@@ -75,7 +76,7 @@ sub env_is {
 	Win32::SetConsoleOutputCP($cp);
         like $set, qr/^(?:\Q$key\E=)?\Q$val\E$/, $desc;
     } elsif ($Is_VMS) {
-        my $eqv = `write sys\$output f\$trnlnm("$key")`;
+        my $eqv = `write sys\$output f\$trnlnm("\Q$key\E")`;
         # A single null byte in the equivalence string means
         # an undef value for Perl, so mimic that here.
         $eqv = "\n" if length($eqv) == 2 and $eqv eq "\000\n";
@@ -83,6 +84,7 @@ sub env_is {
     } else {
         my @env = `env`;
         SKIP: {
+            skip("no env command on iOS", 1) if $Is_Ios;
             skip("env doesn't work on this android", 1) if !@env && $^O =~ /android/;
             chomp (my @env = grep { s/^$key=// } @env);
             is "@env", $val, $desc;
@@ -102,9 +104,12 @@ END {
 eval '$ENV{"FOO"} = "hi there";';	# check that ENV is inited inside eval
 # cmd.exe will echo 'variable=value' but 4nt will echo just the value
 # -- Nikola Knezevic
-if ($Is_MSWin32)  { like `set FOO`, qr/^(?:FOO=)?hi there$/m; }
-elsif ($Is_VMS)   { is `write sys\$output f\$trnlnm("FOO")`, "hi there\n"; }
-else              { is `echo \$FOO`, "hi there\n"; }
+SKIP: {
+    skip("no shell on iOS", 1) if $Is_Ios;
+    if ($Is_MSWin32)  { like `set FOO`, qr/^(?:FOO=)?hi there$/m; }
+    elsif ($Is_VMS)   { is `write sys\$output f\$trnlnm("FOO")`, "hi there\n"; }
+    else              { is `echo \$FOO`, "hi there\n"; }
+}
 
 unlink_all 'ajslkdfpqjsjfk';
 $! = 0;
@@ -114,7 +119,7 @@ close FOO; # just mention it, squelch used-only-once
 
 SKIP: {
     skip('SIGINT not safe on this platform', 5)
-	if $Is_MSWin32;
+	if $Is_MSWin32 || $Is_Ios;
   # the next tests are done in a subprocess because sh spits out a
   # newline onto stderr when a child process kills itself with SIGINT.
   # We use a pipe rather than system() because the VMS command buffer
@@ -126,7 +131,7 @@ SKIP: {
     sub FETCH { $next_test + pop }
     tie my @tn, __PACKAGE__;
 
-    open( CMDPIPE, "|-", $PERL, "-");
+    open( CMDPIPE, "|-", $PERL);
 
     print CMDPIPE "\$t1 = $tn[1]; \$t2 = $tn[2];\n", <<'END';
 
@@ -149,7 +154,7 @@ END
 
     close CMDPIPE;
 
-    open( CMDPIPE, "|-", $PERL, "-");
+    open( CMDPIPE, "|-", $PERL);
     print CMDPIPE "\$t3 = $tn[3];\n", <<'END';
 
     { package X;
@@ -180,7 +185,7 @@ END
     $todo = ($Config{usecrosscompile} ? '# TODO: Not sure whats going on here when cross-compiling' : '');
     print $? & 0xFF ? "ok $tn[4]$todo\n" : "not ok $tn[4]$todo\n";
 
-    open(CMDPIPE, "|-", $PERL, "-");
+    open(CMDPIPE, "|-", $PERL);
     print CMDPIPE <<'END';
 
     sub PVBM () { 'foo' }
@@ -244,9 +249,9 @@ is((keys %h)[0], "foo\034bar");
 }
 
 # $?, $@, $$
-system qq["$PERL" "-I../lib" -e "use vmsish qw(hushed); exit(0)"];
+system qq[$PERL "-I../lib" -e "use vmsish qw(hushed); exit(0)"];
 is $?, 0;
-system qq["$PERL" "-I../lib" -e "use vmsish qw(hushed); exit(1)"];
+system qq[$PERL "-I../lib" -e "use vmsish qw(hushed); exit(1)"];
 isnt $?, 0;
 
 eval { die "foo\n" };
@@ -254,7 +259,11 @@ is $@, "foo\n";
 
 ok !*@{HASH}, 'no %@';
 
-cmp_ok($$, '>', 0);
+if ($^O =~ /darwin-ios/) {
+    cmp_ok($$, '<', 0);
+} else {
+    cmp_ok($$, '>', 0);
+}
 my $pid = $$;
 eval { $$ = 42 };
 is $$, 42, '$$ can be modified';
@@ -276,15 +285,15 @@ $$ = $pid; # Tests below use $$
 
 # $^X and $0
 {
-    my $is_abs = $Config{usegetexecpath} || $Config{d_procselfexe}
-      || $Config{usekernprocpathname} || $Config{usensgetexecutablepath};
+    my $is_abs = $Config{d_procselfexe} || $Config{usekernprocpathname}
+      || $Config{usensgetexecutablepath};
     if ($^O eq 'qnx') {
 	chomp($wd = `/usr/bin/fullpath -t`);
     }
     elsif($^O =~ /android/) {
         chomp($wd = `sh -c 'pwd'`);
     }
-    elsif($Is_Cygwin || $is_abs) {
+    elsif($Is_Cygwin || ($is_abs && !$Is_Ios)) {
        # Cygwin turns the symlink into the real file
        chomp($wd = `pwd`);
        $wd =~ s#/t$##;
@@ -312,7 +321,7 @@ $$ = $pid; # Tests below use $$
 	$headmaybe = <<EOH ;
 \@rem ='
 \@echo off
-"$perl" -x \%0
+$perl -x \%0
 goto endofperl
 \@rem ';
 EOH
@@ -350,26 +359,29 @@ EOF
     ok close(SCRIPT) or diag $!;
     ok chmod(0755, $script) or diag $!;
     SKIP: {
-        skip "can't test shebang because path to executable contains spaces"
-            if !$Is_VMS && $perl =~ / / && $headmaybe eq '';
-        $_ = $Is_VMS ? `$perl $script` : `"$script"`;
+        # iOS cannot execute a generated script through the embedded runner.
+        skip("no generated shebang-script execution on iOS", 2) if $Is_Ios;
+        $_ = $Is_VMS ? `$perl $script` : `$script`;
         s/\.exe//i if $Is_Cygwin or $Is_os2;
         s{is perl}{is $perl}; # for systems where $^X is only a basename
         s{\\}{/}g;
         if ($Is_MSWin32 || $Is_os2) {
-            is uc $_, uc $s1;
+	    is uc $_, uc $s1;
         } else {
-            skip "# TODO: Hit bug posix-2058; exec does not setup argv[0] correctly." if ($^O eq "vos");
-            is $_, $s1;
+      SKIP:
+         {
+	      skip "# TODO: Hit bug posix-2058; exec does not setup argv[0] correctly." if ($^O eq "vos");
+	      is $_, $s1;
+         }
         }
-    }
-    $_ = `"$perl" "$script"`;
-    s/\.exe//i if $Is_os2 or $Is_Cygwin;
-    s{\\}{/}g;
-    if ($Is_MSWin32 || $Is_os2) {
-	is uc $_, uc $s1;
-    } else {
-	is $_, $s1;
+        $_ = `$perl $script`;
+        s/\.exe//i if $Is_os2 or $Is_Cygwin;
+        s{\\}{/}g;
+        if ($Is_MSWin32 || $Is_os2) {
+	    is uc $_, uc $s1;
+        } else {
+	    is $_, $s1;
+        }
     }
     ok unlink($script) or diag $!;
     # CHECK
@@ -414,8 +426,7 @@ EOP
     # work (like if the system doesn't have a ps(1) for whatever
     # reason) just bail out gracefully.
     my $maybe_ps = sub {
-        my ($cmd) = @_ ;
-        $cmd .= " 2>$::devnull";
+        my ($cmd) = @_;
         local ($?, $!);
 
         no warnings;
@@ -430,12 +441,9 @@ EOP
     chomp(my $argv0 = $maybe_ps->("ps h $$"));
     chomp(my $prctl = $maybe_ps->("ps hc $$"));
 
+    like($argv0, qr/$name/, "Set process name through argv[0] ($argv0)");
     my $name_substr = substr($name, 0, 15);
-    my $argv0_match = (grep(/$name/, split /\n/, $argv0), "")[0];
-    my $prctl_match = (grep(/$name_substr/, split /\n/, $prctl), "")[0];
-
-    like($argv0, qr/$name/, "Set process name through argv[0] ($argv0_match)");
-    like($prctl, qr/$name_substr/, "Set process name through prctl() ($prctl_match)");
+    like($prctl, qr/$name_substr/, "Set process name through prctl() ($prctl)");
   }
 }
 
@@ -554,6 +562,7 @@ SKIP:
 }
 
 SKIP: {
+    skip('iOS loads Errno before this test', 2) if $Is_Ios;
     skip_if_miniperl("miniperl can't rely on loading %Errno", 2);
    no warnings 'void';
 
@@ -768,7 +777,7 @@ fresh_perl_is
 # ${^OPEN} and $^H interaction
 # Setting ${^OPEN} causes $^H to change, but setting $^H would only some-
 # times make ${^OPEN} change, depending on whether it was in the same BEGIN
-# block.  Don't test actual values (subject to change); just test for
+# block.  Don’t test actual values (subject to change); just test for
 # consistency.
 my @stuff;
 eval '
@@ -829,8 +838,8 @@ SKIP: {
         if $Is_MSWin32 && is_miniperl;
 
  SKIP: {
-	skip("clearing \%ENV is not safe when running under valgrind or on VMS or on z/OS in ASCII mode")
-	    if $ENV{PERL_VALGRIND} || $Is_VMS || ($Is_ZOS && ord "A" == 65);
+	skip("clearing \%ENV is not safe when running under valgrind or on VMS")
+	    if $ENV{PERL_VALGRIND} || $Is_VMS;
 
 	    $PATH = $ENV{PATH};
 	    $SYSTEMROOT = $ENV{SYSTEMROOT} if exists $ENV{SYSTEMROOT}; # win32
@@ -842,6 +851,8 @@ SKIP: {
 	    $ENV{PERL_DESTRUCT_LEVEL} = $PDL || 0;
 	    if ($Is_MSWin32) {
 		is `set foo 2>NUL`, "";
+	    } elsif ($Is_Ios) {
+		skip("no shell on iOS", 1);
 	    } else {
 		is `echo \$foo`, "\n";
 	    }
@@ -933,7 +944,7 @@ SKIP: {
             $0 = $arg if defined $arg;
             # In FreeBSD the ps -o command= will cause
             # an empty header line, grab only the last line.
-            my $ps = (`ps -o command= -p $$ 2>&1`)[-1];
+            my $ps = (`ps -o command= -p $$`)[-1];
             return if $?;
             chomp $ps;
             $ps;

@@ -1,6 +1,7 @@
 #
 # t/test.pl - most of Test::More functionality without the fuss
 
+
 # NOTE:
 #
 # Do not rely on features found only in more modern Perls here, as some CPAN
@@ -17,12 +18,6 @@
 #
 # In this file, we use the latter "Baby Perl" approach, and increment
 # will be worked over by t/op/inc.t
-#
-# see t/test_pl.pod for documentation
-
-# This file sets for its caller $::IS_ASCII and $::IS_EBCDIC appropriately;
-# and $::devnull to be the string to use to specify /dev/null on this
-# platform.
 
 $| = 1;
 our $Level = 1;
@@ -115,7 +110,7 @@ sub is_miniperl {
 }
 
 sub set_up_inc {
-    # Don't clobber @INC under miniperl
+    # Don’t clobber @INC under miniperl
     @INC = () unless is_miniperl;
     unshift @INC, @_;
 }
@@ -251,7 +246,7 @@ sub _ok {
         $name =~ s/#/\\#/g;
 	$out = $pass ? "ok $test - $name" : "not ok $test - $name";
     } else {
-	$out = $pass ? "ok $test - [$where]" : "not ok $test - [$where]";
+	$out = $pass ? "ok $test" : "not ok $test";
     }
 
     if ($TODO) {
@@ -279,8 +274,8 @@ sub _ok {
 }
 
 sub _where {
-    my (undef, $filename, $lineno) = caller($Level);
-    return "at $filename line $lineno";
+    my @caller = caller($Level);
+    return "at $caller[1] line $caller[2]";
 }
 
 # DON'T use this for matches. Use like() instead.
@@ -318,8 +313,7 @@ foreach my $x (split //, 'enrtfa\\\'"') {
 # Trying to avoid setting $_, or relying on local $_ to work.
 sub display {
     my @result;
-    foreach my $element (@_) {
-        my $x = $element; # Make a copy in case @_ contains unmodifiable elements
+    foreach my $x (@_) {
         if (defined $x and not ref $x) {
             my $y = '';
             foreach my $c (unpack($chars_template, $x)) {
@@ -348,50 +342,6 @@ sub display {
     return @result;
 }
 
-
-# Escape a string in a similar (but not identical) fashion to how the
-# regex debugger does, using "x" style escapes in the form
-# "%x{01+bc+02+cd}" to show the codepoint of the escaped values.  Like
-# the regex debugger we use percentage instead of backslash so that it
-# is trivial to distinguish backslash based sequences that are commonly
-# found in regex patterns from escaped octets that are in the pattern.
-# To reduce the output length and improve clarity if there are multiple
-# escaped codepoints in a row we bundle them together into one "%x{...}"
-# structure.
-#
-# Implementation note: This code should work fine on all platforms as we
-# use utf8::native_to_unicode() to map native codepoints to unicode
-# (thanks Karl!) and back again, also we deliberately avoid using the
-# regex engine to do the escaping as this function is intended for cases
-# where we are testing the regex engine.
-#
-# WARNING: This function should only be used for diagnostic purposes, it
-# does not output valid code!
-
-sub display_rx {
-    my ($str) = @_;
-    my $escaped = "";
-    my @cp; # codepoints
-    for my $i (0 .. length($str)-1) {
-        my $char = substr($str,$i,1);
-        push @cp, utf8::native_to_unicode(ord($char));
-    }
-    while (@cp) {
-        my $ord = shift @cp;
-        if (32 <= $ord <= 126 and $ord != 37) {
-            $escaped .= chr(utf8::unicode_to_native($ord));
-        }
-        else {
-            my @cp_hex = sprintf "%02x", $ord;
-            while (@cp and $cp[0] != 37 and ($cp[0]<32 or $cp[0]>126)) {
-                push @cp_hex, sprintf "%02x", shift @cp;
-            }
-            $escaped .= sprintf "%%x{%s}", join "+", @cp_hex;
-        }
-    }
-    return $escaped;
-}
-
 sub is ($$@) {
     my ($got, $expected, $name, @mess) = @_;
 
@@ -407,17 +357,6 @@ sub is ($$@) {
     unless ($pass) {
 	unshift(@mess, "#      got "._qq($got)."\n",
 		       "# expected "._qq($expected)."\n");
-        if (defined $got and defined $expected and
-            (length($got)>20 or length($expected)>20))
-        {
-            my $p = 0;
-            $p++ while substr($got,$p,1) eq substr($expected,$p,1);
-            push @mess,"#  diff at $p\n";
-            push @mess,"#    after "._qq(substr($got,$p < 40 ? 0  : $p - 40,
-                                                     $p < 40 ? $p : 40)) . "\n";
-            push @mess,"#     have "._qq(substr($got,$p,40))."\n";
-            push @mess,"#     want "._qq(substr($expected,$p,40))."\n";
-        }
     }
     _ok($pass, _where(), $name, @mess);
 }
@@ -517,32 +456,23 @@ sub like_yn ($$$@) {
     # definitely not like(..., '/.../') like
     # Test::Builder::maybe_regex() does.
     unless (re::is_regexp($expected)) {
-        die "PANIC: The value '$expected' isn't a regexp. The like() function needs a qr// pattern, not a string";
+	die "PANIC: The value '$expected' isn't a regexp. The like() function needs a qr// pattern, not a string";
     }
 
-    my $pass = ($flip) ? $_[1] !~ /$expected/ : $_[1] =~ /$expected/;
+    my $pass;
+    $pass = $_[1] =~ /$expected/ if !$flip;
+    $pass = $_[1] !~ /$expected/ if $flip;
+    my $display_got = $_[1];
+    $display_got = display($display_got);
+    my $display_expected = $expected;
+    $display_expected = display($display_expected);
     unless ($pass) {
-        my $display_got = display($_[1]);
-        my $display_expected = display($expected);
-        unshift(@mess, "#      got '$display_got'\n",
-            $flip
-            ? "# expected !~ /$display_expected/\n"
-            : "# expected /$display_expected/\n");
+	unshift(@mess, "#      got '$display_got'\n",
+		$flip
+		? "# expected !~ /$display_expected/\n"
+                : "# expected /$display_expected/\n");
     }
     local $Level = $Level + 1;
-    _ok($pass, _where(), $name, @mess);
-}
-
-sub refcount_is {
-    # Don't unpack first arg; access it directly via $_[0] to avoid creating
-    # another reference and upsetting the refcount
-    my (undef, $expected, $name, @mess) = @_;
-    my $got = &Internals::SvREFCNT($_[0]) + 1; # +1 to account for the & calling style
-    my $pass = $got == $expected;
-    unless ($pass) {
-        unshift @mess, "#      got $got references\n" .
-                       "# expected $expected\n";
-    }
     _ok($pass, _where(), $name, @mess);
 }
 
@@ -701,19 +631,16 @@ USE_OK
 my $is_mswin    = $^O eq 'MSWin32';
 my $is_vms      = $^O eq 'VMS';
 my $is_cygwin   = $^O eq 'cygwin';
-
-# /dev/null appears to be surprisingly portable.
-$::devnull = ($is_mswin ? 'nul' : '/dev/null');
+my $is_ios      = $^O =~ /darwin-ios/;
 
 sub _quote_args {
     my ($runperl, $args) = @_;
 
     foreach (@$args) {
-        my $arg = $_;
-        # In VMS protect with doublequotes because otherwise
-        # DCL will lowercase -- unless already doublequoted.
-        $arg = q(").$arg.q(") if ($is_vms || $arg =~ /\s/) && $arg !~ /^\"/ && length($arg) > 0;
-        $runperl = $runperl . ' ' . $arg;
+	# In VMS protect with doublequotes because otherwise
+	# DCL will lowercase -- unless already doublequoted.
+       $_ = q(").$_.q(") if $is_vms && !/^\"/ && length($_) > 0;
+       $runperl = $runperl . ' ' . $_;
     }
     return $runperl;
 }
@@ -724,7 +651,6 @@ sub _create_runperl { # Create the string to qx in runperl().
     if ($runperl =~ m/\s/) {
         $runperl = qq{"$runperl"};
     }
-    my $perl_exe = $runperl;
     #- this allows, for example, to set PERL_RUNPERL_DEBUG=/usr/bin/valgrind
     if ($ENV{PERL_RUNPERL_DEBUG}) {
 	$runperl = "$ENV{PERL_RUNPERL_DEBUG} $runperl";
@@ -781,11 +707,11 @@ sub _create_runperl { # Create the string to qx in runperl().
 	$args{stdin} =~ s/\r/\\r/g;
 
 	if ($is_mswin || $is_vms) {
-	    $runperl = qq{$perl_exe -e "print qq(} .
+	    $runperl = qq{$Perl -e "print qq(} .
 		$args{stdin} . q{)" | } . $runperl;
 	}
 	else {
-	    $runperl = qq{$perl_exe -e 'print qq(} .
+	    $runperl = qq{$Perl -e 'print qq(} .
 		$args{stdin} . q{)' | } . $runperl;
 	}
     } elsif (exists $args{stdin}) {
@@ -808,13 +734,14 @@ sub _create_runperl { # Create the string to qx in runperl().
         # needing a pipeline, so that the fork tests have a sane environment
         # without these surprises.
 
-        $runperl = "$runperl <$::devnull";
+        # /dev/null appears to be surprisingly portable.
+        $runperl = $runperl . ($is_mswin ? ' <nul' : ' </dev/null');
     }
     if (defined $args{args}) {
 	$runperl = _quote_args($runperl, $args{args});
     }
     if (exists $args{stderr} && $args{stderr} eq 'devnull') {
-        $runperl = "$runperl 2>$::devnull";
+        $runperl = $runperl . ($is_mswin ? ' 2>nul' : ' 2>/dev/null');
     }
     elsif ($args{stderr}) {
         $runperl = $runperl . ' 2>&1';
@@ -866,6 +793,9 @@ sub untaint_path {
 sub runperl {
     die "test.pl:runperl() does not take a hashref"
 	if ref $_[0] and ref $_[0] eq 'HASH';
+
+    require ios && return ios::runperl(@_) if $is_ios;
+
     my $runperl = &_create_runperl;
     my $result;
 
@@ -1052,8 +982,8 @@ sub _num_to_alpha {
     $max_char = 0 if !defined($max_char) or $max_char < 0;
 
     while( 1 ){
-        $alpha = $letters[ $num % @letters ] . $alpha;
-        $num = int( $num / @letters );
+        $alpha = $letters[ $num % 26 ] . $alpha;
+        $num = int( $num / 26 );
         last if $num == 0;
         $num = $num - 1;
 
@@ -1068,7 +998,7 @@ sub _num_to_alpha {
 my %tmpfiles;
 sub unlink_tempfiles {
     unlink_all keys %tmpfiles;
-    %tmpfiles = ();
+    %tempfiles = ();
 }
 
 END { unlink_tempfiles(); }
@@ -1084,13 +1014,15 @@ $::tempfile_regexp = 'tmp_[A-Z]+_[A-Z]+';
 # Avoid ++, avoid ranges, avoid split //
 my $tempfile_count = 0;
 my $max_file_chars = 3;
-# Note that the max number of is NOT 26**3, it is 26**3 + 26**2 + 26,
-# as 3 character files are distinct from 2 character files, from 1 characters
-# files, etc.
+my $tempfile_pid = $$;
+if ($^O =~ /darwin-ios/) {
+    require ios;
+    $tempfile_pid = ios::native_pid();
+}
 sub tempfile {
     # if you change the format returned by tempfile() you MUST change
     # the $::tempfile_regex define above.
-    my $try_prefix = (-d "t" ? "t/" : "")."tmp_"._num_to_alpha($$);
+    my $try_prefix = (-d "t" ? "t/" : "")."tmp_"._num_to_alpha($tempfile_pid);
     while (1) {
         my $alpha = _num_to_alpha($tempfile_count,$max_file_chars);
         last unless defined $alpha;
@@ -1157,7 +1089,6 @@ sub fresh_perl {
     # it feels like the least-worse thing is to assume that auto-vivification
     # works. At least, this is only going to be a run-time failure, so won't
     # affect tests using this file but not this function.
-    my $trim= delete $runperl_args->{rtrim_result}; # hide from runperl
     $runperl_args->{progfile} ||= $tmpfile;
     $runperl_args->{stderr}     = 1 unless exists $runperl_args->{stderr};
 
@@ -1169,7 +1100,7 @@ sub fresh_perl {
     my $results = runperl(%$runperl_args);
     my $status = $?;    # Not necessary to save this, but it makes it clear to
                         # future maintainers.
-    $results=~s/[ \t]+\n/\n/g if $trim;
+
     # Clean up the results into something a bit more predictable.
     $results  =~ s/\n+$//;
     $results =~ s/at\s+$::tempfile_regexp\s+line/at - line/g;
@@ -1194,11 +1125,6 @@ sub fresh_perl {
 
 sub _fresh_perl {
     my($prog, $action, $expect, $runperl_args, $name) = @_;
-
-    local $Level = $Level + 1;
-
-    # strip trailing whitespace if requested - makes some tests easier
-    $expect=~s/[[:blank:]]+\n/\n/g if $runperl_args->{rtrim_result};
 
     my $results = fresh_perl($prog, $runperl_args);
     my $status = $?;
@@ -1243,7 +1169,7 @@ sub fresh_perl_is {
     # This will make it so the test author doesn't have to know that.
     $expected =~ s/\n+$//;
 
-    local $Level = $Level + 1;
+    local $Level = 2;
     _fresh_perl($prog, 'eq', $expected, $runperl_args, $name);
 }
 
@@ -1255,7 +1181,7 @@ sub fresh_perl_is {
 
 sub fresh_perl_like {
     my($prog, $expected, $runperl_args, $name) = @_;
-    local $Level = $Level + 1;
+    local $Level = 2;
     _fresh_perl($prog, '=~', $expected, $runperl_args, $name);
 }
 
@@ -1329,14 +1255,10 @@ sub setup_multiple_progs {
 
         open my $fh, '<', $file or die "Cannot open $file: $!\n" ;
         my $found;
-        my $preamble = "";
         while (<$fh>) {
             if (/^__END__/) {
                 $found = $found + 1; # don't use ++
                 last;
-            }
-            if (/^#\s+PREAMBLE\s+(.*)$/) {
-                $preamble .= "$1\n";
             }
         }
         # This is an internal error, and should never happen. All bar one of
@@ -1352,12 +1274,6 @@ sub setup_multiple_progs {
             unless $found;
 
         my ($t, @p) = _setup_one_file($fh, $file);
-        if (length $preamble) {
-            # @p consists of ($linenumber, $source) pairs, so we only want
-            # to prepend the preamble to the odd numbered elements.
-            # Additionally, the first two elements are (0, $filename).
-            $_ = $preamble . $_ for @p[ grep { $_ % 2 } 2 .. $#p ];
-        }
         $tests += $t;
         push @prgs, @p;
 
@@ -1371,11 +1287,10 @@ sub run_multiple_progs {
     my $up = shift;
     my @prgs;
     if ($up) {
-        # The tests in lib run in a temporary subdirectory of t, and always
-        # pass in a list of "programs" to run
-        @prgs = @_;
-    }
-    else {
+	# The tests in lib run in a temporary subdirectory of t, and always
+	# pass in a list of "programs" to run
+	@prgs = @_;
+    } else {
         # The tests below t run in t and pass in a file handle. In theory we
         # can pass (caller)[1] as the second argument to report errors with
         # the filename of our caller, as the handle is always DATA. However,
@@ -1389,21 +1304,12 @@ sub run_multiple_progs {
         my $dummy;
         ($dummy, @prgs) = _setup_one_file(shift);
     }
-    my $taint_disabled;
-    if (! eval {require Config; 1}) {
-        warn "test.pl had problems loading Config: $@";
-        $taint_disabled = '';
-    }
-    else {
-        $taint_disabled = $Config::Config{taint_disabled};
-    }
 
     my $tmpfile = tempfile();
 
     my $count_failures = 0;
     my ($file, $line);
-
-    PROGRAM:
+  PROGRAM:
     while (defined ($line = shift @prgs)) {
         $_ = shift @prgs;
         unless ($line) {
@@ -1411,216 +1317,196 @@ sub run_multiple_progs {
             if (defined $file) {
                 print "# From $file\n";
             }
-            next;
-        }
-        my $switch = "";
-        my @temps ;
-        my @temp_path;
-        if (s/^(\s*-\w+)//) {
-            $switch = $1;
-        }
+	    next;
+	}
+	my $switch = "";
+	my @temps ;
+	my @temp_path;
+	if (s/^(\s*-\w+)//) {
+	    $switch = $1;
+	}
+	my ($prog, $expected) = split(/\nEXPECT(?:\n|$)/, $_, 2);
 
-        s/^# NOTE.*\n//mg; # remove any NOTE comments in the content
+	my %reason;
+	foreach my $what (qw(skip todo)) {
+	    $prog =~ s/^#\s*\U$what\E\s*(.*)\n//m and $reason{$what} = $1;
+	    # If the SKIP reason starts ? then it's taken as a code snippet to
+	    # evaluate. This provides the flexibility to have conditional SKIPs
+	    if ($reason{$what} && $reason{$what} =~ s/^\?//) {
+		my $temp = eval $reason{$what};
+		if ($@) {
+		    die "# In \U$what\E code reason:\n# $reason{$what}\n$@";
+		}
+		$reason{$what} = $temp;
+	    }
+	}
 
-        # unhide conflict markers - we hide them so that naive
-        # conflict marker detection logic doesn't get upset with our
-        # tests.
-        s/([<=>])CONFLICT\1/$1 x 7/ge;
+    my $name = '';
+    if ($prog =~ s/^#\s*NAME\s+(.+)\n//m) {
+        $name = $1;
+    } elsif (defined $file) {
+        $name = "test from $file at line $line";
+    }
 
-        my ($prog, $expected) = split(/\nEXPECT(?:\n|$)/, $_, 2);
+	if ($reason{skip}) {
+	SKIP:
+	  {
+	    skip($name ? "$name - $reason{skip}" : $reason{skip}, 1);
+	  }
+	  next PROGRAM;
+	}
 
-        my %reason;
-        foreach my $what (qw(skip todo)) {
-            $prog =~ s/^#\s*\U$what\E\s*(.*)\n//m and $reason{$what} = $1;
-            # If the SKIP reason starts ? then it's taken as a code snippet to
-            # evaluate. This provides the flexibility to have conditional SKIPs
-            if ($reason{$what} && $reason{$what} =~ s/^\?//) {
-                my $temp = eval $reason{$what};
-                if ($@) {
-                    die "# In \U$what\E code reason:\n# $reason{$what}\n$@";
-                }
-                $reason{$what} = $temp;
-            }
-        }
+	if ($prog =~ /--FILE--/) {
+	    my @files = split(/\n?--FILE--\s*([^\s\n]*)\s*\n/, $prog) ;
+	    shift @files ;
+	    die "Internal error: test $_ didn't split into pairs, got " .
+		scalar(@files) . "[" . join("%%%%", @files) ."]\n"
+		    if @files % 2;
+	    while (@files > 2) {
+		my $filename = shift @files;
+		my $code = shift @files;
+		push @temps, $filename;
+		if ($filename =~ m#(.*)/# && $filename !~ m#^\.\./#) {
+		    require File::Path;
+		    File::Path::mkpath($1);
+		    push(@temp_path, $1);
+		}
+		open my $fh, '>', $filename or die "Cannot open $filename: $!\n";
+		print $fh $code;
+		close $fh or die "Cannot close $filename: $!\n";
+	    }
+	    shift @files;
+	    $prog = shift @files;
+	}
 
-        my $name = '';
-        if ($prog =~ s/^#\s*NAME\s+(.+)\n//m) {
-            $name = $1;
-        }
-        elsif (defined $file) {
-            $name = "test from $file at line $line";
-        }
-
-        if ($switch=~/[Tt]/ and $taint_disabled eq "define") {
-            $reason{skip} ||= "This perl does not support taint";
-        }
-
-        if ($reason{skip}) {
-        SKIP:
-            {
-                skip($name ? "$name - $reason{skip}" : $reason{skip}, 1);
-            }
-            next PROGRAM;
-        }
-
-        if ($prog =~ /--FILE--/) {
-            my @files = split(/\n?--FILE--\s*([^\s\n]*)\s*\n/, $prog) ;
-            shift @files ;
-            die "Internal error: test $_ didn't split into pairs, got " .
-                scalar(@files) . "[" . join("%%%%", @files) ."]\n"
-                    if @files % 2;
-            while (@files > 2) {
-                my $filename = shift @files;
-                my $code = shift @files;
-                push @temps, $filename;
-                if ($filename =~ m#(.*)/# && $filename !~ m#^\.\./#) {
-                    require File::Path;
-                    File::Path::mkpath($1);
-                    push(@temp_path, $1);
-                }
-                open my $fh, '>', $filename or die "Cannot open $filename: $!\n";
-                print $fh $code;
-                close $fh or die "Cannot close $filename: $!\n";
-            }
-            shift @files;
-            $prog = shift @files;
-        }
-
-        open my $fh, '>', $tmpfile or die "Cannot open >$tmpfile: $!";
-        print $fh q{
+	open my $fh, '>', $tmpfile or die "Cannot open >$tmpfile: $!";
+	print $fh q{
         BEGIN {
             push @INC, '.';
             open STDERR, '>&', STDOUT
               or die "Can't dup STDOUT->STDERR: $!;";
         }
-        };
-        print $fh "\n#line 1\n";  # So the line numbers don't get messed up.
-        print $fh $prog,"\n";
-        close $fh or die "Cannot close $tmpfile: $!";
-        my $results = runperl( stderr => 1, progfile => $tmpfile,
-                               stdin => undef, $up
-                               ? (switches => ["-I$up/lib", $switch], nolib => 1)
-                               : (switches => [$switch])
-                                );
-        my $status = $?;
+	};
+	print $fh "\n#line 1\n";  # So the line numbers don't get messed up.
+	print $fh $prog,"\n";
+	close $fh or die "Cannot close $tmpfile: $!";
+	my $results = runperl( stderr => 1, progfile => $tmpfile,
+			       stdin => undef, $up
+			       ? (switches => ["-I$up/lib", $switch], nolib => 1)
+			       : (switches => [$switch])
+			        );
+	my $status = $?;
+	$results =~ s/\n+$//;
+	# allow expected output to be written as if $prog is on STDIN
+	$results =~ s/$::tempfile_regexp/-/g;
+	if ($^O eq 'VMS') {
+	    # some tests will trigger VMS messages that won't be expected
+	    $results =~ s/\n?%[A-Z]+-[SIWEF]-[A-Z]+,.*//;
 
-        # allow expected output to be written as if $prog is on STDIN
-        $results =~ s/$::tempfile_regexp/-/g;
-        if ($^O eq 'VMS') {
-            # some tests will trigger VMS messages that won't be expected
-            $results =~ s/\n?%[A-Z]+-[SIWEF]-[A-Z]+,.*//;
+	    # pipes double these sometimes
+	    $results =~ s/\n\n/\n/g;
+	}
+	# bison says 'parse error' instead of 'syntax error',
+	# various yaccs may or may not capitalize 'syntax'.
+	$results =~ s/^(syntax|parse) error/syntax error/mig;
+	# allow all tests to run when there are leaks
+	$results =~ s/Scalars leaked: \d+\n//g;
 
-            # pipes double these sometimes
-            $results =~ s/\n\n/\n/g;
-        }
-        # bison says 'parse error' instead of 'syntax error',
-        # various yaccs may or may not capitalize 'syntax'.
-        $results =~ s/^(syntax|parse) error/syntax error/mig;
-        # allow all tests to run when there are leaks
-        $results =~ s/Scalars leaked: \d+\n//g;
-
-        # avoid repetition in test expectation files, as this is a common message
-        $results =~ s/^Execution of - aborted due to compilation errors\.\n//m;
-
-        # trim multiple trailing blanks
-        $results =~ s/\n+$//;
-
-        $expected =~ s/\n+$//;
-        my $prefix = ($results =~ s#^PREFIX(\n|$)##) ;
-        # any special options? (OPTIONS foo bar zap)
-        my $option_regex = 0;
-        my $option_random = 0;
-        my $fatal = $FATAL;
-        if ($expected =~ s/^OPTIONS? (.+)(?:\n|\Z)//) {
-            foreach my $option (split(' ', $1)) {
-                if ($option eq 'regex') { # allow regular expressions
-                    $option_regex = 1;
-                }
-                elsif ($option eq 'random') { # all lines match, but in any order
-                    $option_random = 1;
-                }
-                elsif ($option eq 'fatal') { # perl should fail
-                    $fatal = 1;
-                }
+	$expected =~ s/\n+$//;
+	my $prefix = ($results =~ s#^PREFIX(\n|$)##) ;
+	# any special options? (OPTIONS foo bar zap)
+	my $option_regex = 0;
+	my $option_random = 0;
+	my $fatal = $FATAL;
+	if ($expected =~ s/^OPTIONS? (.+)(?:\n|\Z)//) {
+	    foreach my $option (split(' ', $1)) {
+		if ($option eq 'regex') { # allow regular expressions
+		    $option_regex = 1;
+		}
+		elsif ($option eq 'random') { # all lines match, but in any order
+		    $option_random = 1;
+		}
+		elsif ($option eq 'fatal') { # perl should fail
+		    $fatal = 1;
+		}
                 elsif ($option eq 'nonfatal') {
                     # used to turn off default fatal
                     $fatal = 0;
                 }
-                else {
-                    die "$0: Unknown OPTION '$option'\n";
-                }
-            }
-        }
-        die "$0: can't have OPTION regex and random\n"
-            if $option_regex + $option_random > 1;
-        my $ok = 0;
-        if ($results =~ s/^SKIPPED\n//) {
-            print "$results\n" ;
-            $ok = 1;
+		else {
+		    die "$0: Unknown OPTION '$option'\n";
+		}
+	    }
+	}
+	die "$0: can't have OPTION regex and random\n"
+	    if $option_regex + $option_random > 1;
+	my $ok = 0;
+	if ($results =~ s/^SKIPPED\n//) {
+	    print "$results\n" ;
+	    $ok = 1;
+	}
+	else {
+	    if ($option_random) {
+	        my @got = sort split "\n", $results;
+	        my @expected = sort split "\n", $expected;
+
+	        $ok = "@got" eq "@expected";
+	    }
+	    elsif ($option_regex) {
+	        $ok = $results =~ /^$expected/;
+	    }
+	    elsif ($prefix) {
+	        $ok = $results =~ /^\Q$expected/;
+	    }
+	    else {
+	        $ok = $results eq $expected;
+	    }
+
+	    if ($ok && $fatal && !($status >> 8)) {
+		$ok = 0;
+	    }
+	}
+
+	local $::TODO = $reason{todo};
+
+	unless ($ok) {
+        my $err_line = '';
+        $err_line   .= "FILE: $file ; line $line\n" if defined $file;
+        $err_line   .= "PROG: $switch\n$prog\n" .
+			           "EXPECTED:\n$expected\n";
+        $err_line   .= "EXIT STATUS: != 0\n" if $fatal;
+        $err_line   .= "GOT:\n$results\n";
+        $err_line   .= "EXIT STATUS: " . ($status >> 8) . "\n" if $fatal;
+        if ($::TODO) {
+            $err_line =~ s/^/# /mg;
+            print $err_line;  # Harness can't filter it out from STDERR.
         }
         else {
-            if ($option_random) {
-                my @got = sort split "\n", $results;
-                my @expected = sort split "\n", $expected;
-
-                $ok = "@got" eq "@expected";
-            }
-            elsif ($option_regex) {
-                $ok = $results =~ /^$expected/;
-            }
-            elsif ($prefix) {
-                $ok = $results =~ /^\Q$expected/;
-            }
-            else {
-                $ok = $results eq $expected;
-            }
-
-            if ($ok && $fatal && !($status >> 8)) {
-                $ok = 0;
-            }
+            print STDERR $err_line;
+            ++$count_failures;
+            die "PERL_TEST_ABORT_FIRST_FAILURE set Test Failure"
+                if $ENV{PERL_TEST_ABORT_FIRST_FAILURE};
         }
-
-        local $::TODO = $reason{todo};
-
-        unless ($ok) {
-            my $err_line = '';
-            $err_line   .= "FILE: $file ; line $line\n" if defined $file;
-            $err_line   .= "PROG: $switch\n$prog\n" .
-                                       "EXPECTED:\n$expected\n";
-            $err_line   .= "EXIT STATUS: != 0\n" if $fatal;
-            $err_line   .= "GOT:\n$results\n";
-            $err_line   .= "EXIT STATUS: " . ($status >> 8) . "\n" if $fatal;
-            if ($::TODO) {
-                $err_line =~ s/^/# /mg;
-                print $err_line;  # Harness can't filter it out from STDERR.
-            }
-            else {
-                print STDERR $err_line;
-                ++$count_failures;
-                die "PERL_TEST_ABORT_FIRST_FAILURE set Test Failure"
-                    if $ENV{PERL_TEST_ABORT_FIRST_FAILURE};
-            }
-        }
+    }
 
         if (defined $file) {
             _ok($ok, "at $file line $line", $name);
-        }
-        else {
+        } else {
             # We don't have file and line number data for the test, so report
             # errors as coming from our caller.
             local $Level = $Level + 1;
             ok($ok, $name);
         }
 
-        foreach (@temps) {
-            unlink $_ if $_;
-        }
-        foreach (@temp_path) {
-            File::Path::rmtree $_ if -d $_;
-        }
+	foreach (@temps) {
+	    unlink $_ if $_;
+	}
+	foreach (@temp_path) {
+	    File::Path::rmtree $_ if -d $_;
+	}
     }
 
-    if ($count_failures) {
+    if ( $count_failures ) {
         print STDERR <<'EOS';
 #
 # Note: 'run_multiple_progs' run has one or more failures
@@ -1630,6 +1516,7 @@ sub run_multiple_progs {
 #
 EOS
     }
+
 
     return;
 }
@@ -1833,76 +1720,19 @@ sub warning_like {
     }
 }
 
-# Set or clear a watchdog timer.  The input seconds is:
-#   zero      to clear;
-#   non-zero  to set
-# and is multiplied by $ENV{PERL_TEST_TIME_OUT_FACTOR} (default 1; minimum 1).
-# Set this variable in your profile for slow boxes, or use it to override the
-# timeout temporarily for debugging.
-#
-# This will figure out a suitable method to implement the timer, but you can
-# force it to use an alarm by setting the optional second parameter to
-# 'alarm', or to use a separate process (if available on this platform) by
-# setting that parameter to 'process'.
-#
-# It is good practice to CLEAR EVERY WATCHDOG timer.  Otherwise the timer
-# applies to the entire rest of the file.  Even if that works now, new tests
-# tend to get added to the end of the file, and people may not notice that
-# they are being timed.  Those tests may all complete before the timer kills
-# them, but then more new tests get added, even further away from the timer
-# setting code, with less likelihood of noticing that.  Those tests may also
-# generally work, but flap on heavily loaded smokers, leading to debugging
-# effort that wouldn't have had to be expended if the timer had been cancelled
-# in the first place
-#
+# Set a watchdog to timeout the entire test file
 # NOTE:  If the test file uses 'threads', then call the watchdog() function
 #        _AFTER_ the 'threads' module is loaded.
-{ # Closure
-    my $watchdog_process;
-    my $watchdog_thread;
-    my $watchdog_alarm;
-
-    # Add END block to terminate and clean up any watchdog
-    END { watchdog(0); };
-
 sub watchdog ($;$)
 {
+    return if $is_ios; # no alarm or kill on ios
+
     my $timeout = shift;
-
-    # Cancel any existing timer, so the caller can set multiple ones without
-    # cancelling first.  For safety, handle the case where somehow more than
-    # one type of watchdog got set.
-    if ($watchdog_thread) {
-        $watchdog_thread->kill('KILL');
-        undef $watchdog_thread;
-    }
-    if ($watchdog_process) {
-        kill('KILL', $watchdog_process);
-        undef $watchdog_process;
-    }
-    if ($watchdog_alarm) {
-        alarm(0);
-        undef $watchdog_alarm;
-    }
-
-    # We are done if this call was just to cancel
-    return if $timeout == 0;
-
-    my $method = shift || "";
-
+    my $method  = shift || "";
     my $timeout_msg = 'Test process timed out - terminating';
 
-    # Accept either spelling
-    my $timeout_factor = $ENV{PERL_TEST_TIME_OUT_FACTOR}
-                      || $ENV{PERL_TEST_TIMEOUT_FACTOR}
-                      || 1;
-    $timeout_factor = 1 if $timeout_factor < 1;
-    $timeout_factor = $1 if $timeout_factor =~ /^(\d+)$/;
-
     # Valgrind slows perl way down so give it more time before dying.
-    $timeout_factor = 10 if $timeout_factor < 10 && $ENV{PERL_VALGRIND};
-
-    $timeout *= $timeout_factor;
+    $timeout *= 10 if $ENV{PERL_VALGRIND};
 
     my $pid_to_kill = $$;   # PID for this process
 
@@ -1913,16 +1743,12 @@ sub watchdog ($;$)
     # shut up use only once warning
     my $threads_on = $threads::threads && $threads::threads;
 
-    # Use a watchdog process unless 'threads' is loaded and is killable by a
-    # signal
-    if (   ! $threads_on
-        || (defined $ENV{PERL_SIGNALS} && $ENV{PERL_SIGNALS} eq "unsafe")
-        || $method eq "process")
-    {
+    # Don't use a watchdog process if 'threads' is loaded -
+    #   use a watchdog thread instead
+    if (!$threads_on || $method eq "process") {
+
         # On Windows and VMS, try launching a watchdog process
-        #   using system(1, ...) (see perlport.pod).  system() returns
-        #   immediately on these platforms with effectively a pid of the new
-        #   process
+        #   using system(1, ...) (see perlport.pod)
         if ($is_mswin || $is_vms) {
             # On Windows, try to get the 'real' PID
             if ($is_mswin) {
@@ -1936,11 +1762,12 @@ sub watchdog ($;$)
             return if ($pid_to_kill <= 0);
 
             # Launch watchdog process
+            my $watchdog;
             eval {
                 local $SIG{'__WARN__'} = sub {
-                                             _diag("Watchdog warning: $_[0]");
-                                             };
-                my $sig = ($is_vms) ? 'TERM' : 'KILL';
+                    _diag("Watchdog warning: $_[0]");
+                };
+                my $sig = $is_vms ? 'TERM' : 'KILL';
                 my $prog = "sleep($timeout);" .
                            "warn qq/# $timeout_msg" . '\n/;' .
                            "kill(q/$sig/, $pid_to_kill);";
@@ -1962,29 +1789,38 @@ sub watchdog ($;$)
                     if ($runperl =~ m/\s/) {
                         $runperl = qq{"$runperl"};
                     }
-                    $watchdog_process =
-                                system({ $runperl } 1, $runperl, '-e', $prog);
+                    $watchdog = system({ $runperl } 1, $runperl, '-e', $prog);
                 }
                 else {
                     my $cmd = _create_runperl(prog => $prog);
-                    $watchdog_process = system(1, $cmd);
+                    $watchdog = system(1, $cmd);
                 }
             };
-
-            if ($@ || $watchdog_process <= 0) {
-                $@ = "\n$@" if $@;
-                _diag("Failed to start watchdog$@\nTrying alternate method");
-                undef($watchdog_process);
-                goto WATCHDOG_VIA_ALARM;
+            if ($@ || ($watchdog <= 0)) {
+                _diag('Failed to start watchdog');
+                _diag($@) if $@;
+                undef($watchdog);
+                return;
             }
 
+            # Add END block to parent to terminate and
+            #   clean up watchdog process
+            eval("END { local \$! = 0; local \$? = 0;
+                        wait() if kill('KILL', $watchdog); };");
             return;
         }
 
         # Try using fork() to generate a watchdog process
-        eval { $watchdog_process = fork() };
-        if (defined($watchdog_process)) {
-            return if $watchdog_process;  # Parent process
+        my $watchdog;
+        eval { $watchdog = fork() };
+        if (defined($watchdog)) {
+            if ($watchdog) {   # Parent process
+                # Add END block to parent to terminate and
+                #   clean up watchdog process
+                eval "END { local \$! = 0; local \$? = 0;
+                            wait() if kill('KILL', $watchdog); };";
+                return;
+            }
 
             ### Watchdog process code
 
@@ -2017,18 +1853,12 @@ sub watchdog ($;$)
         # fork() failed - fall through and try using a thread
     }
 
-    # Use a watchdog thread because either 'threads' is loaded, or fork()
-    # failed
+    # Use a watchdog thread because either 'threads' is loaded,
+    #   or fork() failed
     if (eval {require threads; 1}) {
-        $watchdog_thread = 'threads'->create(sub {
+        'threads'->create(sub {
                 # Load POSIX if available
                 eval { require POSIX; };
-
-                $SIG{'KILL'} = sub { threads->exit(); };
-
-                # Detach after the signal handler is set up; the parent knows
-                # not to signal until detached.
-                'threads'->detach();
 
                 # Execute the timeout
                 my $time_left = $timeout;
@@ -2042,22 +1872,11 @@ sub watchdog ($;$)
                 POSIX::_exit(1) if (defined(&POSIX::_exit));
                 my $sig = $is_vms ? 'TERM' : 'KILL';
                 kill($sig, $pid_to_kill);
-        });
-
-        # Don't proceed until the watchdog has set up its signal handler.
-        # (Otherwise there is a possibility that we will exit with threads
-        # running.)  The watchdog tells us that the handler is set by
-        # detaching itself.  (The 'is_running()' is a fail-safe.)
-        while (     $watchdog_thread->is_running()
-               && ! $watchdog_thread->is_detached())
-        {
-            'threads'->yield();
-        }
-
+            })->detach();
         return;
     }
 
-    # If everything above fails, then just use an alarm timeout.
+    # If everything above fails, then just use an alarm timeout
 WATCHDOG_VIA_ALARM:
     if (eval { alarm($timeout); 1; }) {
         # Load POSIX if available
@@ -2065,16 +1884,14 @@ WATCHDOG_VIA_ALARM:
 
         # Alarm handler will do the actual 'killing'
         $SIG{'ALRM'} = sub {
-                             select(STDERR); $| = 1;
-                             _diag($timeout_msg);
-                             POSIX::_exit(1) if (defined(&POSIX::_exit));
-                             my $sig = ($is_vms) ? 'TERM' : 'KILL';
-                             kill($sig, $pid_to_kill);
-                           };
-        $watchdog_alarm = 1;
+            select(STDERR); $| = 1;
+            _diag($timeout_msg);
+            POSIX::_exit(1) if (defined(&POSIX::_exit));
+            my $sig = $is_vms ? 'TERM' : 'KILL';
+            kill($sig, $pid_to_kill);
+        };
     }
 }
-} # End closure
 
 # Orphaned Docker or Linux containers do not necessarily attach to PID 1. They might attach to 0 instead.
 sub is_linux_container {

@@ -2,7 +2,7 @@ use ExtUtils::MakeMaker;
 use Config;
 use strict;
 
-our $VERSION = "1.39";
+our $VERSION = "1.36";
 
 my %err = ();
 
@@ -18,11 +18,18 @@ if ($Config{gccversion} ne '' && $^O eq 'MSWin32') {
     # MinGW complains "warning: #pragma system_header ignored outside include
     # file" if the header files are processed individually, so include them
     # all in .c file and process that instead.
+    my %seen;
     open INCS, '>', 'includes.c' or
 	die "Cannot open includes.c";
     foreach $file (@files) {
 	next if $file eq 'errno.c';
 	next unless -f $file;
+	if ( $file eq 'avx512vpopcntdqvlintrin.h' || $file eq 'avx512bwintrin.h' ) {
+		# "Never use <avx512bwintrin.h> directly; include <immintrin.h> instead."
+		# "Never use <avx512vpopcntdqvlintrin.h> directly; include <immintrin.h> instead."
+		$file = 'immintrin.h';
+	}
+	next if ++$seen{$file} > 1;
 	print INCS qq[#include "$file"\n];
     }
     close INCS;
@@ -58,8 +65,7 @@ sub process_file {
             warn "Cannot open '$file'";
             return;
 	}     
-    }
-    elsif ($Config{gccversion} ne '' && $^O ne 'darwin' && $^O ne 'os390') {
+    } elsif ($Config{gccversion} ne '' && $^O !~ 'darwin' ) {
 	# With the -dM option, gcc outputs every #define it finds
 	unless(open(FH,"$Config{cc} -E -dM $Config{cppflags} $file |")) {
             warn "Cannot open '$file'";
@@ -108,7 +114,7 @@ sub default_cpp {
 }
 
 sub get_files {
-    my @file;
+    my %file = ();
     # When cross-compiling we may store a path for gcc's "sysroot" option:
     my $sysroot = $Config{sysroot} || '';
     my $linux_errno_h;
@@ -122,19 +128,19 @@ sub get_files {
 
     # VMS keeps its include files in system libraries
     if ($^O eq 'VMS') {
-	push(@file, 'Sys$Library:DECC$RTLDEF.TLB');
+	$file{'Sys$Library:DECC$RTLDEF.TLB'} = 1;
     } elsif ($^O eq 'os390') {
 	# OS/390 C compiler doesn't generate #file or #line directives
         # and it does not tag the header as 1047 (EBCDIC), so make a local
         # copy and tag it
         my $cp = `cp /usr/include/errno.h ./errno.h`;
         my $chtag = `chtag -t -cIBM-1047 ./errno.h`;
-	push(@file, './errno.h');
+	$file{'./errno.h'} = 1;
     } elsif ($Config{archname} eq 'arm-riscos') {
 	# Watch out for cross compiling for RISC OS
 	my $dep = `echo "#include <errno.h>" | gcc -E -M -`;
 	if ($dep =~ /(\S+errno\.h)/) {
-	     push(@file, $1);
+	     $file{$1} = 1;
 	}
     } elsif ($^O eq 'linux' &&
 	      $Config{gccversion} ne '' && 
@@ -142,14 +148,14 @@ sub get_files {
 	      # might be using, say, Intel's icc
 	      $linux_errno_h
 	     ) {
-	push(@file, $linux_errno_h);
+	$file{$linux_errno_h} = 1;
     } elsif ($^O eq 'haiku') {
 	# hidden in a special place
-	push(@file, '/boot/system/develop/headers/posix/errno.h');
+	$file{'/boot/system/develop/headers/posix/errno.h'} = 1;
 
     } elsif ($^O eq 'vos') {
 	# avoid problem where cpp returns non-POSIX pathnames
-	push(@file, '/system/include_library/errno.h');
+	$file{'/system/include_library/errno.h'} = 1;
     } else {
 	open(CPPI, '>', 'errno.c') or
 	    die "Cannot open errno.c";
@@ -177,28 +183,16 @@ sub get_files {
 		if (/$pat/o) {
 		   my $f = $1;
 		   $f =~ s,\\\\,/,g;
-		   push(@file, $f);
+		   $file{$f} = 1;
 		}
 	    }
 	    else {
-		push(@file, $1) if /$pat/o;
+		$file{$1} = 1 if /$pat/o;
 	    }
 	}
 	close(CPPO);
     }
-    return uniq(@file);
-}
-
-# 
-#
-sub uniq
-{
-	# At this point List::Util::uniq appears not to be usable so
-	# roll our own.
-	#
-	# Returns a list with unique values, while keeping the order
-	#
-	return do { my %seen; grep { !$seen{$_}++ } @_ };
+    return keys %file;
 }
 
 sub write_errno_pm {
@@ -246,16 +240,7 @@ sub write_errno_pm {
 		$inhibit_linemarkers;
 	    open(CPPO,"$cpp errno.c |") or
 		die "Cannot run '$cpp errno.c'";
-	} elsif ($^O eq 'os390') {
-	    # XXX This could be because the pipe is reading with the wrong
-	    # character set, so there may be a better way to solve this
-	    my $cpp = default_cpp() . $inhibit_linemarkers;
-            $cpp =~ s/ $Config{cppminus} \s* $ //x;
-	    system "$cpp errno.c > errno.i" ;
-	    open(CPPO,"<", 'errno.i') or die "Cannot open errno.i";
-            unlink 'errno.i';
-	}
-	else {
+	} else {
 	    my $cpp = default_cpp() . $inhibit_linemarkers;
 	    open(CPPO,"$cpp < errno.c |")
 		or die "Cannot exec $cpp";
@@ -281,9 +266,9 @@ sub write_errno_pm {
 	close(CPPO);
     }
 
-    # escape $Config{'archname'}, $Config{'osvers'}
-    my ($archname, $osvers) = @Config{'archname', 'osvers'};
-    $_ = quotemeta for $archname, $osvers;
+    # escape $Config{'archname'}
+    my $archname = $Config{'archname'};
+    $archname =~ s/([@%\$])/\\$1/g;
 
     # Write Errno.pm
 
@@ -307,8 +292,8 @@ EDQ
         print <<"CONFIG_CHECK_END";
 use Config;
 "\$Config{'archname'}-\$Config{'osvers'}" eq
-"$archname-$osvers" or
-	die "Errno architecture ($archname-$osvers) does not match executable architecture (\$Config{'archname'}-\$Config{'osvers'})";
+"$archname-$Config{'osvers'}" or
+	die "Errno architecture ($archname-$Config{'osvers'}) does not match executable architecture (\$Config{'archname'}-\$Config{'osvers'})";
 
 CONFIG_CHECK_END
 }
@@ -379,7 +364,7 @@ ESQ
 
     if ($IsMSWin32) {
 	print "    WINSOCK => [qw(\n";
-	$k = join(" ", grep { /^WSAE/ } sort keys %err);
+	$k = join(" ", grep { /^WSAE/ } keys %err);
 	$k =~ s/(.{50,70})\s/$1\n\t/g;
 	print "\t",$k,"\n    )],\n";
     }

@@ -24,24 +24,24 @@
 #include "EXTERN.h"
 #define PERL_IN_UTIL_C
 #include "perl.h"
+#ifdef PERL_IOS
+# include "ios/core/ios_pseudofork.h"
+#endif
 #include "reentr.h"
 
 #if defined(USE_PERLIO)
 #include "perliol.h" /* For PerlIOUnix_refcnt */
 #endif
 
+#ifndef PERL_MICRO
 #include <signal.h>
 #ifndef SIG_ERR
 # define SIG_ERR ((Sighandler_t) -1)
 #endif
+#endif
 
 #include <math.h>
 #include <stdlib.h>
-
-/* For get_entropy() on non-Linux systems (MacOS, Android) we need sys/random.h */
-#ifdef I_SYS_RANDOM
-#include <sys/random.h>
-#endif
 
 #ifdef __Lynx__
 /* Missing protos on LynxOS */
@@ -98,7 +98,7 @@ S_maybe_protect_rw(pTHX_ struct perl_memory_debug_header *header)
 {
     if (header->readonly
      && mprotect(header, header->size, PROT_READ|PROT_WRITE))
-        warn("mprotect for COW string %p %lu failed with %d",
+        Perl_warn(aTHX_ "mprotect for COW string %p %lu failed with %d",
                          header, header->size, errno);
 }
 
@@ -107,7 +107,7 @@ S_maybe_protect_ro(pTHX_ struct perl_memory_debug_header *header)
 {
     if (header->readonly
      && mprotect(header, header->size, PROT_READ))
-        warn("mprotect RW for COW string %p %lu failed with %d",
+        Perl_warn(aTHX_ "mprotect RW for COW string %p %lu failed with %d",
                          header, header->size, errno);
 }
 # define maybe_protect_rw(foo) S_maybe_protect_rw(aTHX_ foo)
@@ -126,23 +126,6 @@ S_maybe_protect_ro(pTHX_ struct perl_memory_debug_header *header)
 # endif
 #endif
 
-/* Sanity check: Format strings must not be empty */
-STATIC_ASSERT_DECL(sizeof I32df > 1);
-STATIC_ASSERT_DECL(sizeof U32of > 1);
-STATIC_ASSERT_DECL(sizeof U32uf > 1);
-STATIC_ASSERT_DECL(sizeof U32xf > 1);
-STATIC_ASSERT_DECL(sizeof U32Xf > 1);
-STATIC_ASSERT_DECL(sizeof IVdf > 1);
-STATIC_ASSERT_DECL(sizeof UVuf > 1);
-STATIC_ASSERT_DECL(sizeof UVof > 1);
-STATIC_ASSERT_DECL(sizeof UVxf > 1);
-STATIC_ASSERT_DECL(sizeof UVXf > 1);
-STATIC_ASSERT_DECL(sizeof NVef > 1);
-STATIC_ASSERT_DECL(sizeof NVff > 1);
-STATIC_ASSERT_DECL(sizeof NVgf > 1);
-STATIC_ASSERT_DECL(sizeof Gid_t_f > 1);
-STATIC_ASSERT_DECL(sizeof Uid_t_f > 1);
-
 /*
 =for apidoc_section $memory
 =for apidoc safesysmalloc
@@ -154,8 +137,6 @@ Paranoid version of system's malloc()
 Malloc_t
 Perl_safesysmalloc(MEM_SIZE size)
 {
-    PERL_ARGS_ASSERT_SAFESYSMALLOC;
-
 #ifdef ALWAYS_NEED_THX
     dTHX;
 #endif
@@ -229,7 +210,7 @@ Perl_safesysmalloc(MEM_SIZE size)
             if (PL_nomemok)
                 ptr =  NULL;
             else
-                croak_no_mem_ext(STR_WITH_LEN("util:safesysmalloc"));
+                croak_no_mem();
         }
     }
     return ptr;
@@ -245,8 +226,6 @@ Paranoid version of system's realloc()
 Malloc_t
 Perl_safesysrealloc(Malloc_t where,MEM_SIZE size)
 {
-    PERL_ARGS_ASSERT_SAFESYSREALLOC;
-
 #ifdef ALWAYS_NEED_THX
     dTHX;
 #endif
@@ -266,7 +245,6 @@ Perl_safesysrealloc(Malloc_t where,MEM_SIZE size)
     }
     else {
         dSAVE_ERRNO;
-        PERL_DEB(UV was_where = PTR2UV(where)); /* used in diags below */
 #ifdef USE_MDH
         where = (Malloc_t)((char*)where-PERL_MEMORY_DEBUG_HEADER_SIZE);
         if (size + PERL_MEMORY_DEBUG_HEADER_SIZE < size)
@@ -278,8 +256,8 @@ Perl_safesysrealloc(Malloc_t where,MEM_SIZE size)
 
 # ifdef PERL_TRACK_MEMPOOL
             if (header->interpreter != aTHX) {
-                croak("panic: realloc %p from wrong pool, %p!=%p",
-                                     where, header->interpreter, aTHX);
+                Perl_croak_nocontext("panic: realloc from wrong pool, %p!=%p",
+                                     header->interpreter, aTHX);
             }
             assert(header->next->prev == header);
             assert(header->prev->next == header);
@@ -298,8 +276,7 @@ Perl_safesysrealloc(Malloc_t where,MEM_SIZE size)
 #endif
 #ifdef DEBUGGING
         if ((SSize_t)size < 0)
-            croak("panic: realloc %p , size=%" UVuf,
-                                 where, (UV)size);
+            Perl_croak_nocontext("panic: realloc, size=%" UVuf, (UV)size);
 #endif
 #ifdef PERL_DEBUG_READONLY_COW
         if ((ptr = mmap(0, size, PROT_READ|PROT_WRITE,
@@ -352,7 +329,7 @@ Perl_safesysrealloc(Malloc_t where,MEM_SIZE size)
     /* In particular, must do that fixup above before logging anything via
      *printf(), as it can reallocate memory, which can cause SEGVs.  */
 
-        DEBUG_m(PerlIO_printf(Perl_debug_log, "0x%" UVxf ": (%05ld) rfree\n",was_where,(long)PL_an++));
+        DEBUG_m(PerlIO_printf(Perl_debug_log, "0x%" UVxf ": (%05ld) rfree\n",PTR2UV(where),(long)PL_an++));
         DEBUG_m(PerlIO_printf(Perl_debug_log, "0x%" UVxf ": (%05ld) realloc %ld bytes\n",PTR2UV(ptr),(long)PL_an++,(long)size));
 
         if (ptr == NULL) {
@@ -366,7 +343,7 @@ Perl_safesysrealloc(Malloc_t where,MEM_SIZE size)
                 if (PL_nomemok)
                     ptr = NULL;
                 else
-                    croak_no_mem_ext(STR_WITH_LEN("util:safesysrealloc"));
+                    croak_no_mem();
             }
         }
     }
@@ -383,8 +360,6 @@ Safe version of system's free()
 Free_t
 Perl_safesysfree(Malloc_t where)
 {
-    PERL_ARGS_ASSERT_SAFESYSFREE;
-
 #ifdef ALWAYS_NEED_THX
     dTHX;
 #endif
@@ -401,19 +376,18 @@ Perl_safesysfree(Malloc_t where)
 # endif
 # ifdef PERL_TRACK_MEMPOOL
             if (header->interpreter != aTHX) {
-                croak("panic: free %p from wrong pool, %p!=%p",
-                                     where, header->interpreter, aTHX);
+                Perl_croak_nocontext("panic: free from wrong pool, %p!=%p",
+                                     header->interpreter, aTHX);
             }
             if (!header->prev) {
-                croak("panic: duplicate free");
+                Perl_croak_nocontext("panic: duplicate free");
             }
             if (!(header->next))
-                croak("panic: bad free of %p, header->next==NULL",
-                                     where);
+                Perl_croak_nocontext("panic: bad free, header->next==NULL");
             if (header->next->prev != header || header->prev->next != header) {
-                croak("panic: bad free of %p, ->next->prev=%p, "
+                Perl_croak_nocontext("panic: bad free, ->next->prev=%p, "
                                      "header=%p, ->prev->next=%p",
-                                     where, header->next->prev, header,
+                                     header->next->prev, header,
                                      header->prev->next);
             }
             /* Unlink us from the chain.  */
@@ -456,8 +430,6 @@ Safe version of system's calloc()
 Malloc_t
 Perl_safesyscalloc(MEM_SIZE count, MEM_SIZE size)
 {
-    PERL_ARGS_ASSERT_SAFESYSCALLOC;
-
 #ifdef ALWAYS_NEED_THX
     dTHX;
 #endif
@@ -482,7 +454,7 @@ Perl_safesyscalloc(MEM_SIZE count, MEM_SIZE size)
 #endif
 #ifdef DEBUGGING
     if ((SSize_t)size < 0 || (SSize_t)count < 0)
-        croak("panic: calloc, size=%" UVuf ", count=%" UVuf,
+        Perl_croak_nocontext("panic: calloc, size=%" UVuf ", count=%" UVuf,
                              (UV)size, (UV)count);
 #endif
 #ifdef PERL_DEBUG_READONLY_COW
@@ -542,7 +514,7 @@ Perl_safesyscalloc(MEM_SIZE count, MEM_SIZE size)
 #endif
         if (PL_nomemok)
             return NULL;
-        croak_no_mem_ext(STR_WITH_LEN("util:safesyscalloc"));
+        croak_no_mem();
     }
 }
 
@@ -588,7 +560,7 @@ Free_t   Perl_mfree (Malloc_t where)
 /* This is the value stored in *retlen in the two delimcpy routines below when
  * there wasn't enough room in the destination to store everything it was asked
  * to.  The value is deliberately very large so that hopefully if code uses it
- * unquestioningly to access memory, it will likely segfault.  And it is small
+ * unquestioninly to access memory, it will likely segfault.  And it is small
  * enough that if the caller does some arithmetic on it before accessing, it
  * won't overflow into a small legal number. */
 #define DELIMCPY_OUT_OF_BOUNDS_RET  I32_MAX
@@ -625,12 +597,15 @@ Perl_delimcpy_no_escape(char *to, const char *to_end,
                         const char *from, const char *from_end,
                         const int delim, I32 *retlen)
 {
+    const char * delim_pos;
+    Ptrdiff_t from_len = from_end - from;
+    Ptrdiff_t to_len = to_end - to;
+    SSize_t copy_len;
+
     PERL_ARGS_ASSERT_DELIMCPY_NO_ESCAPE;
 
-    const char * delim_pos;
-    ptrdiff_t from_len = from_end - from;
-    ptrdiff_t to_len = to_end - to;
-    SSize_t copy_len;
+    assert(from_len >= 0);
+    assert(to_len >= 0);
 
     /* Look for the first delimiter in the source */
     delim_pos = (const char *) memchr(from, delim, from_len);
@@ -664,7 +639,7 @@ Perl_delimcpy_no_escape(char *to, const char *to_end,
 Copy a source buffer to a destination buffer, stopping at (but not including)
 the first occurrence in the source of an unescaped (defined below) delimiter
 byte, C<delim>.  The source is the bytes between S<C<from> and C<from_end> -
-1> inclusive.  Similarly, the dest is C<to> up through C<to_end>.
+1>.  Similarly, the dest is C<to> up to C<to_end>.
 
 The number of bytes copied is written to C<*retlen>.
 
@@ -727,11 +702,13 @@ Perl_delimcpy(char *to, const char *to_end,
               const char *from, const char *from_end,
               const int delim, I32 *retlen)
 {
-    PERL_ARGS_ASSERT_DELIMCPY;
-
     const char * const orig_to = to;
-    ptrdiff_t copy_len = 0;
+    Ptrdiff_t copy_len = 0;
     bool stopped_early = FALSE;     /* Ran out of room to copy to */
+
+    PERL_ARGS_ASSERT_DELIMCPY;
+    assert(from_end >= from);
+    assert(to_end >= to);
 
     /* Don't use the loop for the trivial case of the first character being the
      * delimiter; otherwise would have to worry inside the loop about backing
@@ -774,7 +751,7 @@ Perl_delimcpy(char *to, const char *to_end,
             /* If the number of backslashes is even, they just escape one
              * another, leaving the delimiter unescaped, and stopping the copy.
              * */
-            if (isEVEN(delim_pos - (backslash_pos + 1))) {
+            if (! ((delim_pos - (backslash_pos + 1)) & 1)) {
                 copy_len = delim_pos - from;  /* even, copy up to delimiter */
                 break;
             }
@@ -904,10 +881,10 @@ such occurrence.
 char *
 Perl_rninstr(const char *big, const char *bigend, const char *little, const char *lend)
 {
-    PERL_ARGS_ASSERT_RNINSTR;
+    const Ptrdiff_t little_len = lend - little;
+    const Ptrdiff_t big_len = bigend - big;
 
-    const ptrdiff_t little_len = lend - little;
-    const ptrdiff_t big_len = bigend - big;
+    PERL_ARGS_ASSERT_RNINSTR;
 
     /* A non-existent needle trivially matches the rightmost possible position
      * in the haystack */
@@ -1014,12 +991,12 @@ Analyzes the string in order to make fast searches on it using C<fbm_instr()>
 void
 Perl_fbm_compile(pTHX_ SV *sv, U32 flags)
 {
-    PERL_ARGS_ASSERT_FBM_COMPILE;
-
     const U8 *s;
     STRLEN i;
     STRLEN len;
     MAGIC *mg;
+
+    PERL_ARGS_ASSERT_FBM_COMPILE;
 
     if (isGV_with_GP(sv) || SvROK(sv))
         return;
@@ -1107,8 +1084,6 @@ a littlestr of "ab\n", SvTAIL matches as:
 char *
 Perl_fbm_instr(pTHX_ unsigned char *big, unsigned char *bigend, SV *littlestr, U32 flags)
 {
-    PERL_ARGS_ASSERT_FBM_INSTR;
-
     unsigned char *s;
     STRLEN l;
     const unsigned char *little = (const unsigned char *)SvPV_const(littlestr,l);
@@ -1116,6 +1091,10 @@ Perl_fbm_instr(pTHX_ unsigned char *big, unsigned char *bigend, SV *littlestr, U
     const I32 multiline = flags & FBMrf_MULTILINE;
     bool valid = SvVALID(littlestr);
     bool tail = valid ? cBOOL(SvTAIL(littlestr)) : FALSE;
+
+    PERL_ARGS_ASSERT_FBM_INSTR;
+
+    assert(bigend >= big);
 
     if ((STRLEN)(bigend - big) < littlelen) {
         if (     tail
@@ -1326,8 +1305,6 @@ Perl_fbm_instr(pTHX_ unsigned char *big, unsigned char *bigend, SV *littlestr, U
 const char *
 Perl_cntrl_to_mnemonic(const U8 c)
 {
-    PERL_ARGS_ASSERT_CNTRL_TO_MNEMONIC;
-
     /* Returns the mnemonic string that represents character 'c', if one
      * exists; NULL otherwise.  The only ones that exist for the purposes of
      * this routine are a few control characters */
@@ -1345,14 +1322,92 @@ Perl_cntrl_to_mnemonic(const U8 c)
     return NULL;
 }
 
+/* copy a string to a safe spot */
+
+/*
+=for apidoc_section $string
+=for apidoc savepv
+
+Perl's version of C<strdup()>.  Returns a pointer to a newly allocated
+string which is a duplicate of C<pv>.  The size of the string is
+determined by C<strlen()>, which means it may not contain embedded C<NUL>
+characters and must have a trailing C<NUL>.  To prevent memory leaks, the
+memory allocated for the new string needs to be freed when no longer needed.
+This can be done with the C<L</Safefree>> function, or
+L<C<SAVEFREEPV>|perlguts/SAVEFREEPV(p)>.
+
+On some platforms, Windows for example, all allocated memory owned by a thread
+is deallocated when that thread ends.  So if you need that not to happen, you
+need to use the shared memory functions, such as C<L</savesharedpv>>.
+
+=cut
+*/
+
+char *
+Perl_savepv(pTHX_ const char *pv)
+{
+    PERL_UNUSED_CONTEXT;
+    if (!pv)
+        return NULL;
+    else {
+        char *newaddr;
+        const STRLEN pvlen = strlen(pv)+1;
+        Newx(newaddr, pvlen, char);
+        return (char*)memcpy(newaddr, pv, pvlen);
+    }
+}
+
+/* same thing but with a known length */
+
+/*
+=for apidoc savepvn
+
+Perl's version of what C<strndup()> would be if it existed.  Returns a
+pointer to a newly allocated string which is a duplicate of the first
+C<len> bytes from C<pv>, plus a trailing
+C<NUL> byte.  The memory allocated for
+the new string can be freed with the C<Safefree()> function.
+
+On some platforms, Windows for example, all allocated memory owned by a thread
+is deallocated when that thread ends.  So if you need that not to happen, you
+need to use the shared memory functions, such as C<L</savesharedpvn>>.
+
+=cut
+*/
+
+char *
+Perl_savepvn(pTHX_ const char *pv, Size_t len)
+{
+    char *newaddr;
+    PERL_UNUSED_CONTEXT;
+
+    Newx(newaddr,len+1,char);
+    /* Give a meaning to NULL pointer mainly for the use in sv_magic() */
+    if (pv) {
+        /* might not be null terminated */
+        newaddr[len] = '\0';
+        return (char *) CopyD(pv,newaddr,len,char);
+    }
+    else {
+        return (char *) ZeroD(newaddr,len+1,char);
+    }
+}
+
+/*
+=for apidoc savesharedpv
+
+A version of C<savepv()> which allocates the duplicate string in memory
+which is shared between threads.
+
+=cut
+*/
 char *
 Perl_savesharedpv(pTHX_ const char *pv)
 {
-    PERL_ARGS_ASSERT_SAVESHAREDPV;
-
     char *newaddr;
     STRLEN pvlen;
 
+    PERL_UNUSED_CONTEXT;
 
     if (!pv)
         return NULL;
@@ -1360,32 +1415,87 @@ Perl_savesharedpv(pTHX_ const char *pv)
     pvlen = strlen(pv)+1;
     newaddr = (char*)PerlMemShared_malloc(pvlen);
     if (!newaddr) {
-        croak_no_mem_ext(STR_WITH_LEN("util:savesharedpv"));
+        croak_no_mem();
     }
     return (char*)memcpy(newaddr, pv, pvlen);
 }
 
+/*
+=for apidoc savesharedpvn
+
+A version of C<savepvn()> which allocates the duplicate string in memory
+which is shared between threads.  (With the specific difference that a C<NULL>
+pointer is not acceptable)
+
+=cut
+*/
 char *
 Perl_savesharedpvn(pTHX_ const char *const pv, const STRLEN len)
 {
-    PERL_ARGS_ASSERT_SAVESHAREDPVN;
-
     char *const newaddr = (char*)PerlMemShared_malloc(len + 1);
 
+    PERL_UNUSED_CONTEXT;
+    /* PERL_ARGS_ASSERT_SAVESHAREDPVN; */
+
     if (!newaddr) {
-        croak_no_mem_ext(STR_WITH_LEN("util:savesharedpvn"));
+        croak_no_mem();
     }
     newaddr[len] = '\0';
     return (char*)memcpy(newaddr, pv, len);
 }
 
+/*
+=for apidoc savesvpv
+
+A version of C<savepv()>/C<savepvn()> which gets the string to duplicate from
+the passed in SV using C<SvPV()>
+
+On some platforms, Windows for example, all allocated memory owned by a thread
+is deallocated when that thread ends.  So if you need that not to happen, you
+need to use the shared memory functions, such as C<L</savesharedsvpv>>.
+
+=cut
+*/
+
+char *
+Perl_savesvpv(pTHX_ SV *sv)
+{
+    STRLEN len;
+    const char * const pv = SvPV_const(sv, len);
+    char *newaddr;
+
+    PERL_ARGS_ASSERT_SAVESVPV;
+
+    ++len;
+    Newx(newaddr,len,char);
+    return (char *) CopyD(pv,newaddr,len,char);
+}
+
+/*
+=for apidoc savesharedsvpv
+
+A version of C<savesharedpv()> which allocates the duplicate string in
+memory which is shared between threads.
+
+=cut
+*/
+
+char *
+Perl_savesharedsvpv(pTHX_ SV *sv)
+{
+    STRLEN len;
+    const char * const pv = SvPV_const(sv, len);
+
+    PERL_ARGS_ASSERT_SAVESHAREDSVPV;
+
+    return savesharedpvn(pv, len);
+}
+
 /* the SV for Perl_form() and mess() is not kept in an arena */
 
-static SV *
+STATIC SV *
 S_mess_alloc(pTHX)
 {
-    PERL_ARGS_ASSERT_MESS_ALLOC;
-
     SV *sv;
     XPVMG *any;
 
@@ -1410,11 +1520,10 @@ S_mess_alloc(pTHX)
 char *
 Perl_form_nocontext(const char* pat, ...)
 {
-    PERL_ARGS_ASSERT_FORM_NOCONTEXT;
-    dTHXa(NULL);
-
+    dTHX;
     char *retval;
     va_list args;
+    PERL_ARGS_ASSERT_FORM_NOCONTEXT;
     va_start(args, pat);
     retval = vform(pat, &args);
     va_end(args);
@@ -1426,30 +1535,26 @@ Perl_form_nocontext(const char* pat, ...)
 =for apidoc_section $display
 =for apidoc form
 =for apidoc_item form_nocontext
-=for apidoc_item vform
 
-These each take a sprintf-style format pattern and conventional
+These take a sprintf-style format pattern and conventional
 (non-SV) arguments and return the formatted string.
 
-    (char *) form(const char* pat, ...)
+    (char *) Perl_form(pTHX_ const char* pat, ...)
 
-They can be used any place a string (char *) is required:
+can be used any place a string (char *) is required:
 
-    char * s = form_nocontext("%d.%d", major, minor);
+    char * s = Perl_form("%d.%d",major,minor);
 
-They each return a temporary that will be freed "soon", automatically by the
-system, at the same time that SVs operated on by C<L</sv_2mortal>> are freed.
+They use a single (per-thread) private buffer so if you want to format several
+strings you must explicitly copy the earlier strings away (and free the copies
+when you are done).
 
-Use the result immediately, or copy to a stable place for longer retention.
-This is contrary to the incorrect previous documentation of these that claimed
-that the return was a single per-thread buffer.  That was (and is) actually
-true only when these are called during global destruction.
+The two forms differ only in that C<form_nocontext> does not take a thread
+context (C<aTHX>) parameter, so is used in situations where the caller doesn't
+already have the thread context.
 
-__PLAIN_vs_NOCONTEXT_wording__(form)
-
-C<vform> is the same as C<form> except the arguments are a C<va_list>.
-It does need a thread context parameter, but that is supplied
-automatically when called without the C<Perl_> prefix.
+=for apidoc vform
+Like C<L</form>> but but the arguments are an encapsulated argument list.
 
 =cut
 */
@@ -1457,10 +1562,9 @@ automatically when called without the C<Perl_> prefix.
 char *
 Perl_form(pTHX_ const char* pat, ...)
 {
-    PERL_ARGS_ASSERT_FORM;
-
     char *retval;
     va_list args;
+    PERL_ARGS_ASSERT_FORM;
     va_start(args, pat);
     retval = vform(pat, &args);
     va_end(args);
@@ -1470,10 +1574,8 @@ Perl_form(pTHX_ const char* pat, ...)
 char *
 Perl_vform(pTHX_ const char *pat, va_list *args)
 {
-    PERL_ARGS_ASSERT_VFORM;
-    GET_aTHX_if_NULL;
-
     SV * const sv = mess_alloc();
+    PERL_ARGS_ASSERT_VFORM;
     sv_vsetpvfn(sv, pat, strlen(pat), args, NULL, 0, NULL);
     return SvPVX(sv);
 }
@@ -1481,22 +1583,19 @@ Perl_vform(pTHX_ const char *pat, va_list *args)
 /*
 =for apidoc mess
 =for apidoc_item mess_nocontext
-=for apidoc_item vmess
 
-These each take a sprintf-style format pattern and argument list, which are
-used to generate a string message.  If the message does not end with a newline,
-then it will be extended with some indication of the current location in the
-code, as described for C<L</mess_sv>>.
-
-__PLAIN_vs_NOCONTEXT_wording__(mess)
-
-C<vmess> is the same as C<mess> except the arguments are a C<va_list>.
-It needs a thread context parameter only when called with the
-C<Perl_> prefix.
+These take a sprintf-style format pattern and argument list, which are used to
+generate a string message.  If the message does not end with a newline, then it
+will be extended with some indication of the current location in the code, as
+described for C<L</mess_sv>>.
 
 Normally, the resulting message is returned in a new mortal SV.
 But during global destruction a single SV may be shared between uses of
 this function.
+
+The two forms differ only in that C<mess_nocontext> does not take a thread
+context (C<aTHX>) parameter, so is used in situations where the caller doesn't
+already have the thread context.
 
 =cut
 */
@@ -1505,12 +1604,10 @@ this function.
 SV *
 Perl_mess_nocontext(const char *pat, ...)
 {
-    PERL_ARGS_ASSERT_MESS_NOCONTEXT;
-    dTHXa(NULL);
-
+    dTHX;
     SV *retval;
-
     va_list args;
+    PERL_ARGS_ASSERT_MESS_NOCONTEXT;
     va_start(args, pat);
     retval = vmess(pat, &args);
     va_end(args);
@@ -1521,86 +1618,29 @@ Perl_mess_nocontext(const char *pat, ...)
 SV *
 Perl_mess(pTHX_ const char *pat, ...)
 {
-    PERL_ARGS_ASSERT_MESS;
-
     SV *retval;
     va_list args;
+    PERL_ARGS_ASSERT_MESS;
     va_start(args, pat);
     retval = vmess(pat, &args);
     va_end(args);
     return retval;
 }
 
-/*
-=for apidoc closest_cop
-
-Returns the closest COP to the current OP (C<curop>), given the last COP
-seen (C<cop>), a starting OP (C<o>), and a traversal option (C<opnext>).
-
-The function walks the optree from the starting OP, calling itself
-recursively if required, until the walk is exhausted. The best candidate
-COP should then be returned.
-
-This function is typically used by C<Perl_sv_mess> to find the correct
-source code file name and line number to emit in a warning or fatal
-message, or by C<pp_caller> to populate its return values.
-
-The most recently seen COP (C<cop>) is unsuitable in situations such as:
-
-=over
-
-=item *
-C<caller()> needs the most recent COP in a sub I<caller's> context.
-
-=item *
-A closer COP existed, but was nulled out during compilation.
-
-=back
-
-=cut
-*/
-
 const COP*
 Perl_closest_cop(pTHX_ const COP *cop, const OP *o, const OP *curop,
                        bool opnext)
 {
-    PERL_ARGS_ASSERT_CLOSEST_COP;
-
     /* Look for curop starting from o.  cop is the last COP we've seen. */
     /* opnext means that curop is actually the ->op_next of the op we are
        seeking. */
 
-    if (!o || !curop || (!opnext && o == curop) )
+    PERL_ARGS_ASSERT_CLOSEST_COP;
+
+    if (!o || !curop || (
+        opnext ? o->op_next == curop && o->op_type != OP_SCOPE : o == curop
+    ))
         return cop;
-
-    if (opnext && o->op_next == curop) {
-        /* COPs in branches of LOGOPs are frequently nulled out during
-         * compilation/optimization, so these branches should definitely
-         * be checked to pick up any relevent such COP, as otherwise it's
-         * easy for the returned cop to refer to a line in source code
-         * far away from the line where PL_op came from.
-         *
-         * For example, consider the elsif branch here:
-         *     if ($condition) {
-         *         # Many lines
-         *     } elsif ($other) {
-         *         warn "Boop";
-         *     }
-         *
-         * cop is likely to be the OP_NEXTSTATE prior to the this optree.
-         * o is likely to be an OP_NULL with a LOGOP kid. The elsif
-         * branch will start with an OP_SCOPE, and the first OP_NEXTSTATE
-         * inside it will have been nulled out and is an ex-nextstate.
-         * */
-        if (! ( (o->op_flags & OPf_KIDS) && (
-                     o->op_type  == OP_NULL
-                  || o->op_type  == OP_SCOPE
-                  || o->op_type  == OP_LINESEQ
-                  || OP_CLASS(o) == OA_LOGOP
-            )))
-            return cop;
-    }
-
 
     if (o->op_flags & OPf_KIDS) {
         const OP *kid;
@@ -1653,8 +1693,6 @@ required) to modify and return C<basemsg> instead of allocating a new SV.
 SV *
 Perl_mess_sv(pTHX_ SV *basemsg, bool consume)
 {
-    PERL_ARGS_ASSERT_MESS_SV;
-
     SV *sv;
 
 #if defined(USE_C_BACKTRACE) && defined(USE_C_BACKTRACE_ON_ERROR)
@@ -1666,10 +1704,12 @@ Perl_mess_sv(pTHX_ SV *basemsg, bool consume)
             && grok_atoUV(ws, &wi, NULL)
             && wi <= PERL_INT_MAX
         ) {
-            dump_c_backtrace(Perl_debug_log, (int)wi, 1);
+            Perl_dump_c_backtrace(aTHX_ Perl_debug_log, (int)wi, 1);
         }
     }
 #endif
+
+    PERL_ARGS_ASSERT_MESS_SV;
 
     if (SvROK(basemsg)) {
         if (consume) {
@@ -1705,8 +1745,8 @@ Perl_mess_sv(pTHX_ SV *basemsg, bool consume)
                 cop = PL_curcop;
 
             if (CopLINE(cop))
-                sv_catpvf(sv, " at %s line %" LINE_Tf,
-                                OutCopFILE(cop), CopLINE(cop));
+                Perl_sv_catpvf(aTHX_ sv, " at %s line %" IVdf,
+                                OutCopFILE(cop), (IV)CopLINE(cop));
         }
 
         /* Seems that GvIO() can be untrustworthy during global destruction. */
@@ -1716,10 +1756,10 @@ Perl_mess_sv(pTHX_ SV *basemsg, bool consume)
             STRLEN l;
             const bool line_mode = (RsSIMPLE(PL_rs) &&
                                    *SvPV_const(PL_rs,l) == '\n' && l == 1);
-            sv_catpvf(sv, ", <%" SVf "> %s %" IVdf,
+            Perl_sv_catpvf(aTHX_ sv, ", <%" SVf "> %s %" IVdf,
                            SVfARG(PL_last_in_gv == PL_argvgv
                                  ? &PL_sv_no
-                                 : newSVhek_mortal(GvNAME_HEK(PL_last_in_gv))),
+                                 : sv_2mortal(newSVhek(GvNAME_HEK(PL_last_in_gv)))),
                            line_mode ? "line" : "chunk",
                            (IV)IoLINES(GvIOp(PL_last_in_gv)));
         }
@@ -1730,13 +1770,29 @@ Perl_mess_sv(pTHX_ SV *basemsg, bool consume)
     return sv;
 }
 
+/*
+=for apidoc vmess
+
+C<pat> and C<args> are a sprintf-style format pattern and encapsulated
+argument list, respectively.  These are used to generate a string message.  If
+the
+message does not end with a newline, then it will be extended with
+some indication of the current location in the code, as described for
+L</mess_sv>.
+
+Normally, the resulting message is returned in a new mortal SV.
+During global destruction a single SV may be shared between uses of
+this function.
+
+=cut
+*/
+
 SV *
 Perl_vmess(pTHX_ const char *pat, va_list *args)
 {
-    PERL_ARGS_ASSERT_VMESS;
-    GET_aTHX_if_NULL;
-
     SV * const sv = mess_alloc();
+
+    PERL_ARGS_ASSERT_VMESS;
 
     sv_vsetpvfn(sv, pat, strlen(pat), args, NULL, 0, NULL);
     return mess_sv(sv, 1);
@@ -1745,15 +1801,15 @@ Perl_vmess(pTHX_ const char *pat, va_list *args)
 void
 Perl_write_to_stderr(pTHX_ SV* msv)
 {
-    PERL_ARGS_ASSERT_WRITE_TO_STDERR;
-
     IO *io;
     MAGIC *mg;
 
-    if (PL_stderrgv && SvREFCNT(PL_stderrgv)
+    PERL_ARGS_ASSERT_WRITE_TO_STDERR;
+
+    if (PL_stderrgv && SvREFCNT(PL_stderrgv) 
         && (io = GvIO(PL_stderrgv))
-        && (mg = SvTIED_mg((const SV *)io, PERL_MAGIC_tiedscalar)))
-        magic_methcall(MUTABLE_SV(io), mg, SV_CONST(PRINT),
+        && (mg = SvTIED_mg((const SV *)io, PERL_MAGIC_tiedscalar))) 
+        Perl_magic_methcall(aTHX_ MUTABLE_SV(io), mg, SV_CONST(PRINT),
                             G_SCALAR | G_DISCARD | G_WRITING_TO_STDERR, 1, msv);
     else {
         PerlIO * const serr = Perl_error_log;
@@ -1769,7 +1825,7 @@ Perl_write_to_stderr(pTHX_ SV* msv)
 
 /* Common code used in dieing and warning */
 
-static SV *
+STATIC SV *
 S_with_queued_errors(pTHX_ SV *ex)
 {
     PERL_ARGS_ASSERT_WITH_QUEUED_ERRORS;
@@ -1781,37 +1837,34 @@ S_with_queued_errors(pTHX_ SV *ex)
     return ex;
 }
 
-bool
-Perl_invoke_exception_hook(pTHX_ SV *ex, bool warn)
+STATIC bool
+S_invoke_exception_hook(pTHX_ SV *ex, bool warn)
 {
-    PERL_ARGS_ASSERT_INVOKE_EXCEPTION_HOOK;
-
     HV *stash;
     GV *gv;
     CV *cv;
-    SV *const oldhook = warn ? PL_warnhook : PL_diehook;
-    bool *const in_hook = warn ? &PL_in_diehook : &PL_in_warnhook;
+    SV **const hook = warn ? &PL_warnhook : &PL_diehook;
+    /* sv_2cv might call Perl_croak() or Perl_warner() */
+    SV * const oldhook = *hook;
 
-    if (!oldhook || oldhook == PERL_WARNHOOK_FATAL || *in_hook)
+    if (!oldhook || oldhook == PERL_WARNHOOK_FATAL)
         return FALSE;
 
     ENTER;
-    /* sv_2cv might call Perl_croak() or Perl_warner() */
-    SAVEBOOL(*in_hook);
-    *in_hook = TRUE;
+    SAVESPTR(*hook);
+    *hook = NULL;
     cv = sv_2cv(oldhook, &stash, &gv, 0);
     LEAVE;
-    if (cv && (CvROOT(cv) || CvXSUB(cv))) {
+    if (cv && !CvDEPTH(cv) && (CvROOT(cv) || CvXSUB(cv))) {
         dSP;
         SV *exarg;
 
         ENTER;
         save_re_context();
-
-        /* call_sv(cv) might call Perl_croak() or Perl_warner() */
-        SAVEBOOL(*in_hook);
-        *in_hook = TRUE;
-
+        if (warn) {
+            SAVESPTR(*hook);
+            *hook = NULL;
+        }
         exarg = newSVsv(ex);
         SvREADONLY_on(exarg);
         SAVEFREESV(exarg);
@@ -1828,6 +1881,16 @@ Perl_invoke_exception_hook(pTHX_ SV *ex, bool warn)
     return FALSE;
 }
 
+/*
+=for apidoc die_sv
+
+This behaves the same as L</croak_sv>, except for the return type.
+It should be used only where the C<OP *> return type is required.
+The function never actually returns.
+
+=cut
+*/
+
 /* silence __declspec(noreturn) warnings */
 MSVC_DIAG_IGNORE(4646 4645)
 OP *
@@ -1840,6 +1903,21 @@ Perl_die_sv(pTHX_ SV *baseex)
 }
 MSVC_DIAG_RESTORE
 
+/*
+=for apidoc      die
+=for apidoc_item die_nocontext
+
+These behave the same as L</croak>, except for the return type.
+They should be used only where the C<OP *> return type is required.
+They never actually return.
+
+The two forms differ only in that C<die_nocontext> does not take a thread
+context (C<aTHX>) parameter, so is used in situations where the caller doesn't
+already have the thread context.
+
+=cut
+*/
+
 #if defined(MULTIPLICITY)
 
 /* silence __declspec(noreturn) warnings */
@@ -1847,8 +1925,6 @@ MSVC_DIAG_IGNORE(4646 4645)
 OP *
 Perl_die_nocontext(const char* pat, ...)
 {
-    PERL_ARGS_ASSERT_DIE_NOCONTEXT;
-
     dTHX;
     va_list args;
     va_start(args, pat);
@@ -1866,8 +1942,6 @@ MSVC_DIAG_IGNORE(4646 4645)
 OP *
 Perl_die(pTHX_ const char* pat, ...)
 {
-    PERL_ARGS_ASSERT_DIE;
-
     va_list args;
     va_start(args, pat);
     vcroak(pat, &args);
@@ -1877,72 +1951,95 @@ Perl_die(pTHX_ const char* pat, ...)
 }
 MSVC_DIAG_RESTORE
 
+/*
+=for apidoc croak_sv
+
+This is an XS interface to Perl's C<die> function.
+
+C<baseex> is the error message or object.  If it is a reference, it
+will be used as-is.  Otherwise it is used as a string, and if it does
+not end with a newline then it will be extended with some indication of
+the current location in the code, as described for L</mess_sv>.
+
+The error message or object will be used as an exception, by default
+returning control to the nearest enclosing C<eval>, but subject to
+modification by a C<$SIG{__DIE__}> handler.  In any case, the C<croak_sv>
+function never returns normally.
+
+To die with a simple string message, the L</croak> function may be
+more convenient.
+
+=cut
+*/
+
 void
 Perl_croak_sv(pTHX_ SV *baseex)
 {
-    PERL_ARGS_ASSERT_CROAK_SV;
-
     SV *ex = with_queued_errors(mess_sv(baseex, 0));
+    PERL_ARGS_ASSERT_CROAK_SV;
     invoke_exception_hook(ex, FALSE);
     die_unwind(ex);
 }
 
+/*
+=for apidoc vcroak
+
+This is an XS interface to Perl's C<die> function.
+
+C<pat> and C<args> are a sprintf-style format pattern and encapsulated
+argument list.  These are used to generate a string message.  If the
+message does not end with a newline, then it will be extended with
+some indication of the current location in the code, as described for
+L</mess_sv>.
+
+The error message will be used as an exception, by default
+returning control to the nearest enclosing C<eval>, but subject to
+modification by a C<$SIG{__DIE__}> handler.  In any case, the C<croak>
+function never returns normally.
+
+For historical reasons, if C<pat> is null then the contents of C<ERRSV>
+(C<$@>) will be used as an error message or object instead of building an
+error message from arguments.  If you want to throw a non-string object,
+or build an error message in an SV yourself, it is preferable to use
+the L</croak_sv> function, which does not involve clobbering C<ERRSV>.
+
+=cut
+*/
+
 void
 Perl_vcroak(pTHX_ const char* pat, va_list *args)
 {
-    PERL_ARGS_ASSERT_VCROAK;
-    GET_aTHX_if_NULL;
-
     SV *ex = with_queued_errors(pat ? vmess(pat, args) : mess_sv(ERRSV, 0));
     invoke_exception_hook(ex, FALSE);
     die_unwind(ex);
 }
 
 /*
-=for apidoc      croak
-=for apidoc_item croak_sv
-=for apidoc_item vcroak
-=for apidoc_item die
-=for apidoc_item die_sv
+=for apidoc croak
 =for apidoc_item croak_nocontext
-=for apidoc_item die_nocontext
 
 These are XS interfaces to Perl's C<die> function.
 
-The arguments are used to generate a string message.  If the message does not
-end with a newline, it will be extended with some indication of the current
-location in the code, as described for C<L</mess_sv>>.
+They take a sprintf-style format pattern and argument list, which are used to
+generate a string message.  If the message does not end with a newline, then it
+will be extended with some indication of the current location in the code, as
+described for C<L</mess_sv>>.
 
-The error message will be used as an exception, by default returning control to
-the nearest enclosing C<eval>, but subject to modification by a
-C<$SIG{__DIE__}> handler.  In any case, none of these functions ever actually
-return normally.
+The error message will be used as an exception, by default
+returning control to the nearest enclosing C<eval>, but subject to
+modification by a C<$SIG{__DIE__}> handler.  In any case, these croak
+functions never return normally.
 
-In C<croak_sv> and C<die_sv>, C<baseex> is the error message or object.  If it
-is a reference, it will be used as-is.  Otherwise it is used as a string.
+For historical reasons, if C<pat> is null then the contents of C<ERRSV>
+(C<$@>) will be used as an error message or object instead of building an
+error message from arguments.  If you want to throw a non-string object,
+or build an error message in an SV yourself, it is preferable to use
+the C<L</croak_sv>> function, which does not involve clobbering C<ERRSV>.
 
-To die with a simple string message, one of the other forms may be more
-convenient.  These take a sprintf-style format pattern, with arguments, to
-generate the message.
-
-The arguments to C<vcroak> are specified as a C<va_list>.  The arguments to the
-remaining forms are specified as a sprintf-style list of arguments.
-
-In the non-C<_sv> forms, for historical reasons, if C<pat> is null then the
-contents of C<L</ERRSV>> (C<$@>) will be used as an error message or object
-instead of building an error message from arguments.  Use the C<_sv> forms
-instead if you want to throw a non-string object, or build an error message in
-an SV yourself; these do not involve clobbering C<ERRSV>.
-
-The difference between the C<croak> forms and the C<die> forms is only the
-return type of the functions.  The C<croak> forms return C<void>; the C<die>
-ones are listed as returning (confusingly) an S<C<OP *>>, even though they
-never actually return.  The C<die> forms should only be used when that return
-type is required.
-
-When called from outside the perl core, plain C<croak> and C<die> have always
-been the same as C<croak_nocontext> and C<die_no_context>, respectively.  That
-is now true even when called from within core.
+The two forms differ only in that C<croak_nocontext> does not take a thread
+context (C<aTHX>) parameter.  It is usually preferred as it takes up fewer
+bytes of code than plain C<Perl_croak>, and time is rarely a critical resource
+when you are about to throw an exception.
 
 =cut
 */
@@ -1951,8 +2048,6 @@ is now true even when called from within core.
 void
 Perl_croak_nocontext(const char *pat, ...)
 {
-    PERL_ARGS_ASSERT_CROAK_NOCONTEXT;
-
     dTHX;
     va_list args;
     va_start(args, pat);
@@ -1965,8 +2060,6 @@ Perl_croak_nocontext(const char *pat, ...)
 void
 Perl_croak(pTHX_ const char *pat, ...)
 {
-    PERL_ARGS_ASSERT_CROAK;
-
     va_list args;
     va_start(args, pat);
     vcroak(pat, &args);
@@ -1979,7 +2072,7 @@ Perl_croak(pTHX_ const char *pat, ...)
 
 This encapsulates a common reason for dying, generating terser object code than
 using the generic C<Perl_croak>.  It is exactly equivalent to
-C<croak("%s", PL_no_modify)> (which expands to something like
+C<Perl_croak(aTHX_ "%s", PL_no_modify)> (which expands to something like
 "Modification of a read-only value attempted").
 
 Less code used on exception code paths reduces CPU cache pressure.
@@ -1990,8 +2083,6 @@ Less code used on exception code paths reduces CPU cache pressure.
 void
 Perl_croak_no_modify(void)
 {
-    PERL_ARGS_ASSERT_CROAK_NO_MODIFY;
-
     Perl_croak_nocontext( "%s", PL_no_modify);
 }
 
@@ -1999,10 +2090,8 @@ Perl_croak_no_modify(void)
    This is typically called when malloc returns NULL.
 */
 void
-Perl_croak_no_mem_ext(const char *context, STRLEN len)
+Perl_croak_no_mem(void)
 {
-    PERL_ARGS_ASSERT_CROAK_NO_MEM_EXT;
-
     dTHX;
 
     int fd = PerlIO_fileno(Perl_error_log);
@@ -2010,100 +2099,89 @@ Perl_croak_no_mem_ext(const char *context, STRLEN len)
         SETERRNO(EBADF,RMS_IFI);
     else {
         /* Can't use PerlIO to write as it allocates memory */
-        static const char oomp[] = "Out of memory in perl:";
-        if (
-            PerlLIO_write(fd, oomp, sizeof oomp - 1) >= 0
-            && PerlLIO_write(fd, context, len) >= 0
-            && PerlLIO_write(fd, "\n", 1) >= 0
-        ) {
-            /* nop */
-        }
+        PERL_UNUSED_RESULT(PerlLIO_write(fd, PL_no_mem, sizeof(PL_no_mem)-1));
     }
     my_exit(1);
-}
-
-void
-Perl_croak_no_mem(void)
-{
-    PERL_ARGS_ASSERT_CROAK_NO_MEM;
-
-    croak_no_mem_ext(STR_WITH_LEN("???"));
 }
 
 /* does not return, used only in POPSTACK */
 void
 Perl_croak_popstack(void)
 {
-    PERL_ARGS_ASSERT_CROAK_POPSTACK;
-
     dTHX;
     PerlIO_printf(Perl_error_log, "panic: POPSTACK\n");
     my_exit(1);
 }
 
+/*
+=for apidoc warn_sv
+
+This is an XS interface to Perl's C<warn> function.
+
+C<baseex> is the error message or object.  If it is a reference, it
+will be used as-is.  Otherwise it is used as a string, and if it does
+not end with a newline then it will be extended with some indication of
+the current location in the code, as described for L</mess_sv>.
+
+The error message or object will by default be written to standard error,
+but this is subject to modification by a C<$SIG{__WARN__}> handler.
+
+To warn with a simple string message, the L</warn> function may be
+more convenient.
+
+=cut
+*/
+
 void
 Perl_warn_sv(pTHX_ SV *baseex)
 {
-    PERL_ARGS_ASSERT_WARN_SV;
-
     SV *ex = mess_sv(baseex, 0);
+    PERL_ARGS_ASSERT_WARN_SV;
     if (!invoke_exception_hook(ex, TRUE))
         write_to_stderr(ex);
 }
+
+/*
+=for apidoc vwarn
+
+This is an XS interface to Perl's C<warn> function.
+
+This is like C<L</warn>>, but C<args> are an encapsulated
+argument list.
+
+Unlike with L</vcroak>, C<pat> is not permitted to be null.
+
+=cut
+*/
 
 void
 Perl_vwarn(pTHX_ const char* pat, va_list *args)
 {
-    PERL_ARGS_ASSERT_VWARN;
-    GET_aTHX_if_NULL;
-
-    bool must_leave = PL_valuemagic_annotations;
-    if (must_leave) {
-        /* Disable value magic annotations while generating the message itself
-         * otherwise infinite recursion is easily possible
-         * TODO: This means we lose annotations during warnings. It'd be nice
-         * to permit one level of recursion but no further, but that requires
-         * more complex tracking of what's going on.
-         */
-        ENTER;
-        SAVESPTR(PL_valuemagic_annotations);
-        PL_valuemagic_annotations = NULL;
-    }
-
     SV *ex = vmess(pat, args);
+    PERL_ARGS_ASSERT_VWARN;
     if (!invoke_exception_hook(ex, TRUE))
         write_to_stderr(ex);
-
-    if (must_leave)
-        LEAVE;
 }
 
 /*
-=for apidoc      warn
+=for apidoc warn
 =for apidoc_item warn_nocontext
-=for apidoc_item warn_sv
-=for apidoc_item vwarn
 
 These are XS interfaces to Perl's C<warn> function.
 
-The arguments are used to generate a string message.  If the message does not
-end with a newline, it will be extended with some indication of the current
-location in the code, as described for C<L</mess_sv>>.
+They take a sprintf-style format pattern and argument list, which  are used to
+generate a string message.  If the message does not end with a newline, then it
+will be extended with some indication of the current location in the code, as
+described for C<L</mess_sv>>.
 
-The message or object will by default be written to standard error,
+The error message or object will by default be written to standard error,
 but this is subject to modification by a C<$SIG{__WARN__}> handler.
 
-In C<warn_sv>, C<baseex> is the message or object.  If it
-is a reference, it will be used as-is.  Otherwise it is used as a string.
+Unlike with C<L</croak>>, C<pat> is not permitted to be null.
 
-__PLAIN_vs_NOCONTEXT_wording__(warn)
-
-The arguments to C<vwarn> are specified as a C<va_list>.  The arguments to the
-remaining forms are specified as a sprintf-style list of arguments.
-
-Unlike with the C<L</croak>> functions, C<pat> is not permitted to be null.
-
-See also C<L</warner>>.
+The two forms differ only in that C<warn_nocontext> does not take a thread
+context (C<aTHX>) parameter, so is used in situations where the caller doesn't
+already have the thread context.
 
 =cut
 */
@@ -2112,10 +2190,9 @@ See also C<L</warner>>.
 void
 Perl_warn_nocontext(const char *pat, ...)
 {
-    PERL_ARGS_ASSERT_WARN_NOCONTEXT;
-    dTHXa(NULL);
-
+    dTHX;
     va_list args;
+    PERL_ARGS_ASSERT_WARN_NOCONTEXT;
     va_start(args, pat);
     vwarn(pat, &args);
     va_end(args);
@@ -2125,39 +2202,26 @@ Perl_warn_nocontext(const char *pat, ...)
 void
 Perl_warn(pTHX_ const char *pat, ...)
 {
-    PERL_ARGS_ASSERT_WARN;
-
     va_list args;
+    PERL_ARGS_ASSERT_WARN;
     va_start(args, pat);
     vwarn(pat, &args);
     va_end(args);
 }
 
 /*
-=for apidoc      warner
+=for apidoc warner
 =for apidoc_item warner_nocontext
-=for apidoc_item vwarner
-=for apidoc_item fatal_warner
-=for apidoc_item vfatal_warner
 
-These each output a warning of the specified category (or categories) given by
-C<err>, using the sprintf-style format pattern C<pat>, and the arguments.
+These output a warning of the specified category (or categories) given by
+C<err>, using the sprintf-style format pattern C<pat>, and argument list.
 
 C<err> must be one of the C<L</packWARN>>, C<packWARN2>, C<packWARN3>,
 C<packWARN4> macros populated with the appropriate number of warning
-categories.
-
-If any of the warning categories they specify is fatal, a fatal
+categories.  If any of the warning categories they specify is fatal, a fatal
 exception is thrown.
 
-C<fatal_warner> and C<vfatal_warner> act as if fatal warnings are enabled
-for the warning.  If called when there are pending compilation errors these
-functions may actually return.  They are currently used to generate "used only
-once" fatal warnings since the COP where the name being reported is no longer
-the current COP when the warning is generated and may be useful for similar
-cases.
-
-In any event, a message is generated by the pattern and arguments.  If the
+In any event a message is generated by the pattern and arguments.  If the
 message does not end with a newline, then it will be extended with some
 indication of the current location in the code, as described for L</mess_sv>.
 
@@ -2166,15 +2230,13 @@ but this is subject to modification by a C<$SIG{__WARN__}> handler.
 
 C<pat> is not permitted to be null.
 
-__PLAIN_vs_NOCONTEXT_wording__(warner)
-
-The arguments to C<vwarner> and C<vfatal_warner> are specified as a
-C<va_list>.  The arguments to the remaining forms are specified as a
-sprintf-style list of arguments.
+The two forms differ only in that C<warner_nocontext> does not take a thread
+context (C<aTHX>) parameter, so is used in situations where the caller doesn't
+already have the thread context.
 
 These functions differ from the similarly named C<L</warn>> functions, in that
 the latter are for XS code to unconditionally display a warning, whereas these
-are for code that may be compiling a perl program, and do extra checking to
+are for code that may be compiling a perl program, and does extra checking to
 see if the warning should be fatal.
 
 =for apidoc ck_warner
@@ -2190,6 +2252,8 @@ categories.
 The two forms differ only in that C<ck_warner_d> should be used if warnings for
 any of the categories are by default enabled.
 
+=for apidoc vwarner
+This is like C<L</warner>>, but C<args> are an encapsulated argument list.
 
 =cut
 */
@@ -2198,10 +2262,9 @@ any of the categories are by default enabled.
 void
 Perl_warner_nocontext(U32 err, const char *pat, ...)
 {
-    PERL_ARGS_ASSERT_WARNER_NOCONTEXT;
-    dTHXa(NULL);
-
+    dTHX; 
     va_list args;
+    PERL_ARGS_ASSERT_WARNER_NOCONTEXT;
     va_start(args, pat);
     vwarner(err, pat, &args);
     va_end(args);
@@ -2212,7 +2275,6 @@ void
 Perl_ck_warner_d(pTHX_ U32 err, const char* pat, ...)
 {
     PERL_ARGS_ASSERT_CK_WARNER_D;
-    GET_aTHX_if_NULL;
 
     if (Perl_ckwarn_d(aTHX_ err)) {
         va_list args;
@@ -2226,7 +2288,6 @@ void
 Perl_ck_warner(pTHX_ U32 err, const char* pat, ...)
 {
     PERL_ARGS_ASSERT_CK_WARNER;
-    GET_aTHX_if_NULL;
 
     if (Perl_ckwarn(aTHX_ err)) {
         va_list args;
@@ -2239,9 +2300,8 @@ Perl_ck_warner(pTHX_ U32 err, const char* pat, ...)
 void
 Perl_warner(pTHX_ U32  err, const char* pat,...)
 {
-    PERL_ARGS_ASSERT_WARNER;
-
     va_list args;
+    PERL_ARGS_ASSERT_WARNER;
     va_start(args, pat);
     vwarner(err, pat, &args);
     va_end(args);
@@ -2251,44 +2311,22 @@ void
 Perl_vwarner(pTHX_ U32  err, const char* pat, va_list* args)
 {
     PERL_ARGS_ASSERT_VWARNER;
-    GET_aTHX_if_NULL;
-
     if (
         (PL_warnhook == PERL_WARNHOOK_FATAL || ckDEAD(err)) &&
         !(PL_in_eval & EVAL_KEEPERR)
     ) {
-        vfatal_warner(err, pat, args);
+        SV * const msv = vmess(pat, args);
+
+        if (PL_parser && PL_parser->error_count) {
+            qerror(msv);
+        }
+        else {
+            invoke_exception_hook(msv, FALSE);
+            die_unwind(msv);
+        }
     }
     else {
-        vwarn(pat, args);
-    }
-}
-
-void
-Perl_fatal_warner(pTHX_ U32 err, const char *pat, ...)
-{
-    PERL_ARGS_ASSERT_FATAL_WARNER;
-
-    va_list args;
-    va_start(args, pat);
-    vfatal_warner(err, pat, &args);
-    va_end(args);
-}
-
-void
-Perl_vfatal_warner(pTHX_ U32 err UNUSED, const char *pat, va_list *args)
-{
-    PERL_ARGS_ASSERT_VFATAL_WARNER;
-    GET_aTHX_if_NULL;
-
-    SV * const msv = vmess(pat, args);
-
-    if (PL_parser && PL_parser->error_count) {
-        defer_error(msv);
-    }
-    else {
-        invoke_exception_hook(msv, FALSE);
-        die_unwind(msv);
+        Perl_vwarn(aTHX_ pat, args);
     }
 }
 
@@ -2297,9 +2335,6 @@ Perl_vfatal_warner(pTHX_ U32 err UNUSED, const char *pat, va_list *args)
 bool
 Perl_ckwarn(pTHX_ U32 w)
 {
-    PERL_ARGS_ASSERT_CKWARN;
-    GET_aTHX_if_NULL;
-
     /* If lexical warnings have not been set, use $^W.  */
     if (isLEXWARN_off)
         return PL_dowarn & G_WARN_ON;
@@ -2312,9 +2347,6 @@ Perl_ckwarn(pTHX_ U32 w)
 bool
 Perl_ckwarn_d(pTHX_ U32 w)
 {
-    PERL_ARGS_ASSERT_CKWARN_D;
-    GET_aTHX_if_NULL;
-
     /* If lexical warnings have not been set then default classes warn.  */
     if (isLEXWARN_off)
         return TRUE;
@@ -2325,8 +2357,6 @@ Perl_ckwarn_d(pTHX_ U32 w)
 static bool
 S_ckwarn_common(pTHX_ U32 w)
 {
-    PERL_ARGS_ASSERT_CKWARN_COMMON;
-
     if (PL_curcop->cop_warnings == pWARN_ALL)
         return TRUE;
 
@@ -2344,7 +2374,7 @@ S_ckwarn_common(pTHX_ U32 w)
     } else if (!unpackWARN3(w)) {
         assert(!unpackWARN4(w));
     }
-
+        
     /* Right, dealt with all the special cases, which are implemented as non-
        pointers, so there is a pointer to a real warnings mask.  */
     do {
@@ -2355,19 +2385,23 @@ S_ckwarn_common(pTHX_ U32 w)
     return FALSE;
 }
 
-char *
-Perl_new_warnings_bitfield(pTHX_ char *buffer, const char *const bits,
+/* Set buffer=NULL to get a new one.  */
+STRLEN *
+Perl_new_warnings_bitfield(pTHX_ STRLEN *buffer, const char *const bits,
                            STRLEN size) {
+    const MEM_SIZE len_wanted =
+        sizeof(STRLEN) + (size > WARNsize ? size : WARNsize);
+    PERL_UNUSED_CONTEXT;
     PERL_ARGS_ASSERT_NEW_WARNINGS_BITFIELD;
 
-    const MEM_SIZE len_wanted = (size > WARNsize ? size : WARNsize);
-
-    /* pass in null as the source string as we will do the
-     * copy ourselves. */
-    buffer = rcpv_new(NULL, len_wanted, RCPVf_NO_COPY);
-    Copy(bits, buffer, size, char);
+    buffer = (STRLEN*)
+        (specialWARN(buffer) ?
+         PerlMemShared_malloc(len_wanted) :
+         PerlMemShared_realloc(buffer, len_wanted));
+    buffer[0] = size;
+    Copy(bits, (buffer + 1), size, char);
     if (size < WARNsize)
-        Zero(buffer + size, WARNsize - size, char);
+        Zero((char *)(buffer + 1) + size, WARNsize - size, char);
     return buffer;
 }
 
@@ -2430,39 +2464,31 @@ version has desirable safeguards
 void
 Perl_my_setenv(pTHX_ const char *nam, const char *val)
 {
-    PERL_ARGS_ASSERT_MY_SETENV;
-
 #  if defined(USE_ITHREADS) && !defined(WIN32)
-    /* only parent thread can modify process environment */
+    /* only parent thread can modify process environment, so no need to use a
+     * mutex */
     if (PL_curinterp != aTHX)
         return;
 #  endif
 
 #  if defined(HAS_SETENV) && defined(HAS_UNSETENV)
-        ENV_LOCK;
         if (val == NULL) {
             unsetenv(nam);
         } else {
             setenv(nam, val, 1);
         }
-        ENV_UNLOCK;
 
 #  elif defined(HAS_UNSETENV)
 
         if (val == NULL) {
-            if (environ) {  /* old glibc can crash with null environ */
-                ENV_LOCK;
+            if (environ) /* old glibc can crash with null environ */
                 unsetenv(nam);
-                ENV_UNLOCK;
-            }
         } else {
             const Size_t nlen = strlen(nam);
             const Size_t vlen = strlen(val);
             char * const new_env = S_env_alloc(NULL, nlen, vlen, 2, 1);
             my_setenv_format(new_env, nam, nlen, val, vlen);
-            ENV_LOCK;
             putenv(new_env);
-            ENV_UNLOCK;
         }
 
 #  else /* ! HAS_UNSETENV */
@@ -2476,9 +2502,7 @@ Perl_my_setenv(pTHX_ const char *nam, const char *val)
         /* all that work just for this */
         my_setenv_format(new_env, nam, nlen, val, vlen);
 #    ifndef WIN32
-        ENV_LOCK;
         putenv(new_env);
-        ENV_UNLOCK;
 #    else
         PerlEnv_putenv(new_env);
         safesysfree(new_env);
@@ -2493,9 +2517,9 @@ Perl_my_setenv(pTHX_ const char *nam, const char *val)
 I32
 Perl_unlnk(pTHX_ const char *f)	/* unlink all versions of a file */
 {
-    PERL_ARGS_ASSERT_UNLNK;
-
     I32 retries = 0;
+
+    PERL_ARGS_ASSERT_UNLNK;
 
     while (PerlLIO_unlink(f) >= 0)
         retries++;
@@ -2505,7 +2529,7 @@ Perl_unlnk(pTHX_ const char *f)	/* unlink all versions of a file */
 
 #if defined(OEMVS)
   #if (__CHARSET_LIB == 1)
-  static int chgfdccsid(int fd, unsigned short ccsid)
+  static int chgfdccsid(int fd, unsigned short ccsid) 
   {
     attrib_t attr;
     memset(&attr, 0, sizeof(attr));
@@ -2530,8 +2554,6 @@ Implementing function on some systems for PerlProc_popen_list()
 PerlIO *
 Perl_my_popen_list(pTHX_ const char *mode, int n, SV **args)
 {
-    PERL_ARGS_ASSERT_MY_POPEN_LIST;
-
 #if (!defined(DOSISH) || defined(HAS_FORK)) && !defined(OS2) && !defined(VMS) && !defined(__LIBCATAMOUNT__) && !defined(__amigaos4__)
     int p[2];
     I32 This, that;
@@ -2540,6 +2562,8 @@ Perl_my_popen_list(pTHX_ const char *mode, int n, SV **args)
     I32 did_pipes = 0;
     int pp[2];
 
+    PERL_ARGS_ASSERT_MY_POPEN_LIST;
+
     PERL_FLUSHALL_FOR_CHILD;
     This = (*mode == 'w');
     that = !This;
@@ -2547,6 +2571,10 @@ Perl_my_popen_list(pTHX_ const char *mode, int n, SV **args)
         taint_env();
         taint_proper("Insecure %s%s", "EXEC");
     }
+#if PERL_IOS
+    SETERRNO(ENOSYS, LIB_INVARG);
+    return NULL;
+#endif
     if (PerlProc_pipe_cloexec(p) < 0)
         return NULL;
     /* Try for another pipe pair for error return */
@@ -2562,18 +2590,24 @@ Perl_my_popen_list(pTHX_ const char *mode, int n, SV **args)
             }
             return NULL;
         }
-        ck_warner(packWARN(WARN_PIPE), "Can't fork, trying again in 5 seconds");
+        Perl_ck_warner(aTHX_ packWARN(WARN_PIPE), "Can't fork, trying again in 5 seconds");
         sleep(5);
     }
     if (pid == 0) {
         /* Child */
-#  undef THIS
-#  undef THAT
-#  define THIS that
-#  define THAT This
+#undef THIS
+#undef THAT
+#define THIS that
+#define THAT This
         /* Close parent's end of error status pipe (if any) */
         if (did_pipes)
             PerlLIO_close(pp[0]);
+#if defined(OEMVS)
+  #if (__CHARSET_LIB == 1)
+        chgfdccsid(p[THIS], 819);
+        chgfdccsid(p[THAT], 819);
+  #endif
+#endif
         /* Now dup our end of _the_ pipe to right position */
         if (p[THIS] != (*mode == 'r')) {
             PerlLIO_dup2(p[THIS], *mode == 'r');
@@ -2585,11 +2619,11 @@ Perl_my_popen_list(pTHX_ const char *mode, int n, SV **args)
             setfd_cloexec_or_inhexec_by_sysfdness(p[THIS]);
             PerlLIO_close(p[THAT]);	/* close parent's end of _the_ pipe */
         }
-#  if !defined(HAS_FCNTL) || !defined(F_SETFD)
+#if !defined(HAS_FCNTL) || !defined(F_SETFD)
         /* No automatic close - do it by hand */
-#    ifndef NOFILE
-#      define NOFILE 20
-#    endif
+#  ifndef NOFILE
+#  define NOFILE 20
+#  endif
         {
             int fd;
 
@@ -2598,11 +2632,11 @@ Perl_my_popen_list(pTHX_ const char *mode, int n, SV **args)
                     PerlLIO_close(fd);
             }
         }
-#  endif
+#endif
         do_aexec5(NULL, args-1, args-1+n, pp[1], did_pipes);
         PerlProc__exit(1);
-#  undef THIS
-#  undef THAT
+#undef THIS
+#undef THAT
     }
     /* Parent */
     if (did_pipes)
@@ -2639,7 +2673,7 @@ Perl_my_popen_list(pTHX_ const char *mode, int n, SV **args)
             int pid2, status;
             PerlLIO_close(p[This]);
             if (read_total != sizeof(int))
-                croak("panic: kid popen errno read, n=%u", read_total);
+                Perl_croak(aTHX_ "panic: kid popen errno read, n=%u", read_total);
             do {
                 pid2 = wait4pid(pid, &status, 0);
             } while (pid2 == -1 && errno == EINTR);
@@ -2649,14 +2683,27 @@ Perl_my_popen_list(pTHX_ const char *mode, int n, SV **args)
     }
     if (did_pipes)
          PerlLIO_close(pp[0]);
+#if defined(OEMVS)
+  #if (__CHARSET_LIB == 1)
+    PerlIO* io = PerlIO_fdopen(p[This], mode);
+    if (io) {
+      chgfdccsid(p[This], 819);
+    }
+    return io;
+  #else
     return PerlIO_fdopen(p[This], mode);
+  #endif
+#else
+    return PerlIO_fdopen(p[This], mode);
+#endif
+
 #else
 #  if defined(OS2)	/* Same, without fork()ing and all extra overhead... */
     return my_syspopen4(aTHX_ NULL, mode, n, args);
 #  elif defined(WIN32)
     return win32_popenlist(mode, n, args);
 #  else
-    croak("List form of piped open not implemented");
+    Perl_croak(aTHX_ "List form of piped open not implemented");
     return (PerlIO *) NULL;
 #  endif
 #endif
@@ -2678,8 +2725,6 @@ version knows things that interact with the rest of the perl interpreter.
 PerlIO *
 Perl_my_popen(pTHX_ const char *cmd, const char *mode)
 {
-    PERL_ARGS_ASSERT_MY_POPEN;
-
     int p[2];
     I32 This, that;
     Pid_t pid;
@@ -2687,6 +2732,8 @@ Perl_my_popen(pTHX_ const char *cmd, const char *mode)
     const I32 doexec = !(*cmd == '-' && cmd[1] == '\0');
     I32 did_pipes = 0;
     int pp[2];
+
+    PERL_ARGS_ASSERT_MY_POPEN;
 
     PERL_FLUSHALL_FOR_CHILD;
 #ifdef OS2
@@ -2700,6 +2747,10 @@ Perl_my_popen(pTHX_ const char *cmd, const char *mode)
         taint_env();
         taint_proper("Insecure %s%s", "EXEC");
     }
+#if PERL_IOS
+    SETERRNO(ENOSYS, LIB_INVARG);
+    return NULL;
+#endif
     if (PerlProc_pipe_cloexec(p) < 0)
         return NULL;
     if (doexec && PerlProc_pipe_cloexec(pp) >= 0)
@@ -2713,10 +2764,10 @@ Perl_my_popen(pTHX_ const char *cmd, const char *mode)
                 PerlLIO_close(pp[1]);
             }
             if (!doexec)
-                croak("Can't fork: %s", Strerror(errno));
+                Perl_croak(aTHX_ "Can't fork: %s", Strerror(errno));
             return NULL;
         }
-        ck_warner(packWARN(WARN_PIPE), "Can't fork, trying again in 5 seconds");
+        Perl_ck_warner(aTHX_ packWARN(WARN_PIPE), "Can't fork, trying again in 5 seconds");
         sleep(5);
     }
     if (pid == 0) {
@@ -2727,6 +2778,12 @@ Perl_my_popen(pTHX_ const char *cmd, const char *mode)
 #define THAT This
         if (did_pipes)
             PerlLIO_close(pp[0]);
+#if defined(OEMVS)
+  #if (__CHARSET_LIB == 1)
+        chgfdccsid(p[THIS], 819);
+        chgfdccsid(p[THAT], 819);
+  #endif
+#endif
         if (p[THIS] != (*mode == 'r')) {
             PerlLIO_dup2(p[THIS], *mode == 'r');
             PerlLIO_close(p[THIS]);
@@ -2762,7 +2819,7 @@ Perl_my_popen(pTHX_ const char *cmd, const char *mode)
       filedescriptors directly, need to manually switch to the
       default, binary, low-level mode; see PerlIOBuf_open(). */
    PerlLIO_setmode((*mode == 'r'), O_BINARY);
-#endif
+#endif 
         PL_forkprocess = 0;
 #ifdef PERL_USES_PL_PIDSTATUS
         hv_clear(PL_pidstatus);	/* we have no children */
@@ -2803,7 +2860,7 @@ Perl_my_popen(pTHX_ const char *cmd, const char *mode)
             int pid2, status;
             PerlLIO_close(p[This]);
             if (n != sizeof(int))
-                croak("panic: kid popen errno read, n=%u", n);
+                Perl_croak(aTHX_ "panic: kid popen errno read, n=%u", n);
             do {
                 pid2 = wait4pid(pid, &status, 0);
             } while (pid2 == -1 && errno == EINTR);
@@ -2813,7 +2870,19 @@ Perl_my_popen(pTHX_ const char *cmd, const char *mode)
     }
     if (did_pipes)
          PerlLIO_close(pp[0]);
+#if defined(OEMVS)
+  #if (__CHARSET_LIB == 1)
+    PerlIO* io = PerlIO_fdopen(p[This],	mode);
+    if (io) {
+      chgfdccsid(p[This], 819);
+    }
+    return io;
+  #else
     return PerlIO_fdopen(p[This], mode);
+  #endif
+#else
+    return PerlIO_fdopen(p[This], mode);
+#endif
 }
 #elif defined(__LIBCATAMOUNT__)
 PerlIO *
@@ -2837,8 +2906,6 @@ Perl_atfork_lock(void)
   PERL_TSA_ACQUIRE(PL_op_mutex)
 #endif
 {
-    PERL_ARGS_ASSERT_ATFORK_LOCK;
-
 #if defined(USE_ITHREADS)
     /* locks must be held in locking order (if any) */
 #  ifdef USE_PERLIO
@@ -2864,8 +2931,6 @@ Perl_atfork_unlock(void)
   PERL_TSA_RELEASE(PL_op_mutex)
 #endif
 {
-    PERL_ARGS_ASSERT_ATFORK_UNLOCK;
-
 #if defined(USE_ITHREADS)
     /* locks must be released in same order as in atfork_lock() */
 #  ifdef USE_PERLIO
@@ -2876,21 +2941,6 @@ Perl_atfork_unlock(void)
 #  endif
     OP_REFCNT_UNLOCK;
 #endif
-}
-
-void
-Perl_atfork_child(void)
-{
-    PERL_ARGS_ASSERT_ATFORK_CHILD;
-
-#ifdef USE_ITHREADS
-    /* so we can resend signals received in a non-perl thread to the
-       new main thread
-    */
-    PTHREAD_INIT_SELF(PL_main_thread);
-#endif
-
-    Perl_atfork_unlock();
 }
 
 /*
@@ -2908,8 +2958,6 @@ used except through C<PerlProc_fork>.
 Pid_t
 Perl_my_fork(void)
 {
-    PERL_ARGS_ASSERT_MY_FORK;
-
 #if defined(HAS_FORK)
     Pid_t pid;
 #if defined(USE_ITHREADS) && !defined(HAS_PTHREAD_ATFORK)
@@ -2965,6 +3013,7 @@ dup2(int oldfd, int newfd)
 }
 #endif
 
+#ifndef PERL_MICRO
 #ifdef HAS_SIGACTION
 
 /*
@@ -2982,13 +3031,16 @@ rest of the perl interpreter.
 Sighandler_t
 Perl_rsignal(pTHX_ int signo, Sighandler_t handler)
 {
-    PERL_ARGS_ASSERT_RSIGNAL;
-
     struct sigaction act, oact;
 
 #ifdef USE_ITHREADS
     /* only "parent" interpreter can diddle signals */
-    if (PL_curinterp != aTHX)
+    if (PL_curinterp != aTHX
+#ifdef PERL_IOS
+        /* iOS shares Perl's signal trampoline across interpreters. */
+        && handler != PL_csighandlerp
+#endif
+    )
         return (Sighandler_t) SIG_ERR;
 #endif
 
@@ -3022,9 +3074,8 @@ See L</C<rsignal>>.
 Sighandler_t
 Perl_rsignal_state(pTHX_ int signo)
 {
-    PERL_ARGS_ASSERT_RSIGNAL_STATE;
-
     struct sigaction oact;
+    PERL_UNUSED_CONTEXT;
 
     if (sigaction(signo, (struct sigaction *)NULL, &oact) == -1)
         return (Sighandler_t) SIG_ERR;
@@ -3035,9 +3086,9 @@ Perl_rsignal_state(pTHX_ int signo)
 int
 Perl_rsignal_save(pTHX_ int signo, Sighandler_t handler, Sigsave_t *save)
 {
-    PERL_ARGS_ASSERT_RSIGNAL_SAVE;
-
     struct sigaction act;
+
+    PERL_ARGS_ASSERT_RSIGNAL_SAVE;
 
 #ifdef USE_ITHREADS
     /* only "parent" interpreter can diddle signals */
@@ -3062,8 +3113,7 @@ Perl_rsignal_save(pTHX_ int signo, Sighandler_t handler, Sigsave_t *save)
 int
 Perl_rsignal_restore(pTHX_ int signo, Sigsave_t *save)
 {
-    PERL_ARGS_ASSERT_RSIGNAL_RESTORE;
-
+    PERL_UNUSED_CONTEXT;
 #ifdef USE_ITHREADS
     /* only "parent" interpreter can diddle signals */
     if (PL_curinterp != aTHX)
@@ -3078,11 +3128,14 @@ Perl_rsignal_restore(pTHX_ int signo, Sigsave_t *save)
 Sighandler_t
 Perl_rsignal(pTHX_ int signo, Sighandler_t handler)
 {
-    PERL_ARGS_ASSERT_RSIGNAL;
-
 #if defined(USE_ITHREADS) && !defined(WIN32)
     /* only "parent" interpreter can diddle signals */
-    if (PL_curinterp != aTHX)
+    if (PL_curinterp != aTHX
+#ifdef PERL_IOS
+        /* iOS shares Perl's signal trampoline across interpreters. */
+        && handler != PL_csighandlerp
+#endif
+    )
         return (Sighandler_t) SIG_ERR;
 #endif
 
@@ -3092,15 +3145,12 @@ Perl_rsignal(pTHX_ int signo, Sighandler_t handler)
 static Signal_t
 sig_trap(int signo)
 {
-    PERL_UNUSED_ARG(signo);
     PL_sig_trapped++;
 }
 
 Sighandler_t
 Perl_rsignal_state(pTHX_ int signo)
 {
-    PERL_ARGS_ASSERT_RSIGNAL_STATE;
-
     Sighandler_t oldsig;
 
 #if defined(USE_ITHREADS) && !defined(WIN32)
@@ -3112,8 +3162,13 @@ Perl_rsignal_state(pTHX_ int signo)
     PL_sig_trapped = 0;
     oldsig = PerlProc_signal(signo, sig_trap);
     PerlProc_signal(signo, oldsig);
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+    if (PL_sig_trapped)
+        Perl_ios_interpreter_kill(aTHX_ PerlProc_getpid(), signo);
+#else
     if (PL_sig_trapped)
         PerlProc_kill(PerlProc_getpid(), signo);
+#endif
     return oldsig;
 }
 
@@ -3132,8 +3187,6 @@ Perl_rsignal_save(pTHX_ int signo, Sighandler_t handler, Sigsave_t *save)
 int
 Perl_rsignal_restore(pTHX_ int signo, Sigsave_t *save)
 {
-    PERL_ARGS_ASSERT_RSIGNAL_RESTORE;
-
 #if defined(USE_ITHREADS) && !defined(WIN32)
     /* only "parent" interpreter can diddle signals */
     if (PL_curinterp != aTHX)
@@ -3143,6 +3196,7 @@ Perl_rsignal_restore(pTHX_ int signo, Sigsave_t *save)
 }
 
 #endif /* !HAS_SIGACTION */
+#endif /* !PERL_MICRO */
 
     /* VMS' my_pclose() is in VMS.c */
 
@@ -3160,8 +3214,6 @@ version knows things that interact with the rest of the perl interpreter.
 I32
 Perl_my_pclose(pTHX_ PerlIO *ptr)
 {
-    PERL_ARGS_ASSERT_MY_PCLOSE;
-
     int status;
     SV **svp;
     Pid_t pid;
@@ -3212,8 +3264,6 @@ Perl_my_pclose(pTHX_ PerlIO *ptr)
 I32
 Perl_my_pclose(pTHX_ PerlIO *ptr)
 {
-    PERL_ARGS_ASSERT_MY_PCLOSE;
-
     return -1;
 }
 #endif /* !DOSISH */
@@ -3222,9 +3272,11 @@ Perl_my_pclose(pTHX_ PerlIO *ptr)
 I32
 Perl_wait4pid(pTHX_ Pid_t pid, int *statusp, int flags)
 {
-    PERL_ARGS_ASSERT_WAIT4PID;
-
     I32 result = 0;
+    PERL_ARGS_ASSERT_WAIT4PID;
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+    return Perl_ios_pseudofork_wait(aTHX_ pid, statusp, flags);
+#endif
 #ifdef PERL_USES_PL_PIDSTATUS
     if (!pid) {
         /* PERL_USES_PL_PIDSTATUS is only defined when neither
@@ -3290,7 +3342,7 @@ Perl_wait4pid(pTHX_ Pid_t pid, int *statusp, int flags)
 #endif
     {
         if (flags)
-            croak("Can't do waitpid with flags");
+            Perl_croak(aTHX_ "Can't do waitpid with flags");
         else {
             while ((result = PerlProc_wait(statusp)) != pid && pid > 0 && result >= 0)
                 pidgone(result,*statusp);
@@ -3311,11 +3363,9 @@ Perl_wait4pid(pTHX_ Pid_t pid, int *statusp, int flags)
 #endif /* !DOSISH || OS2 || WIN32 */
 
 #ifdef PERL_USES_PL_PIDSTATUS
-static void
+void
 S_pidgone(pTHX_ Pid_t pid, int status)
 {
-    PERL_ARGS_ASSERT_PIDGONE;
-
     SV *sv;
 
     sv = *hv_fetch(PL_pidstatus,(const char*)&pid,sizeof(Pid_t),TRUE);
@@ -3336,8 +3386,6 @@ I32
 Perl_my_pclose(pTHX_ PerlIO *ptr)
 #endif
 {
-    PERL_ARGS_ASSERT_MY_PCLOSE;
-
     /* Needs work for PerlIO ! */
     FILE * const f = PerlIO_findFILE(ptr);
     const I32 result = pclose(f);
@@ -3358,7 +3406,7 @@ all.
 
 #define PERL_REPEATCPY_LINEAR 4
 void
-Perl_repeatcpy(char *to, const char *from, SSize_t len, IV count)
+Perl_repeatcpy(char *to, const char *from, I32 len, IV count)
 {
     PERL_ARGS_ASSERT_REPEATCPY;
 
@@ -3398,13 +3446,13 @@ Perl_repeatcpy(char *to, const char *from, SSize_t len, IV count)
 I32
 Perl_same_dirent(pTHX_ const char *a, const char *b)
 {
-    PERL_ARGS_ASSERT_SAME_DIRENT;
-
     char *fa = strrchr(a,'/');
     char *fb = strrchr(b,'/');
     Stat_t tmpstatbuf1;
     Stat_t tmpstatbuf2;
     SV * const tmpsv = sv_newmortal();
+
+    PERL_ARGS_ASSERT_SAME_DIRENT;
 
     if (fa)
         fa++;
@@ -3437,13 +3485,11 @@ char*
 Perl_find_script(pTHX_ const char *scriptname, bool dosearch,
                  const char *const *const search_ext, I32 flags)
 {
-    PERL_ARGS_ASSERT_FIND_SCRIPT;
-
     const char *xfound = NULL;
     char *xfailed = NULL;
     char tmpbuf[MAXPATHLEN];
     char *s;
-    size_t len = 0;
+    I32 len = 0;
     int retval;
     char *bufend;
 #if defined(DOSISH) && !defined(OS2)
@@ -3468,6 +3514,8 @@ Perl_find_script(pTHX_ const char *scriptname, bool dosearch,
     PERL_UNUSED_ARG(search_ext);
 #  define MAX_EXT_LEN 0
 #endif
+
+    PERL_ARGS_ASSERT_FIND_SCRIPT;
 
     /*
      * If dosearch is true and if scriptname does not contain path
@@ -3581,26 +3629,13 @@ Perl_find_script(pTHX_ const char *scriptname, bool dosearch,
             if (len < sizeof tmpbuf)
                 tmpbuf[len] = '\0';
 #  else
-            {
-                I32 n;
-                s = delimcpy_no_escape(tmpbuf, tmpbuf + sizeof tmpbuf, s,
-                                       bufend, ':', &n);
-                assert(n >= 0);
-                len = n;
-            }
+            s = delimcpy_no_escape(tmpbuf, tmpbuf + sizeof tmpbuf, s, bufend,
+                                   ':', &len);
 #  endif
             if (s < bufend)
                 s++;
-            {
-                const size_t
-                    available_len = sizeof tmpbuf - MAX_EXT_LEN - 1,
-                    scriptname_len = strlen(scriptname);
-                if (
-                    scriptname_len >= available_len ||
-                    len >= available_len - scriptname_len
-                )
-                    continue;   /* don't search dir with too-long name */
-            }
+            if (len + 1 + strlen(scriptname) + MAX_EXT_LEN >= sizeof tmpbuf)
+                continue;	/* don't search dir with too-long name */
             if (len
 #  ifdef DOSISH
                 && tmpbuf[len - 1] != '/'
@@ -3659,7 +3694,7 @@ Perl_find_script(pTHX_ const char *scriptname, bool dosearch,
         if (!xfound) {
             if (flags & 1) {			/* do or die? */
                 /* diag_listed_as: Can't execute %s */
-                croak("Can't %s %s%s%s",
+                Perl_croak(aTHX_ "Can't %s %s%s%s",
                       (xfailed ? "execute" : "find"),
                       (xfailed ? xfailed : scriptname),
                       (xfailed ? "" : " on PATH"),
@@ -3674,6 +3709,35 @@ Perl_find_script(pTHX_ const char *scriptname, bool dosearch,
 }
 
 #ifndef PERL_GET_CONTEXT_DEFINED
+
+/*
+=for apidoc_section $embedding
+=for apidoc get_context
+
+Implements L<perlapi/C<PERL_GET_CONTEXT>>, which you should use instead.
+
+=cut
+*/
+
+void *
+Perl_get_context(void)
+{
+#if defined(USE_ITHREADS)
+#  ifdef OLD_PTHREADS_API
+    pthread_addr_t t;
+    int error = pthread_getspecific(PL_thr_key, &t);
+    if (error)
+        Perl_croak_nocontext("panic: pthread_getspecific, error=%d", error);
+    return (void*)t;
+#  elif defined(I_MACH_CTHREADS)
+    return (void*)cthread_data(cthread_self());
+#  else
+    return (void*)PTHREAD_GETSPECIFIC(PL_thr_key);
+#  endif
+#else
+    return (void*)NULL;
+#endif
+}
 
 /*
 =for apidoc_section $embedding
@@ -3696,18 +3760,15 @@ Perl_set_context(void *t)
     cthread_set_data(cthread_self(), t);
 #  else
     /* We set thread-specific value always, as C++ code has to read it with
-     * pthreads, because the declaration syntax for thread local storage for C11
+     * pthreads, beacuse the declaration syntax for thread local storage for C11
      * is incompatible with C++, meaning that we can't expose the thread local
      * variable to C++ code. */
     {
         const int error = pthread_setspecific(PL_thr_key, t);
         if (error)
-            croak_nocontext("panic: pthread_setspecific, error=%d", error);
+            Perl_croak_nocontext("panic: pthread_setspecific, error=%d", error);
     }
 #  endif
-
-    PERL_SET_NON_tTHX_CONTEXT((PerlInterpreter *) t);
-
 #else
     PERL_UNUSED_ARG(t);
 #endif
@@ -3715,18 +3776,83 @@ Perl_set_context(void *t)
 
 #endif /* !PERL_GET_CONTEXT_DEFINED */
 
+/*
+=for apidoc get_op_names
+
+Return a pointer to the array of all the names of the various OPs
+Given an opcode from the enum in F<opcodes.h>, C<PL_op_name[opcode]> returns a
+pointer to a C language string giving its name.
+
+=cut
+*/
+
+char **
+Perl_get_op_names(pTHX)
+{
+    PERL_UNUSED_CONTEXT;
+    return (char **)PL_op_name;
+}
+
+/*
+=for apidoc get_op_descs
+
+Return a pointer to the array of all the descriptions of the various OPs
+Given an opcode from the enum in F<opcodes.h>, C<PL_op_desc[opcode]> returns a
+pointer to a C language string giving its description.
+
+=cut
+*/
+
+char **
+Perl_get_op_descs(pTHX)
+{
+    PERL_UNUSED_CONTEXT;
+    return (char **)PL_op_desc;
+}
+
+const char *
+Perl_get_no_modify(pTHX)
+{
+    PERL_UNUSED_CONTEXT;
+    return PL_no_modify;
+}
+
+U32 *
+Perl_get_opargs(pTHX)
+{
+    PERL_UNUSED_CONTEXT;
+    return (U32 *)PL_opargs;
+}
+
+PPADDR_t*
+Perl_get_ppaddr(pTHX)
+{
+    PERL_UNUSED_CONTEXT;
+    return (PPADDR_t*)PL_ppaddr;
+}
+
 #ifndef HAS_GETENV_LEN
 char *
 Perl_getenv_len(pTHX_ const char *env_elem, unsigned long *len)
 {
-    PERL_ARGS_ASSERT_GETENV_LEN;
-
     char * const env_trans = PerlEnv_getenv(env_elem);
+    PERL_UNUSED_CONTEXT;
+    PERL_ARGS_ASSERT_GETENV_LEN;
     if (env_trans)
         *len = strlen(env_trans);
     return env_trans;
 }
 #endif
+
+
+MGVTBL*
+Perl_get_vtbl(pTHX_ int vtbl_id)
+{
+    PERL_UNUSED_CONTEXT;
+
+    return (vtbl_id < 0 || vtbl_id >= magic_vtable_max)
+        ? NULL : (MGVTBL*)PL_magic_vtables + vtbl_id;
+}
 
 /*
 =for apidoc_section $io
@@ -3740,8 +3866,6 @@ Implements C<PERL_FLUSHALL_FOR_CHILD> on some platforms.
 I32
 Perl_my_fflush_all(pTHX)
 {
-    PERL_ARGS_ASSERT_MY_FFLUSH_ALL;
-
 #if defined(USE_PERLIO) || defined(FFLUSH_NULL)
     return PerlIO_flush(NULL);
 #else
@@ -3784,8 +3908,6 @@ Perl_my_fflush_all(pTHX)
 void
 Perl_report_wrongway_fh(pTHX_ const GV *gv, const char have)
 {
-    PERL_ARGS_ASSERT_REPORT_WRONGWAY_FH;
-
     if (ckWARN(WARN_IO)) {
         HEK * const name
            = gv && (isGV_with_GP(gv))
@@ -3794,11 +3916,11 @@ Perl_report_wrongway_fh(pTHX_ const GV *gv, const char have)
         const char * const direction = have == '>' ? "out" : "in";
 
         if (name && HEK_LEN(name))
-            warner(packWARN(WARN_IO),
+            Perl_warner(aTHX_ packWARN(WARN_IO),
                         "Filehandle %" HEKf " opened only for %sput",
                         HEKfARG(name), direction);
         else
-            warner(packWARN(WARN_IO),
+            Perl_warner(aTHX_ packWARN(WARN_IO),
                         "Filehandle opened only for %sput", direction);
     }
 }
@@ -3806,8 +3928,6 @@ Perl_report_wrongway_fh(pTHX_ const GV *gv, const char have)
 void
 Perl_report_evil_fh(pTHX_ const GV *gv)
 {
-    PERL_ARGS_ASSERT_REPORT_EVIL_FH;
-
     const IO *io = gv ? GvIO(gv) : NULL;
     const PERL_BITFIELD16 op = PL_op->op_type;
     const char *vile;
@@ -3825,7 +3945,7 @@ Perl_report_evil_fh(pTHX_ const GV *gv)
     if (ckWARN(warn_type)) {
         SV * const name
             = gv && isGV_with_GP(gv) && GvENAMELEN(gv) ?
-                                     newSVhek_mortal(GvENAME_HEK(gv)) : NULL;
+                                     sv_2mortal(newSVhek(GvENAME_HEK(gv))) : NULL;
         const char * const pars =
             (const char *)(OP_IS_FILETEST(op) ? "" : "()");
         const char * const func =
@@ -3839,12 +3959,13 @@ Perl_report_evil_fh(pTHX_ const GV *gv)
             (OP_IS_SOCKET(op) || (io && IoTYPE(io) == IoTYPE_SOCKET)
              ? "socket" : "filehandle");
         const bool have_name = name && SvCUR(name);
-        warner(packWARN(warn_type),
+        Perl_warner(aTHX_ packWARN(warn_type),
                    "%s%s on %s %s%s%" SVf, func, pars, vile, type,
                     have_name ? " " : "",
                     SVfARG(have_name ? name : &PL_sv_no));
         if (io && IoDIRP(io) && !(IoFLAGS(io) & IOf_FAKE_DIRP))
-                warner(packWARN(warn_type),
+                Perl_warner(
+                            aTHX_ packWARN(warn_type),
                         "\t(Are you trying to call %s%s on dirhandle%s%" SVf "?)\n",
                         func, pars, have_name ? " " : "",
                         SVfARG(have_name ? name : &PL_sv_no)
@@ -3877,19 +3998,20 @@ Perl_report_evil_fh(pTHX_ const GV *gv)
 void
 Perl_init_tm(pTHX_ struct tm *ptm)	/* see mktime, strftime and asctime */
 {
-    PERL_ARGS_ASSERT_INIT_TM;
-
 #ifdef HAS_TM_TM_ZONE
     Time_t now;
     const struct tm* my_tm;
+    PERL_UNUSED_CONTEXT;
+    PERL_ARGS_ASSERT_INIT_TM;
     (void)time(&now);
-
-    LOCALTIME_LOCK;
+    ENV_LOCALE_READ_LOCK;
     my_tm = localtime(&now);
     if (my_tm)
         Copy(my_tm, ptm, 1, struct tm);
-    LOCALTIME_UNLOCK;
+    ENV_LOCALE_READ_UNLOCK;
 #else
+    PERL_UNUSED_CONTEXT;
+    PERL_ARGS_ASSERT_INIT_TM;
     PERL_UNUSED_ARG(ptm);
 #endif
 }
@@ -3905,26 +4027,26 @@ overhead) of mktime().
 void
 Perl_mini_mktime(struct tm *ptm)
 {
-    PERL_ARGS_ASSERT_MINI_MKTIME;
-
     int yearday;
     int secs;
     int month, mday, year, jday;
     int odd_cent, odd_year;
 
-#define DAYS_PER_YEAR   365
-#define DAYS_PER_QYEAR  (4*DAYS_PER_YEAR+1)
-#define DAYS_PER_CENT   (25*DAYS_PER_QYEAR-1)
-#define DAYS_PER_QCENT  (4*DAYS_PER_CENT+1)
-#define SECS_PER_HOUR   (60*60)
-#define SECS_PER_DAY    (24*SECS_PER_HOUR)
+    PERL_ARGS_ASSERT_MINI_MKTIME;
+
+#define	DAYS_PER_YEAR	365
+#define	DAYS_PER_QYEAR	(4*DAYS_PER_YEAR+1)
+#define	DAYS_PER_CENT	(25*DAYS_PER_QYEAR-1)
+#define	DAYS_PER_QCENT	(4*DAYS_PER_CENT+1)
+#define	SECS_PER_HOUR	(60*60)
+#define	SECS_PER_DAY	(24*SECS_PER_HOUR)
 /* parentheses deliberately absent on these two, otherwise they don't work */
-#define MONTH_TO_DAYS   153/5
-#define DAYS_TO_MONTH   5/153
+#define	MONTH_TO_DAYS	153/5
+#define	DAYS_TO_MONTH	5/153
 /* offset to bias by March (month 4) 1st between month/mday & year finding */
-#define YEAR_ADJUST     (4*MONTH_TO_DAYS+1)
+#define	YEAR_ADJUST	(4*MONTH_TO_DAYS+1)
 /* as used here, the algorithm leaves Sunday as day 1 unless we adjust it */
-#define WEEKDAY_BIAS    6       /* (1+6)%7 makes Sunday 0 again */
+#define	WEEKDAY_BIAS	6	/* (1+6)%7 makes Sunday 0 again */
 
 /*
  * Year/day algorithm notes:
@@ -4089,6 +4211,128 @@ Perl_mini_mktime(struct tm *ptm)
     ptm->tm_wday = (jday + WEEKDAY_BIAS) % 7;
 }
 
+char *
+Perl_my_strftime(pTHX_ const char *fmt, int sec, int min, int hour, int mday, int mon, int year, int wday, int yday, int isdst)
+{
+#ifdef HAS_STRFTIME
+
+/*
+=for apidoc_section $time
+=for apidoc my_strftime
+strftime(), but with a different API so that the return value is a pointer
+to the formatted result (which MUST be arranged to be FREED BY THE
+CALLER).  This allows this function to increase the buffer size as needed,
+so that the caller doesn't have to worry about that.
+
+Note that yday and wday effectively are ignored by this function, as
+mini_mktime() overwrites them
+
+Also note that this is always executed in the underlying locale of the program,
+giving localized results.
+
+=cut
+ */
+
+  char *buf;
+  int buflen;
+  struct tm mytm;
+  int len;
+
+  PERL_ARGS_ASSERT_MY_STRFTIME;
+
+  init_tm(&mytm);	/* XXX workaround - see init_tm() above */
+  mytm.tm_sec = sec;
+  mytm.tm_min = min;
+  mytm.tm_hour = hour;
+  mytm.tm_mday = mday;
+  mytm.tm_mon = mon;
+  mytm.tm_year = year;
+  mytm.tm_wday = wday;
+  mytm.tm_yday = yday;
+  mytm.tm_isdst = isdst;
+  mini_mktime(&mytm);
+  /* use libc to get the values for tm_gmtoff and tm_zone [perl #18238] */
+#if defined(HAS_MKTIME) && (defined(HAS_TM_TM_GMTOFF) || defined(HAS_TM_TM_ZONE))
+  STMT_START {
+    struct tm mytm2;
+    mytm2 = mytm;
+    mktime(&mytm2);
+#ifdef HAS_TM_TM_GMTOFF
+    mytm.tm_gmtoff = mytm2.tm_gmtoff;
+#endif
+#ifdef HAS_TM_TM_ZONE
+    mytm.tm_zone = mytm2.tm_zone;
+#endif
+  } STMT_END;
+#endif
+  buflen = 64;
+  Newx(buf, buflen, char);
+
+  GCC_DIAG_IGNORE_STMT(-Wformat-nonliteral); /* fmt checked by caller */
+
+  len = strftime(buf, buflen, fmt, &mytm);
+
+  GCC_DIAG_RESTORE_STMT;
+
+  /*
+  ** The following is needed to handle the situation where
+  ** tmpbuf overflows.  Basically we want to allocate a buffer
+  ** and try repeatedly, until it's large enough.  The reason why it is so
+  ** complicated ** is that getting a return value of 0 from strftime can
+  ** indicate one of the following:
+  ** 1. buffer overflowed,
+  ** 2. illegal conversion specifier, or
+  ** 3. the format string specifies nothing to be returned (which isn't an
+  **    an error).  This could be because the format is an empty string
+  **    or it specifies %p which yields an empty string in some locales.
+  ** If there is a better way to make it portable, go ahead by
+  ** all means.
+  */
+  if (inRANGE(len, 1, buflen - 1) || (len == 0 && *fmt == '\0'))
+    return buf;
+  else {
+    /* Possibly buf overflowed - try again with a bigger buf */
+    const int fmtlen = strlen(fmt);
+    int bufsize = fmtlen + buflen;
+
+    Renew(buf, bufsize, char);
+    while (buf) {
+
+      GCC_DIAG_IGNORE_STMT(-Wformat-nonliteral); /* fmt checked by caller */
+      buflen = strftime(buf, bufsize, fmt, &mytm);
+      GCC_DIAG_RESTORE_STMT;
+
+      if (inRANGE(buflen, 1, bufsize - 1))
+        break;
+      /* heuristic to prevent out-of-memory errors */
+      if (bufsize > 100*fmtlen) {
+
+        /* "%p" can legally return nothing, assume that was the case if we
+         * can't make the buffer large enough to get a non-zero return.  For
+         * any other formats, assume it is an error (probably it is an illegal
+         * conversion specifier.) */
+        if (strEQ(fmt, "%p")) {
+            Renew(buf, 1, char);
+            *buf = '\0';
+        }
+        else {
+            Safefree(buf);
+            buf = NULL;
+        }
+        break;
+      }
+      bufsize *= 2;
+      Renew(buf, bufsize, char);
+    }
+    return buf;
+  }
+#else
+  Perl_croak(aTHX_ "panic: no strftime");
+  return NULL;
+#endif
+}
+
+
 #define SV_CWD_RETURN_UNDEF \
     sv_set_undef(sv); \
     return FALSE
@@ -4118,9 +4362,10 @@ Fill C<sv> with current working directory
 int
 Perl_getcwd_sv(pTHX_ SV *sv)
 {
-    PERL_ARGS_ASSERT_GETCWD_SV;
-
+#ifndef PERL_MICRO
     SvTAINTED_on(sv);
+
+    PERL_ARGS_ASSERT_GETCWD_SV;
 
 #ifdef HAS_GETCWD
     {
@@ -4247,13 +4492,16 @@ Perl_getcwd_sv(pTHX_ SV *sv)
     cino = statbuf.st_ino;
 
     if (cdev != orig_cdev || cino != orig_cino) {
-        croak("Unstable directory path, "
+        Perl_croak(aTHX_ "Unstable directory path, "
                    "current directory changed unexpectedly");
     }
 
     return TRUE;
 #endif
 
+#else
+    return FALSE;
+#endif
 }
 
 #include "vutil.c"
@@ -4283,7 +4531,7 @@ S_socketpair_udp (int fd[2]) {
 
         addresses[i].sin_family = AF_INET;
         addresses[i].sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        addresses[i].sin_port = 0;	/* kernel chooses port.  */
+        addresses[i].sin_port = 0;	/* kernel choses port.  */
         if (PerlSock_bind(sockets[i], (struct sockaddr *) &addresses[i],
                 sizeof(struct sockaddr_in)) == -1)
             goto tidy_up_and_fail;
@@ -4455,7 +4703,7 @@ Perl_my_socketpair (int family, int type, int protocol, int fd[2]) {
     memset(&listen_addr, 0, sizeof(listen_addr));
     listen_addr.sin_family = AF_INET;
     listen_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    listen_addr.sin_port = 0;	/* kernel chooses port.  */
+    listen_addr.sin_port = 0;	/* kernel choses port.  */
     if (PerlSock_bind(listener, (struct sockaddr *) &listen_addr,
             sizeof(listen_addr)) == -1)
         goto tidy_up_and_fail;
@@ -4525,8 +4773,6 @@ Perl_my_socketpair (int family, int type, int protocol, int fd[2]) {
  * to the my_socketpair in embed.fnc. */
 int
 Perl_my_socketpair (int family, int type, int protocol, int fd[2]) {
-    PERL_ARGS_ASSERT_MY_SOCKETPAIR;
-
 #ifdef HAS_SOCKETPAIR
     return socketpair(family, type, protocol, fd);
 #else
@@ -4551,7 +4797,7 @@ potentially warn under some level of strict-ness.
 void
 Perl_sv_nosharing(pTHX_ SV *sv)
 {
-    PERL_ARGS_ASSERT_SV_NOSHARING;
+    PERL_UNUSED_CONTEXT;
     PERL_UNUSED_ARG(sv);
 }
 
@@ -4570,19 +4816,18 @@ could potentially warn under some level of strict-ness.
 bool
 Perl_sv_destroyable(pTHX_ SV *sv)
 {
-    PERL_ARGS_ASSERT_SV_DESTROYABLE;
+    PERL_UNUSED_CONTEXT;
     PERL_UNUSED_ARG(sv);
-
     return TRUE;
 }
 
 U32
 Perl_parse_unicode_opts(pTHX_ const char **popt)
 {
-  PERL_ARGS_ASSERT_PARSE_UNICODE_OPTS;
-
   const char *p = *popt;
   U32 opt = 0;
+
+  PERL_ARGS_ASSERT_PARSE_UNICODE_OPTS;
 
   if (*p) {
        if (isDIGIT(*p)) {
@@ -4595,11 +4840,11 @@ Perl_parse_unicode_opts(pTHX_ const char **popt)
                     if (isSPACE(*p))
                         goto the_end_of_the_opts_parser;
                     else
-                        croak("Unknown Unicode option letter '%c'", *p);
+                        Perl_croak(aTHX_ "Unknown Unicode option letter '%c'", *p);
                 }
             }
             else {
-                croak("Invalid number '%s' for -C option.\n", p);
+                Perl_croak(aTHX_ "Invalid number '%s' for -C option.\n", p);
             }
         }
         else {
@@ -4629,7 +4874,7 @@ Perl_parse_unicode_opts(pTHX_ const char **popt)
                       if (*p != '\n' && *p != '\r') {
                         if(isSPACE(*p)) goto the_end_of_the_opts_parser;
                         else
-                          croak(
+                          Perl_croak(aTHX_
                                      "Unknown Unicode option letter '%c'", *p);
                       }
                  }
@@ -4642,7 +4887,7 @@ Perl_parse_unicode_opts(pTHX_ const char **popt)
   the_end_of_the_opts_parser:
 
   if (opt & ~PERL_UNICODE_ALL_FLAGS)
-       croak("Unknown Unicode option value %" UVuf,
+       Perl_croak(aTHX_ "Unknown Unicode option value %" UVuf,
                   (UV) (opt & ~PERL_UNICODE_ALL_FLAGS));
 
   *popt = p;
@@ -4653,38 +4898,41 @@ Perl_parse_unicode_opts(pTHX_ const char **popt)
 #ifdef VMS
 #  include <starlet.h>
 #endif
-#ifdef WIN32
-BOOLEAN NTAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
-#endif
 
-/* Splitmix64 is a simple PRNG and integer hashing function. It was
- * introduced in 2015: https://gee.cs.oswego.edu/dl/papers/oopsla14.pdf
- * Examples: https://rosettacode.org/wiki/Pseudo-random_numbers/Splitmix64
- */
-static U64
-splitmix64(U64 *state)
-{
-    U64 z = (*state += 0x9e3779b97f4a7c15);
-    z     = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9;
-    z     = (z ^ (z >> 27)) * 0x94d049bb133111eb;
-
-    return z ^ (z >> 31);
-}
-
-U64
+U32
 Perl_seed(pTHX)
 {
-    PERL_ARGS_ASSERT_SEED;
+    /*
+     * This is really just a quick hack which grabs various garbage
+     * values.  It really should be a real hash algorithm which
+     * spreads the effect of every input bit onto every output bit,
+     * if someone who knows about such things would bother to write it.
+     * Might be a good idea to add that function to CORE as well.
+     * No numbers below come from careful analysis or anything here,
+     * except they are primes and SEED_C1 > 1E6 to get a full-width
+     * value from (tv_sec * SEED_C1 + tv_usec).  The multipliers should
+     * probably be bigger too.
+     */
+#if RANDBITS > 16
+#  define SEED_C1	1000003
+#define   SEED_C4	73819
+#else
+#  define SEED_C1	25747
+#define   SEED_C4	20639
+#endif
+#define   SEED_C2	3
+#define   SEED_C3	269
+#define   SEED_C5	26107
 
-   /*
-    * Attempt to read from the OS CSPRNG to generate a pseudo-random number.
-    * On Windows this is RtlGenRandom (SystemFunction036 from advapi32.dll);
-    * on Unix-like systems we try getentropy() and then /dev/urandom. If
-    * none of those are available or they fail, we fall back to gathering
-    * several state variables and hashing them into a seed value.
-    */
-
-    U64 seed;
+#ifndef PERL_NO_DEV_RANDOM
+    int fd;
+#endif
+    U32 u;
+#ifdef HAS_GETTIMEOFDAY
+    struct timeval when;
+#else
+    Time_t when;
+#endif
 
 /* This test is an escape hatch, this symbol isn't set by Configure. */
 #ifndef PERL_NO_DEV_RANDOM
@@ -4694,92 +4942,49 @@ Perl_seed(pTHX)
     * PERL_RANDOM_DEVICE to it if you'd prefer Perl to block until there
     * is enough real entropy to fill the seed. */
 #  ifdef __amigaos4__
-   /* https://wiki.amigaos.net/wiki/AmigaOS_Manual%3A_AmigaDOS_Additional_Amiga_Directories#Random-Handler_(RANDOM:) */
-#    define PERL_RANDOM_DEVICE "RANDOM:"
+#    define PERL_RANDOM_DEVICE "RANDOM:SIZE=4"
 #  else
 #    define PERL_RANDOM_DEVICE "/dev/urandom"
 #  endif
 #endif
-
-#ifdef HAS_GETENTROPY
-    U8 ok = (getentropy(&seed, sizeof(seed)) == 0);
-    /* PerlIO_printf(Perl_debug_log, "Entropy: OK:%i Seed:%lu\n", ok, seed); */
-    if (ok) {
-        return seed;
-    }
-#endif
-
-    int fd = PerlLIO_open_cloexec(PERL_RANDOM_DEVICE, 0);
+    fd = PerlLIO_open_cloexec(PERL_RANDOM_DEVICE, 0);
     if (fd != -1) {
-        if (PerlLIO_read(fd, (void*)&seed, sizeof seed) != sizeof seed) {
-            seed = 0;
-        }
-
+        if (PerlLIO_read(fd, (void*)&u, sizeof u) != sizeof u)
+            u = 0;
         PerlLIO_close(fd);
-
-        if (seed) {
-            return seed;
-        }
+        if (u)
+            return u;
     }
 #endif
-
-#ifdef WIN32
-    /* Ask the Windows OS CSPRNG (available since XP, already linked via
-     * advapi32) for seed material. */
-    if (SystemFunction036((PVOID)&seed, (ULONG)sizeof(seed))) {
-        return seed;
-    }
-#endif
-
-#if defined(__VMS) && __VMS_VER >= 90200000
-    /* Use the native entropy if available. Can supply up to 256 bytes
-     * in one call. */
-    if ($VMS_STATUS_SUCCESS(sys$get_entropy(&seed, sizeof(seed)))) {
-        return seed;
-    }
-#endif
-
-    /* We only get this far if /dev/urandom is not available or the read fails.
-     * Grab several state variables and hash those for randomness instead. */
 
 #ifdef HAS_GETTIMEOFDAY
-    struct timeval when;
-
     PerlProc_gettimeofday(&when,NULL);
-    /* Milliseconds */
-    U64 epoch = ((U64)when.tv_sec * 1000000) + when.tv_usec;
+    u = (U32)SEED_C1 * when.tv_sec + (U32)SEED_C2 * when.tv_usec;
 #else
-    Time_t when;
-
     (void)time(&when);
-    /* Seconds */
-    U64 epoch = when;
+    u = (U32)SEED_C1 * when;
 #endif
-
-    UV pid       = PerlProc_getpid();
-    UV time_ptr  = PTR2UV(&when);
-    UV stack_ptr = PTR2UV(PL_stack_sp);
-
-    /* epoch in microseconds is ~52 bits, PIDs are ~22 bits, PTRs are ~48 bits.
-     * We mix the bits for all four together to get a good spread of entropy */
-    U64 tmp = ROTL64(time_ptr, 16) ^ ROTL32(pid, 8) ^ epoch ^ stack_ptr;
-    U64 ret = splitmix64(&tmp);
-
-    /* PerlIO_printf(Perl_debug_log, "XXXX: TIME:%lu PID:%lu PTR:%lu\n", epoch, pid, time_ptr); */
-    /* PerlIO_printf(Perl_debug_log, "SEED: %lu\n", ret); */
-
-    return ret;
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+    u += SEED_C3 * (U32)PerlProc_native_pid();
+#else
+    u += SEED_C3 * (U32)PerlProc_getpid();
+#endif
+    u += SEED_C4 * (U32)PTR2UV(PL_stack_sp);
+#ifndef PLAN9           /* XXX Plan9 assembler chokes on this; fix needed  */
+    u += SEED_C5 * (U32)PTR2UV(&when);
+#endif
+    return u;
 }
 
 void
 Perl_get_hash_seed(pTHX_ unsigned char * const seed_buffer)
 {
-    PERL_ARGS_ASSERT_GET_HASH_SEED;
-
 #ifndef NO_PERL_HASH_ENV
     const char *env_pv;
 #endif
     unsigned long i;
+
+    PERL_ARGS_ASSERT_GET_HASH_SEED;
 
     Zero(seed_buffer, PERL_HASH_SEED_BYTES, U8);
     Zero((U8*)PL_hash_state_w, PERL_HASH_STATE_BYTES, U8);
@@ -4817,7 +5022,7 @@ Perl_get_hash_seed(pTHX_ unsigned char * const seed_buffer)
             env_pv++;
 
         if (*env_pv && !isXDIGIT(*env_pv)) {
-            warn("perl: warning: Non hex character in '$ENV{PERL_HASH_SEED}', seed only partially set\n");
+            Perl_warn(aTHX_ "perl: warning: Non hex character in '$ENV{PERL_HASH_SEED}', seed only partially set\n");
         }
         /* should we check for unparsed crap? */
         /* should we warn about unused hex? */
@@ -4844,7 +5049,7 @@ Perl_get_hash_seed(pTHX_ unsigned char * const seed_buffer)
         } else if (strEQ(env_pv,"2") || strEQ(env_pv,"DETERMINISTIC")) {
             PL_hash_rand_bits_enabled= 2;
         } else {
-            warn("perl: warning: strange setting in '$ENV{PERL_PERTURB_KEYS}': '%s'\n", env_pv);
+            Perl_warn(aTHX_ "perl: warning: strange setting in '$ENV{PERL_PERTURB_KEYS}': '%s'\n", env_pv);
         }
     }
 #  endif
@@ -4948,23 +5153,23 @@ Perl_debug_hash_seed(pTHX_ bool via_debug_h)
 
 # ifdef DEBUG_LEAKING_SCALARS
 #   define SV_LOG_SERIAL_FMT	    " [%lu]"
-#   define SV_LOG_SERIAL_ARG_(sv)   , (unsigned long) (sv)->sv_debug_serial
+#   define _SV_LOG_SERIAL_ARG(sv)   , (unsigned long) (sv)->sv_debug_serial
 # else
 #   define SV_LOG_SERIAL_FMT
-#   define SV_LOG_SERIAL_ARG_(sv)
+#   define _SV_LOG_SERIAL_ARG(sv)
 # endif
 
 static void
-S_mem_log_common(enum mem_log_type mlt, const UV n,
+S_mem_log_common(enum mem_log_type mlt, const UV n, 
                  const UV typesize, const char *type_name, const SV *sv,
                  Malloc_t oldalloc, Malloc_t newalloc,
                  const char *filename, const int linenumber,
                  const char *funcname)
 {
-    PERL_ARGS_ASSERT_MEM_LOG_COMMON;
-
     const char *pmlenv;
     dTHX;
+
+    PERL_ARGS_ASSERT_MEM_LOG_COMMON;
 
     PL_mem_log[0] |= 0x2;   /* Flag that the call is from this code */
     pmlenv = PerlEnv_getenv("PERL_MEM_LOG");
@@ -5038,7 +5243,7 @@ S_mem_log_common(enum mem_log_type mlt, const UV n,
                         "%s_SV: %s:%d:%s: %" UVxf SV_LOG_SERIAL_FMT "\n",
                         mlt == MLT_NEW_SV ? "new" : "del",
                         filename, linenumber, funcname,
-                        PTR2UV(sv) SV_LOG_SERIAL_ARG_(sv));
+                        PTR2UV(sv) _SV_LOG_SERIAL_ARG(sv));
                 break;
             default:
                 len = 0;
@@ -5047,13 +5252,13 @@ S_mem_log_common(enum mem_log_type mlt, const UV n,
 #ifdef USE_C_BACKTRACE
             if(strchr(pmlenv,'c') && (mlt == MLT_NEW_SV)) {
                 len = my_snprintf(buf, sizeof(buf),
-                        "  caller %s at %s line %" LINE_Tf "\n",
+                        "  caller %s at %s line %d\n",
                         /* CopSTASHPV can crash early on startup; use CopFILE to check */
                         CopFILE(PL_curcop) ? CopSTASHPV(PL_curcop) : "<unknown>",
                         CopFILE(PL_curcop), CopLINE(PL_curcop));
                 PERL_UNUSED_RESULT(PerlLIO_write(fd, buf, len));
 
-                Perl_c_backtrace *bt = get_c_backtrace(3, 3);
+                Perl_c_backtrace *bt = Perl_get_c_backtrace(aTHX_ 3, 3);
                 Perl_c_backtrace_frame *frame;
                 UV i;
                 for (i = 0, frame = bt->frame_info;
@@ -5091,7 +5296,7 @@ S_mem_log_common(enum mem_log_type mlt, const UV n,
 
 Malloc_t
 Perl_mem_log_alloc(const UV n, const UV typesize, const char *type_name,
-                   Malloc_t newalloc,
+                   Malloc_t newalloc, 
                    const char *filename, const int linenumber,
                    const char *funcname)
 {
@@ -5105,32 +5310,32 @@ Perl_mem_log_alloc(const UV n, const UV typesize, const char *type_name,
 
 Malloc_t
 Perl_mem_log_realloc(const UV n, const UV typesize, const char *type_name,
-                     Malloc_t oldalloc, Malloc_t newalloc,
-                     const char *filename, const int linenumber,
+                     Malloc_t oldalloc, Malloc_t newalloc, 
+                     const char *filename, const int linenumber, 
                      const char *funcname)
 {
     PERL_ARGS_ASSERT_MEM_LOG_REALLOC;
 
     mem_log_common_if(MLT_REALLOC, n, typesize, type_name,
-                      NULL, oldalloc, newalloc,
+                      NULL, oldalloc, newalloc, 
                       filename, linenumber, funcname);
     return newalloc;
 }
 
 Malloc_t
-Perl_mem_log_free(Malloc_t oldalloc,
-                  const char *filename, const int linenumber,
+Perl_mem_log_free(Malloc_t oldalloc, 
+                  const char *filename, const int linenumber, 
                   const char *funcname)
 {
     PERL_ARGS_ASSERT_MEM_LOG_FREE;
 
-    mem_log_common_if(MLT_FREE, 0, 0, "", NULL, oldalloc, NULL,
+    mem_log_common_if(MLT_FREE, 0, 0, "", NULL, oldalloc, NULL, 
                       filename, linenumber, funcname);
     return oldalloc;
 }
 
 void
-Perl_mem_log_new_sv(const SV *sv,
+Perl_mem_log_new_sv(const SV *sv, 
                     const char *filename, const int linenumber,
                     const char *funcname)
 {
@@ -5142,12 +5347,12 @@ Perl_mem_log_new_sv(const SV *sv,
 
 void
 Perl_mem_log_del_sv(const SV *sv,
-                    const char *filename, const int linenumber,
+                    const char *filename, const int linenumber, 
                     const char *funcname)
 {
     PERL_ARGS_ASSERT_MEM_LOG_DEL_SV;
 
-    mem_log_common_if(MLT_DEL_SV, 0, 0, "", sv, NULL, NULL,
+    mem_log_common_if(MLT_DEL_SV, 0, 0, "", sv, NULL, NULL, 
                       filename, linenumber, funcname);
 }
 
@@ -5176,9 +5381,9 @@ See also L</quadmath_format_needed>.
 bool
 Perl_quadmath_format_valid(const char* format)
 {
-    PERL_ARGS_ASSERT_QUADMATH_FORMAT_VALID;
-
     STRLEN len;
+
+    PERL_ARGS_ASSERT_QUADMATH_FORMAT_VALID;
 
     if (format[0] != '%' || strchr(format + 1, '%'))
         return FALSE;
@@ -5216,10 +5421,10 @@ In this case, the code should probably fail.
 bool
 Perl_quadmath_format_needed(const char* format)
 {
-  PERL_ARGS_ASSERT_QUADMATH_FORMAT_NEEDED;
-
   const char *p = format;
   const char *q;
+
+  PERL_ARGS_ASSERT_QUADMATH_FORMAT_NEEDED;
 
   while ((q = strchr(p, '%'))) {
     q++;
@@ -5261,31 +5466,24 @@ getting C<vsnprintf>.
 
 =cut
 */
-
 int
 Perl_my_snprintf(char *buffer, const Size_t len, const char *format, ...)
 {
-    PERL_ARGS_ASSERT_MY_SNPRINTF;
-
     int retval = -1;
     va_list ap;
-    dTHX;
-
+    PERL_ARGS_ASSERT_MY_SNPRINTF;
 #ifndef HAS_VSNPRINTF
-    PERL_UNUSED_ARG(len);
+    PERL_UNUSED_VAR(len);
 #endif
     va_start(ap, format);
 #ifdef USE_QUADMATH
     {
         bool quadmath_valid = FALSE;
-
         if (quadmath_format_valid(format)) {
             /* If the format looked promising, use it as quadmath. */
-            WITH_LC_NUMERIC_SET_TO_NEEDED(
-                retval = quadmath_snprintf(buffer, len, format, va_arg(ap, NV));
-            );
+            retval = quadmath_snprintf(buffer, len, format, va_arg(ap, NV));
             if (retval == -1) {
-                croak("panic: quadmath_snprintf failed, format \"%s\"", format);
+                Perl_croak_nocontext("panic: quadmath_snprintf failed, format \"%s\"", format);
             }
             quadmath_valid = TRUE;
         }
@@ -5311,24 +5509,16 @@ Perl_my_snprintf(char *buffer, const Size_t len, const char *format, ...)
          * If quadmath_format_needed() returns false, we are reasonably
          * certain that we can call vnsprintf() or vsprintf() safely. */
         if (!quadmath_valid && quadmath_format_needed(format))
-          croak("panic: quadmath_snprintf failed, format \"%s\"", format);
+          Perl_croak_nocontext("panic: quadmath_snprintf failed, format \"%s\"", format);
 
     }
 #endif
-    if (retval == -1) {
-
+    if (retval == -1)
 #ifdef HAS_VSNPRINTF
-        WITH_LC_NUMERIC_SET_TO_NEEDED(
-            retval = vsnprintf(buffer, len, format, ap);
-        );
+        retval = vsnprintf(buffer, len, format, ap);
 #else
-        WITH_LC_NUMERIC_SET_TO_NEEDED(
-            retval = vsprintf(buffer, format, ap);
-        );
+        retval = vsprintf(buffer, format, ap);
 #endif
-
-    }
-
     va_end(ap);
     /* vsprintf() shows failure with < 0 */
     if (retval < 0
@@ -5338,7 +5528,7 @@ Perl_my_snprintf(char *buffer, const Size_t len, const char *format, ...)
         (len > 0 && (Size_t)retval >= len)
 #endif
     )
-        croak("panic: my_snprintf buffer overflow");
+        Perl_croak_nocontext("panic: my_snprintf buffer overflow");
     return retval;
 }
 
@@ -5353,12 +5543,9 @@ C<sv_vcatpvf> instead, or getting C<vsnprintf>.
 
 =cut
 */
-
 int
 Perl_my_vsnprintf(char *buffer, const Size_t len, const char *format, va_list ap)
 {
-    PERL_ARGS_ASSERT_MY_VSNPRINTF;
-
 #ifdef USE_QUADMATH
     PERL_UNUSED_ARG(buffer);
     PERL_UNUSED_ARG(len);
@@ -5369,48 +5556,35 @@ Perl_my_vsnprintf(char *buffer, const Size_t len, const char *format, va_list ap
     return 0;
 #else
     int retval;
-    dTHX;
-
-#  ifdef NEED_VA_COPY
+#ifdef NEED_VA_COPY
     va_list apc;
 
+    PERL_ARGS_ASSERT_MY_VSNPRINTF;
     Perl_va_copy(ap, apc);
-#    ifdef HAS_VSNPRINTF
-
-    WITH_LC_NUMERIC_SET_TO_NEEDED(
-        retval = vsnprintf(buffer, len, format, apc);
-    );
-#    else
+# ifdef HAS_VSNPRINTF
+    retval = vsnprintf(buffer, len, format, apc);
+# else
     PERL_UNUSED_ARG(len);
-    WITH_LC_NUMERIC_SET_TO_NEEDED(
-        retval = vsprintf(buffer, format, apc);
-    );
-#    endif
-
+    retval = vsprintf(buffer, format, apc);
+# endif
     va_end(apc);
-#  else
-#    ifdef HAS_VSNPRINTF
-    WITH_LC_NUMERIC_SET_TO_NEEDED(
-        retval = vsnprintf(buffer, len, format, ap);
-    );
-#    else
+#else
+# ifdef HAS_VSNPRINTF
+    retval = vsnprintf(buffer, len, format, ap);
+# else
     PERL_UNUSED_ARG(len);
-    WITH_LC_NUMERIC_SET_TO_NEEDED(
-        retval = vsprintf(buffer, format, ap);
-    );
-#    endif
-#  endif /* #ifdef NEED_VA_COPY */
-
+    retval = vsprintf(buffer, format, ap);
+# endif
+#endif /* #ifdef NEED_VA_COPY */
     /* vsprintf() shows failure with < 0 */
     if (retval < 0
-#  ifdef HAS_VSNPRINTF
+#ifdef HAS_VSNPRINTF
     /* vsnprintf() shows failure with >= len */
         ||
         (len > 0 && (Size_t)retval >= len)
-#  endif
+#endif
     )
         Perl_croak_nocontext("panic: my_vsnprintf buffer overflow");
-
     return retval;
 #endif
 }
@@ -5418,25 +5592,22 @@ Perl_my_vsnprintf(char *buffer, const Size_t len, const char *format, va_list ap
 void
 Perl_my_clearenv(pTHX)
 {
-    PERL_ARGS_ASSERT_MY_CLEARENV;
-
+#if ! defined(PERL_MICRO)
 #  if defined(PERL_IMPLICIT_SYS) || defined(WIN32)
     PerlEnv_clearenv();
 #  else /* ! (PERL_IMPLICIT_SYS || WIN32) */
 #    if defined(USE_ENVIRON_ARRAY)
 #      if defined(USE_ITHREADS)
-    /* only the parent thread can clobber the process environment */
+    /* only the parent thread can clobber the process environment, so no need
+     * to use a mutex */
     if (PL_curinterp != aTHX)
         return;
 #      endif /* USE_ITHREADS */
 #      if defined(HAS_CLEARENV)
-    ENV_LOCK;
     clearenv();
-    ENV_UNLOCK;
 #      elif defined(HAS_UNSETENV)
     int bsiz = 80; /* Most envvar names will be shorter than this. */
     char *buf = (char*)safesysmalloc(bsiz);
-    ENV_LOCK;
     while (*environ != NULL) {
         char *e = strchr(*environ, '=');
         int l = e ? e - *environ : (int)strlen(*environ);
@@ -5449,7 +5620,6 @@ Perl_my_clearenv(pTHX)
         buf[l] = '\0';
         unsetenv(buf);
     }
-    ENV_UNLOCK;
     safesysfree(buf);
 #      else /* ! HAS_CLEARENV && ! HAS_UNSETENV */
     /* Just null environ and accept the leakage. */
@@ -5457,12 +5627,12 @@ Perl_my_clearenv(pTHX)
 #      endif /* HAS_CLEARENV || HAS_UNSETENV */
 #    endif /* USE_ENVIRON_ARRAY */
 #  endif /* PERL_IMPLICIT_SYS || WIN32 */
+#endif /* PERL_MICRO */
 }
 
 #ifdef MULTIPLICITY
 
 /*
-=for apidoc_section $XS
 =for apidoc my_cxt_init
 
 Implements the L<perlxs/C<MY_CXT_INIT>> macro, which you should use instead.
@@ -5479,10 +5649,10 @@ off, by allocating or extending the interpreter's C<PL_my_cxt_list> array
 void *
 Perl_my_cxt_init(pTHX_ int *indexp, size_t size)
 {
-    PERL_ARGS_ASSERT_MY_CXT_INIT;
-
     void *p;
     int index;
+
+    PERL_ARGS_ASSERT_MY_CXT_INIT;
 
     index = *indexp;
     /* do initial check without locking.
@@ -5514,9 +5684,8 @@ Perl_my_cxt_init(pTHX_ int *indexp, size_t size)
             Newx(PL_my_cxt_list, PL_my_cxt_size, void *);
         }
     }
-    /* newSV() allocates one more than needed, hence the size-1.
-     * But if its arg is zero, it doesn't allocate a PVX at all. */
-    p = (void*)SvPVX(newSV(size > 1 ? size-1 : 1));
+    /* newSV() allocates one more than needed */
+    p = (void*)SvPVX(newSV(size-1));
     PL_my_cxt_list[index] = p;
     Zero(p, size, char);
     return p;
@@ -5537,7 +5706,7 @@ Perl_my_cxt_init(pTHX_ int *indexp, size_t size)
    The meaning of the varargs is determined the U32 key arg (which is not
    a format string). The fields of key are assembled by using HS_KEY().
 
-   Under PERL_IMPLICIT_CONTEXT, the v_my_perl arg is of type
+   Under PERL_IMPLICIT_CONTEX, the v_my_perl arg is of type
    "PerlInterpreter *" and represents the callers context; otherwise it is
    of type "CV *", and is the boot xsub's CV.
 
@@ -5559,30 +5728,16 @@ Perl_my_cxt_init(pTHX_ int *indexp, size_t size)
    (remember that it assumes that the 1st arg is the interp cxt).
 
    'file' is the source filename of the caller.
+*/
 
-   Expansion provisions: Argument char * api_version is private to
-   #include "perl.h". EU::MM and XS authors can't modify it. perl.h could
-   place an aligned const pointer to a const static C struct before or after
-   the C string, or just the later. Or add argument #8 and 1 new bit in U32 key.
-   Arg U32 key can't be changed to arg U64 key, on OSes/CPUs with 32bit void*s.
-   Some/all 32b CCs will invisibly splice in "U32 key64_upper" as arg 2,
-   shifting all other args down the C stack, and breaking ABI compat of this C
-   function between any and all old/new permutations of a .xs vs a libperl.
-
-   See GH PR #22719 for other expansion provisions. */
-
-Stack_off_t
+I32
 Perl_xs_handshake(const U32 key, void * v_my_perl, const char * file, ...)
 {
-    PERL_ARGS_ASSERT_XS_HANDSHAKE;
-
     va_list args;
-    Stack_off_t items;
-    Stack_off_t ax;
+    U32 items, ax;
     void * got;
     void * need;
     const char *stage = "first";
-    bool in_abi_mismatch = FALSE;
 #ifdef MULTIPLICITY
     dTHX;
     tTHX xs_interp;
@@ -5590,6 +5745,7 @@ Perl_xs_handshake(const U32 key, void * v_my_perl, const char * file, ...)
     CV* cv;
     SV *** xs_spp;
 #endif
+    PERL_ARGS_ASSERT_XS_HANDSHAKE;
     va_start(args, file);
 
     got = INT2PTR(void*, (UV)(key & HSm_KEY_MATCH));
@@ -5597,7 +5753,7 @@ Perl_xs_handshake(const U32 key, void * v_my_perl, const char * file, ...)
     if (UNLIKELY(got != need))
         goto bad_handshake;
 /* try to catch where a 2nd threaded perl interp DLL is loaded into a process
-   by a XS DLL compiled against the wrong interp DLL b/c of bad @INC, and the
+   by a XS DLL compiled against the wrong interl DLL b/c of bad @INC, and the
    2nd threaded perl interp DLL never initialized its TLS/PERL_SYS_INIT3 so
    dTHX call from 2nd interp DLL can't return the my_perl that pp_entersub
    passed to the XS DLL */
@@ -5621,10 +5777,10 @@ Perl_xs_handshake(const U32 key, void * v_my_perl, const char * file, ...)
     stage = "second";
     if(UNLIKELY(got != need)) {
         bad_handshake:/* recycle branch and string from above */
-        if(got != (void *)HSf_NOCHK) {
-          in_abi_mismatch = TRUE;
-          goto die_mismatched_rmv_c_args;
-        }
+        if(got != (void *)HSf_NOCHK)
+            noperl_die("%s: loadable library and perl binaries are mismatched"
+                       " (got %s handshake key %p, needed %p)\n",
+                       file, stage, got, need);
     }
 
     if(key & HSf_SETXSUBFN) {     /* this might be called from a module bootstrap */
@@ -5636,34 +5792,17 @@ Perl_xs_handshake(const U32 key, void * v_my_perl, const char * file, ...)
             (void)gv_fetchfile(file); */
     }
 
-    die_mismatched_rmv_c_args:
     if(key & HSf_POPMARK) {
-    /* Don't touch the local unthreaded or threaded Perl stack if mismatched
-       ABI. The pointers inside the mark stack vars and @_ vars are
-       uninitialized data if we are executing in an unexpected second
-       libperl.{so,dll} with a different major version.  The second libperl
-       possibly was auto-loaded by the OS, as a dependency of the out of
-       date XS shared library file. */
-        if(in_abi_mismatch) {
-            ax = Stack_off_t_MAX; /* silence CC & poison */
-            items = Stack_off_t_MAX;
-        }
-        else {
-            ax = POPMARK;
-            SV **mark = PL_stack_base + ax++;
-            dSP;
-            items = (Stack_off_t)(SP - MARK);
+        ax = POPMARK;
+        {   SV **mark = PL_stack_base + ax++;
+            {   dSP;
+                items = (I32)(SP - MARK);
+            }
         }
     } else {
-        items = va_arg(args, Stack_off_t);
-        ax = va_arg(args, Stack_off_t);
+        items = va_arg(args, U32);
+        ax = va_arg(args, U32);
     }
-
-    if(!in_abi_mismatch) {
-        assert(ax >= 0);
-        assert(items >= 0);
-    }
-
     {
         U32 apiverlen;
         assert(HS_GETAPIVERLEN(key) <= UCHAR_MAX);
@@ -5671,41 +5810,16 @@ Perl_xs_handshake(const U32 key, void * v_my_perl, const char * file, ...)
             char * api_p = va_arg(args, char*);
             if(apiverlen != sizeof("v" PERL_API_VERSION_STRING)-1
                 || memNE(api_p, "v" PERL_API_VERSION_STRING,
-                         sizeof("v" PERL_API_VERSION_STRING)-1)) {
-                if(in_abi_mismatch)
-                    noperl_die("Perl API version %s of %s does not match %s",
-                               api_p, file, "v" PERL_API_VERSION_STRING);
-                else {/* use %s for SV * for string literal reuse with above */
-                    SV * package_sv = PL_stack_base[ax + 0];
-                    Perl_croak_nocontext("Perl API version %s of %s does not match %s",
-                                          api_p, SvPV_nolen_const(package_sv),
-                                          "v" PERL_API_VERSION_STRING);
-                }
-            } /* memcmp() */
-        } /* if user wants API Ver Check (xsubpp default is on ) */
-
-/* The gentler error above couldn't be shown. Maybe the 2 API ver strings DID
-str eq match. So its an interpreter build time/Configure problem, or 3rd party
-patches by OS vendors. Or system perl vs /home "local perl" battles.
-No choice but to show the full hex debugging info and die.
-
-On Unix, the 1st correct original libperl/perl.bin, on ELF, is irreversibly
-corrupted now because new Perl API C func function have already been
-linked/injected into the 1st perl.bin from the 2nd incompatible "surprise"
-new libperl.so/.dll in the same process.
-
-A quick process exit using only libc APIs, no perl APIs, is the only fool proof,
-cross platform way to prevent a SEGV.
-*/
-        if(in_abi_mismatch)
-            noperl_die("%s: loadable library and perl binaries are mismatched"
-                       " (got %s handshake key %p, needed %p)\n",
-                       file, stage, got, need);
+                         sizeof("v" PERL_API_VERSION_STRING)-1))
+                Perl_croak_nocontext("Perl API version %s of %" SVf " does not match %s",
+                                    api_p, SVfARG(PL_stack_base[ax + 0]),
+                                    "v" PERL_API_VERSION_STRING);
+        }
     }
     {
-        U32 xsverlen = HS_GETXSVERLEN(key);
-        assert(xsverlen <= UCHAR_MAX && xsverlen <= HS_APIVERLEN_MAX);
-        if(xsverlen)
+        U32 xsverlen;
+        assert(HS_GETXSVERLEN(key) <= UCHAR_MAX && HS_GETXSVERLEN(key) <= HS_APIVERLEN_MAX);
+        if((xsverlen = HS_GETXSVERLEN(key)))
             S_xs_version_bootcheck(aTHX_
                 items, ax, va_arg(args, char*), xsverlen);
     }
@@ -5714,104 +5828,134 @@ cross platform way to prevent a SEGV.
 }
 
 
-static void
-S_xs_version_bootcheck(pTHX_ SSize_t items, SSize_t ax, const char *xs_p,
+STATIC void
+S_xs_version_bootcheck(pTHX_ U32 items, U32 ax, const char *xs_p,
                           STRLEN xs_len)
 {
-    PERL_ARGS_ASSERT_XS_VERSION_BOOTCHECK;
-
     SV *sv;
     const char *vn = NULL;
     SV *const module = PL_stack_base[ax];
+
+    PERL_ARGS_ASSERT_XS_VERSION_BOOTCHECK;
 
     if (items >= 2)	 /* version supplied as bootstrap arg */
         sv = PL_stack_base[ax + 1];
     else {
         /* XXX GV_ADDWARN */
         vn = "XS_VERSION";
-        sv = get_sv(form("%" SVf "::%s", SVfARG(module), vn), 0);
+        sv = get_sv(Perl_form(aTHX_ "%" SVf "::%s", SVfARG(module), vn), 0);
         if (!sv || !SvOK(sv)) {
             vn = "VERSION";
-            sv = get_sv(form("%" SVf "::%s", SVfARG(module), vn), 0);
+            sv = get_sv(Perl_form(aTHX_ "%" SVf "::%s", SVfARG(module), vn), 0);
         }
     }
     if (sv) {
-        SV *xssv = newSVpvn_flags(xs_p, xs_len, SVs_TEMP);
+        SV *xssv = Perl_newSVpvn_flags(aTHX_ xs_p, xs_len, SVs_TEMP);
         SV *pmsv = sv_isobject(sv) && sv_derived_from(sv, "version")
             ? sv : sv_2mortal(new_version(sv));
         xssv = upg_version(xssv, 0);
         if ( vcmp(pmsv,xssv) ) {
             SV *string = vstringify(xssv);
-            SV *xpt = newSVpvf("%" SVf " object version %" SVf
-                               " does not match ",
-                               SVfARG(module), SVfARG(string));
+            SV *xpt = Perl_newSVpvf(aTHX_ "%" SVf " object version %" SVf
+                                    " does not match ", SVfARG(module), SVfARG(string));
 
             SvREFCNT_dec(string);
             string = vstringify(pmsv);
 
             if (vn) {
-                sv_catpvf(xpt, "$%" SVf "::%s %" SVf, SVfARG(module), vn,
+                Perl_sv_catpvf(aTHX_ xpt, "$%" SVf "::%s %" SVf, SVfARG(module), vn,
                                SVfARG(string));
             } else {
-                sv_catpvf(xpt, "bootstrap parameter %" SVf, SVfARG(string));
+                Perl_sv_catpvf(aTHX_ xpt, "bootstrap parameter %" SVf, SVfARG(string));
             }
             SvREFCNT_dec(string);
 
-            sv_2mortal(xpt);
-            croak_sv(xpt);
+            Perl_sv_2mortal(aTHX_ xpt);
+            Perl_croak_sv(aTHX_ xpt);
         }
     }
 }
 
 /*
-=for apidoc api_version_assert
+=for apidoc my_strlcat
 
-Used by the PERL_API_VERSION_CHECK macro to compare the perl the
-object was built with and the perl that C<libperl> was built with.
+The C library C<strlcat> if available, or a Perl implementation of it.
+This operates on C C<NUL>-terminated strings.
 
-This can be used to ensure that these match and produces a more
-diagnosable than random crashes and mis-behaviour.
+C<my_strlcat()> appends string C<src> to the end of C<dst>.  It will append at
+most S<C<size - strlen(dst) - 1>> characters.  It will then C<NUL>-terminate,
+unless C<size> is 0 or the original C<dst> string was longer than C<size> (in
+practice this should not happen as it means that either C<size> is incorrect or
+that C<dst> is not a proper C<NUL>-terminated string).
+
+Note that C<size> is the full size of the destination buffer and
+the result is guaranteed to be C<NUL>-terminated if there is room.  Note that
+room for the C<NUL> should be included in C<size>.
+
+The return value is the total length that C<dst> would have if C<size> is
+sufficiently large.  Thus it is the initial length of C<dst> plus the length of
+C<src>.  If C<size> is smaller than the return, the excess was not appended.
 
 =cut
+
+Description stolen from http://man.openbsd.org/strlcat.3
 */
+#ifndef HAS_STRLCAT
+Size_t
+Perl_my_strlcat(char *dst, const char *src, Size_t size)
+{
+    Size_t used, length, copy;
 
-void
-Perl_api_version_assert(size_t interp_size, void *v_my_perl,
-                        const char *api_version) {
-    PERL_ARGS_ASSERT_API_VERSION_ASSERT;
-
-    dTHX;
-
-    if (interp_size != sizeof(PerlInterpreter)) {
-        /* detects various types of configuration mismatches */
-        /* diag_listed_as: Mismatch between expected and libperl %s */
-        croak("Mismatch between expected and libperl interpreter structure"
-              " size %zd vs %zd", interp_size, sizeof(PerlInterpreter));
+    used = strlen(dst);
+    length = strlen(src);
+    if (size > 0 && used < size - 1) {
+        copy = (length >= size - used) ? size - used - 1 : length;
+        memcpy(dst + used, src, copy);
+        dst[used + copy] = '\0';
     }
-    if (
-#ifdef MULTIPLICITY
-      v_my_perl != my_perl
-#else
-      v_my_perl != NULL
-#endif
-        ) {
-        /* detect threads vs non-threads mismatch */
-        /* diag_listed_as: Mismatch between expected and libperl %s */
-        croak("Mismatch between expected and libperl interpreter pointer");
-    }
-    if (strNE(api_version, PERL_API_VERSION_STRING)) {
-        /* diag_listed_as: Mismatch between expected and libperl %s */
-        croak("Mismatch between expected and libperl API versions %s vs %s",
-              api_version, PERL_API_VERSION_STRING);
-    }
+    return used + length;
 }
+#endif
+
+
+/*
+=for apidoc my_strlcpy
+
+The C library C<strlcpy> if available, or a Perl implementation of it.
+This operates on C C<NUL>-terminated strings.
+
+C<my_strlcpy()> copies up to S<C<size - 1>> characters from the string C<src>
+to C<dst>, C<NUL>-terminating the result if C<size> is not 0.
+
+The return value is the total length C<src> would be if the copy completely
+succeeded.  If it is larger than C<size>, the excess was not copied.
+
+=cut
+
+Description stolen from http://man.openbsd.org/strlcpy.3
+*/
+#ifndef HAS_STRLCPY
+Size_t
+Perl_my_strlcpy(char *dst, const char *src, Size_t size)
+{
+    Size_t length, copy;
+
+    length = strlen(src);
+    if (size > 0) {
+        copy = (length >= size) ? size - 1 : length;
+        memcpy(dst, src, copy);
+        dst[copy] = '\0';
+    }
+    return length;
+}
+#endif
 
 PERL_STATIC_INLINE bool
 S_gv_has_usable_name(pTHX_ GV *gv)
 {
     GV **gvp;
     return GvSTASH(gv)
-        && HvHasENAME(GvSTASH(gv))
+        && HvENAME(GvSTASH(gv))
         && (gvp = (GV **)hv_fetchhek(
                         GvSTASH(gv), GvNAME_HEK(gv), 0
            ))
@@ -5821,8 +5965,6 @@ S_gv_has_usable_name(pTHX_ GV *gv)
 void
 Perl_get_db_sub(pTHX_ SV **svp, CV *cv)
 {
-    PERL_ARGS_ASSERT_GET_DB_SUB;
-
     SV * const dbsv = GvSVn(PL_DBsub);
     const bool save_taint = TAINT_get;
 
@@ -5830,6 +5972,8 @@ Perl_get_db_sub(pTHX_ SV **svp, CV *cv)
      * we do not care about using dbsv to call CV;
      * it's for informational purposes only.
      */
+
+    PERL_ARGS_ASSERT_GET_DB_SUB;
 
     TAINT_set(FALSE);
     save_item(dbsv);
@@ -5847,7 +5991,7 @@ Perl_get_db_sub(pTHX_ SV **svp, CV *cv)
                  !( (SvTYPE(*svp) == SVt_PVGV)
                     && (GvCV((const GV *)*svp) == cv)
                     /* Use GV from the stack as a fallback. */
-                    && S_gv_has_usable_name(aTHX_ gv = (GV *)*svp)
+                    && S_gv_has_usable_name(aTHX_ gv = (GV *)*svp) 
                   )
                 )
         ) {
@@ -5887,9 +6031,7 @@ if not easily emulatable.
 */
 
 int
-Perl_my_dirfd(DIR * dir)
-{
-    PERL_ARGS_ASSERT_MY_DIRFD;
+Perl_my_dirfd(DIR * dir) {
 
     /* Most dirfd implementations have problems when passed NULL. */
     if(!dir)
@@ -5902,7 +6044,7 @@ Perl_my_dirfd(DIR * dir)
     Perl_croak_nocontext(PL_no_func, "dirfd");
     NOT_REACHED; /* NOTREACHED */
     return 0;
-#endif
+#endif 
 }
 
 #if !defined(HAS_MKOSTEMP) || !defined(HAS_MKSTEMP)
@@ -5911,8 +6053,7 @@ Perl_my_dirfd(DIR * dir)
 #define TEMP_FILE_CH_COUNT (sizeof(TEMP_FILE_CH)-1)
 
 static int
-S_my_mkostemp(char *templte, int flags)
-{
+S_my_mkostemp(char *templte, int flags) {
     dTHX;
     STRLEN len = strlen(templte);
     int fd;
@@ -5988,9 +6129,7 @@ Perl_my_mkstemp(char *templte)
 #endif
 
 REGEXP *
-Perl_get_re_arg(pTHX_ SV *sv)
-{
-    PERL_ARGS_ASSERT_GET_RE_ARG;
+Perl_get_re_arg(pTHX_ SV *sv) {
 
     if (sv) {
         if (SvMAGICAL(sv))
@@ -6000,7 +6139,7 @@ Perl_get_re_arg(pTHX_ SV *sv)
         if (SvTYPE(sv) == SVt_REGEXP)
             return (REGEXP*) sv;
     }
-
+ 
     return NULL;
 }
 
@@ -6042,12 +6181,12 @@ Perl_get_re_arg(pTHX_ SV *sv)
 #define FREEBSD_DRAND48_MULT_2   (0x0005)
 #define FREEBSD_DRAND48_ADD      (0x000b)
 
-static const unsigned short rand48_mult_[3] = {
-    FREEBSD_DRAND48_MULT_0,
-    FREEBSD_DRAND48_MULT_1,
-    FREEBSD_DRAND48_MULT_2
+const unsigned short _rand48_mult[3] = {
+                FREEBSD_DRAND48_MULT_0,
+                FREEBSD_DRAND48_MULT_1,
+                FREEBSD_DRAND48_MULT_2
 };
-static const unsigned short rand48_add_ = FREEBSD_DRAND48_ADD;
+const unsigned short _rand48_add = FREEBSD_DRAND48_ADD;
 
 #endif
 
@@ -6080,17 +6219,17 @@ Perl_drand48_r(perl_drand48_t *random_state)
     U32 accu;
     U16 temp[2];
 
-    accu = (U32) rand48_mult_[0] * (U32) random_state->seed[0]
-         + (U32) rand48_add_;
+    accu = (U32) _rand48_mult[0] * (U32) random_state->seed[0]
+         + (U32) _rand48_add;
     temp[0] = (U16) accu;        /* lower 16 bits */
     accu >>= sizeof(U16) * 8;
-    accu += (U32) rand48_mult_[0] * (U32) random_state->seed[1]
-          + (U32) rand48_mult_[1] * (U32) random_state->seed[0];
+    accu += (U32) _rand48_mult[0] * (U32) random_state->seed[1]
+          + (U32) _rand48_mult[1] * (U32) random_state->seed[0];
     temp[1] = (U16) accu;        /* middle 16 bits */
     accu >>= sizeof(U16) * 8;
-    accu += rand48_mult_[0] * random_state->seed[2]
-          + rand48_mult_[1] * random_state->seed[1]
-          + rand48_mult_[2] * random_state->seed[0];
+    accu += _rand48_mult[0] * random_state->seed[2]
+          + _rand48_mult[1] * random_state->seed[1]
+          + _rand48_mult[2] * random_state->seed[0];
     random_state->seed[0] = temp[0];
     random_state->seed[1] = temp[1];
     random_state->seed[2] = (U16) accu;
@@ -6113,7 +6252,7 @@ typedef struct {
     bfd* abfd;
     /* bfd_syms is the BFD symbol table. */
     asymbol** bfd_syms;
-    /* bfd_text is handle to the ".text" section of the object file. */
+    /* bfd_text is handle to the the ".text" section of the object file. */
     asection* bfd_text;
     /* Since opening the executable and scanning its symbols is quite
      * heavy operation, we remember the filename we used the last time,
@@ -6251,11 +6390,11 @@ static void atos_update(atos_context* ctx,
     if (ctx->unavail)
         return;
     if (ctx->tool == NULL) {
-        static const char* const tools[] = {
+        const char* tools[] = {
             "/usr/bin/xcrun",
             "/usr/bin/atos"
         };
-        static const char* const formats[] = {
+        const char* formats[] = {
             "/usr/bin/xcrun atos -o '%s' -l %08x %08x 2>&1",
             "/usr/bin/atos -d -o '%s' -l %08x %08x 2>&1"
         };
@@ -6362,13 +6501,8 @@ static void atos_symbolize(atos_context* ctx,
             return;
         }
     }
-
-    dTHX;
-    WITH_LC_NUMERIC_SET_TO_NEEDED(
-        cnt = snprintf(cmd, sizeof(cmd), ctx->format,
-                       ctx->fname, ctx->object_base_addr, raw_frame);
-    );
-
+    cnt = snprintf(cmd, sizeof(cmd), ctx->format,
+                   ctx->fname, ctx->object_base_addr, raw_frame);
     if (cnt < sizeof(cmd)) {
         /* Undo nostdio.h #defines that disable stdio.
          * This is somewhat naughty, but is used elsewhere
@@ -6434,8 +6568,6 @@ returning at most C<depth> frames.
 Perl_c_backtrace*
 Perl_get_c_backtrace(pTHX_ int depth, int skip)
 {
-    PERL_ARGS_ASSERT_GET_C_BACKTRACE;
-
     /* Note that here we must stay as low-level as possible: Newx(),
      * Copy(), Safefree(); since we may be called from anywhere,
      * so we should avoid higher level constructs like SVs or AVs.
@@ -6705,8 +6837,6 @@ if the optimizer has transformed the code by for example inlining.
 SV*
 Perl_get_c_backtrace_dump(pTHX_ int depth, int skip)
 {
-    PERL_ARGS_ASSERT_GET_C_BACKTRACE_DUMP;
-
     Perl_c_backtrace* bt;
 
     bt = get_c_backtrace(depth, skip + 1 /* Hide ourselves. */);
@@ -6716,31 +6846,31 @@ Perl_get_c_backtrace_dump(pTHX_ int depth, int skip)
         UV i;
         for (i = 0, frame = bt->frame_info;
              i < bt->header.frame_count; i++, frame++) {
-            sv_catpvf(dsv, "%d", (int)i);
-            sv_catpvf(dsv, "\t%p", frame->addr ? frame->addr : "-");
+            Perl_sv_catpvf(aTHX_ dsv, "%d", (int)i);
+            Perl_sv_catpvf(aTHX_ dsv, "\t%p", frame->addr ? frame->addr : "-");
             /* Symbol (function) names might disappear without debug info.
              *
              * The source code location might disappear in case of the
              * optimizer inlining or otherwise rearranging the code. */
             if (frame->symbol_addr) {
-                sv_catpvf(dsv, ":%04x",
+                Perl_sv_catpvf(aTHX_ dsv, ":%04x",
                                (int)
                                ((char*)frame->addr - (char*)frame->symbol_addr));
             }
-            sv_catpvf(dsv, "\t%s",
+            Perl_sv_catpvf(aTHX_ dsv, "\t%s",
                            frame->symbol_name_size &&
                            frame->symbol_name_offset ?
                            (char*)bt + frame->symbol_name_offset : "-");
             if (frame->source_name_size &&
                 frame->source_name_offset &&
                 frame->source_line_number) {
-                sv_catpvf(dsv, "\t%s:%" UVuf,
+                Perl_sv_catpvf(aTHX_ dsv, "\t%s:%" UVuf,
                                (char*)bt + frame->source_name_offset,
                                (UV)frame->source_line_number);
             } else {
-                sv_catpvf(dsv, "\t-");
+                Perl_sv_catpvf(aTHX_ dsv, "\t-");
             }
-            sv_catpvf(dsv, "\t%s",
+            Perl_sv_catpvf(aTHX_ dsv, "\t%s",
                            frame->object_name_size &&
                            frame->object_name_offset ?
                            (char*)bt + frame->object_name_offset : "-");
@@ -6770,9 +6900,11 @@ Returns true if a backtrace could be retrieved, false if not.
 bool
 Perl_dump_c_backtrace(pTHX_ PerlIO* fp, int depth, int skip)
 {
+    SV* sv;
+
     PERL_ARGS_ASSERT_DUMP_C_BACKTRACE;
 
-    SV* sv = get_c_backtrace_dump(depth, skip);
+    sv = Perl_get_c_backtrace_dump(aTHX_ depth, skip);
     if (sv) {
         sv_2mortal(sv);
         PerlIO_printf(fp, "%s", SvPV_nolen(sv));
@@ -6812,15 +6944,15 @@ int perl_tsa_mutex_destroy(perl_mutex* mutex)
 void
 Perl_dtrace_probe_call(pTHX_ CV *cv, bool is_call)
 {
-    PERL_ARGS_ASSERT_DTRACE_PROBE_CALL;
-
     const char *func;
     const char *file;
     const char *stash;
     const COP  *start;
     line_t      line;
 
-    if (CvHasNAME_HEK(cv)) {
+    PERL_ARGS_ASSERT_DTRACE_PROBE_CALL;
+
+    if (CvNAMED(cv)) {
         HEK *hek = CvNAME_HEK(cv);
         func = HEK_KEY(hek);
     }
@@ -6874,8 +7006,6 @@ Perl_dtrace_probe_op(pTHX_ const OP *op)
 void
 Perl_dtrace_probe_phase(pTHX_ enum perl_phase phase)
 {
-    PERL_ARGS_ASSERT_DTRACE_PROBE_PHASE;
-
     const char *ph_old = PL_phase_names[PL_phase];
     const char *ph_new = PL_phase_names[phase];
 
