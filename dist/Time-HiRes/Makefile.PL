@@ -575,6 +575,10 @@ EOD
             $has_clock_gettime++;
             $DEFINE .= ' -DTIME_HIRES_CLOCK_GETTIME';
         }
+    } elsif ($^O =~ /darwin-ios/) {
+       $has_clock_gettime_emulation++;
+       $has_clock_gettime++;
+       $DEFINE .= ' -DTIME_HIRES_CLOCK_GETTIME -DTIME_HIRES_CLOCK_GETTIME_EMULATION';
     } elsif (has_clock_xxx('gettime')) {
         $has_clock_gettime++;
         $DEFINE .= ' -DTIME_HIRES_CLOCK_GETTIME';
@@ -607,6 +611,10 @@ EOD
             $has_clock_getres++;
             $DEFINE .= ' -DTIME_HIRES_CLOCK_GETRES';
         }
+    } elsif ($^O =~ /darwin-ios/) {
+       $has_clock_getres_emulation++;
+       $has_clock_getres++;
+       $DEFINE .= ' -DTIME_HIRES_CLOCK_GETRES -DTIME_HIRES_CLOCK_GETRES_EMULATION';
     } elsif (has_clock_xxx('getres')) {
         $has_clock_getres++;
         $DEFINE .= ' -DTIME_HIRES_CLOCK_GETRES';

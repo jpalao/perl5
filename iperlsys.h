@@ -1106,8 +1106,21 @@ struct IPerlProcInfo
 #  define PerlProc_setjmp(b, n) Sigsetjmp((b), (n))
 #  define PerlProc_longjmp(b, n)Siglongjmp((b), (n))
 #  define PerlProc_signal(n, h) signal((n), (h))
-#  define PerlProc_fork()       my_fork()
-#  define PerlProc_getpid()     getpid()
+#  if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+Pid_t Perl_ios_pseudofork_fork(pTHX);
+Pid_t Perl_ios_interpreter_getpid(void);
+Pid_t Perl_ios_interpreter_native_pid(void);
+Pid_t Perl_ios_interpreter_native_ppid(void);
+#    define PerlProc_fork()       Perl_ios_pseudofork_fork(aTHX)
+#    define PerlProc_getpid()     Perl_ios_interpreter_getpid()
+#    define PerlProc_native_pid() Perl_ios_interpreter_native_pid()
+#    define PerlProc_native_ppid() Perl_ios_interpreter_native_ppid()
+#  else
+#    define PerlProc_fork()       my_fork()
+#    define PerlProc_getpid()   getpid()
+#    define PerlProc_native_pid() getpid()
+#    define PerlProc_native_ppid() getppid()
+#  endif
 #  define PerlProc_gettimeofday(t,z)    gettimeofday((t),(z))
 
 #  ifdef WIN32

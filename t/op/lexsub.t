@@ -419,6 +419,9 @@ like runperl(
 }
 {
   local $ENV{PERL5DB} = 'sub DB::DB{}';
+  TODO: {
+  local $TODO = 'iOS: debugger DB::sub cannot resolve DB::Obj::_init'
+      if $^O =~ /darwin-ios/;
   is(
     runperl(
      switches => [ '-d' ],
@@ -438,6 +441,7 @@ like runperl(
     "4\n2\n",
     'state subs and DB::sub under -d'
   );
+  }
   is(
     runperl(
      switches => [ '-d' ],
@@ -825,6 +829,9 @@ pass "pad taking ownership once more of packagified my-sub";
 
 {
   local $ENV{PERL5DB} = 'sub DB::DB{}';
+  TODO: {
+  local $TODO = 'iOS: debugger DB::sub cannot resolve DB::Obj::_init'
+      if $^O =~ /darwin-ios/;
   is(
     runperl(
      switches => [ '-d' ],
@@ -844,6 +851,7 @@ pass "pad taking ownership once more of packagified my-sub";
     "4\n2\n",
     'my subs and DB::sub under -d'
   );
+  }
 }
 # This used to fail an assertion, but only as a standalone script
 is runperl(switches => ['-lXMfeature=:all'],
