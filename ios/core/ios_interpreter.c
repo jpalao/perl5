@@ -274,18 +274,9 @@ Perl_ios_interpreter_kill(pTHX_ Pid_t pid, int sig)
     int result;
 
     if (current != NULL && current->pid == pid) {
-        if (sig == 0) {
-            result = 0;
-        } else if (Perl_ios_interpreter_get_thread(current, &thread)) {
-            result = pthread_kill(thread, sig);
-        } else {
-            errno = ESRCH;
-            return -1;
-        }
-        if (result != 0) {
-            errno = result;
-            return -1;
-        }
+        if (sig == 0)
+            return 0;
+        Perl_csighandler3(sig, NULL, NULL);
         return 0;
     }
 
