@@ -4,11 +4,9 @@ BEGIN{
 	# Don't do anything if POSIX is missing, or sigaction missing.
 	use Config;
 	eval 'use POSIX';
-	if($@ || $^O eq 'MSWin32' || $^O =~ /darwin-ios/ ||
+	if($@ || $^O eq 'MSWin32' ||
 	   ($^O eq 'VMS' && !$Config{'d_sigaction'})) {
-		print $^O =~ /darwin-ios/
-		    ? "1..0 # Skip: iOS signal delivery is not functional\n"
-		    : "1..0\n";
+		print "1..0\n";
 		exit 0;
 	}
 }
@@ -115,7 +113,7 @@ like($@, qr/\Aaction is not of type POSIX::SigAction/,
 
 SKIP: {
     skip("SIGCONT not trappable in $^O", 1)
-	if ($^O eq 'VMS');
+	if ($^O eq 'VMS' || $^O =~ /darwin-ios/);
     $newaction=POSIX::SigAction->new(sub { ++$ok10; });
     if (eval { SIGCONT; 1 }) {
 	sigaction(SIGCONT, POSIX::SigAction->new('DEFAULT'));
@@ -201,6 +199,10 @@ SKIP: {
     my %opt_val = ( code => 'SI_USER' );
     my %always = map +($_ => 1), qw(signo code);
     my %skip = ( code => { darwin => "not set to SI_USER for kill()" } );
+    if ($^O =~ /darwin-ios/) {
+        $skip{$_}{'darwin-ios'} = "not provided by iOS siginfo_t"
+            for keys %{{ %siginfo, %opt_val }};
+    }
     $skip{pid}{$^O} = $skip{uid}{$^O} = "not set for kill()"
         if (($^O.$Config{osvers}) =~ /^darwin[0-8]\./
             ||
