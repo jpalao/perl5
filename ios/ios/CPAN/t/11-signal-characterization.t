@@ -132,6 +132,38 @@ for my $signal_call (@targeted_signal_calls) {
        "$label reaches the child Perl handler once");
 }
 
+for my $signal_call (@targeted_signal_calls) {
+    my ($label, $send_signal) = @{$signal_call};
+    pipe my $reader, my $writer
+        or BAIL_OUT("reverse signal fork unavailable: $!");
+
+    my $inherited_handler_count = $handler_count;
+    $pid = fork();
+    if (!defined $pid) {
+        BAIL_OUT("reverse signal fork unavailable: $!");
+    }
+    elsif ($pid == 0) {
+        close $reader;
+        sleep 1;
+        my $parent_result = $send_signal->(getppid());
+        syswrite($writer, "parent_result=$parent_result\n");
+        close $writer;
+        exit 0;
+    }
+
+    close $writer;
+    my $report = read_line_with_timeout($reader, "$label reverse report");
+    close $reader;
+    my $waited = waitpid_with_timeout($pid, "$label reverse child");
+    my ($parent_result) = $report =~ /parent_result=(-?\d+)/;
+
+    ok(defined $parent_result, "$label child reports parent signal result");
+    is($parent_result, 1, "$label child-to-parent signal reports success");
+    is($waited, $pid, "$label reverse child is reaped");
+    is($handler_count, $inherited_handler_count + 1,
+       "$label child-to-parent signal reaches the parent Perl handler once");
+}
+
 for my $signal (qw(HUP INT QUIT TERM TSTP ALRM VTALRM USR2)) {
     SKIP: {
     skip 'iOS has no job-control terminal for SIGTSTP delivery', 4
