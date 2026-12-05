@@ -58,9 +58,11 @@ else { system "cat $tempfile" }
 
 print STDOUT "ok 8\n";
 
-SKIP: {
-    skip("iOS: numeric fd duplication is unsupported", 4)
-        if $^O =~ /darwin-ios/;
+if ($^O =~ /darwin-ios/) {
+    for my $i (9..12) {
+        print "ok $i # SKIP iOS: numeric fd duplication is unsupported\n";
+    }
+} else {
 open(F,">&",1) or die "Cannot dup to numeric 1: $!";
 print F "ok 9\n";
 close(F);
