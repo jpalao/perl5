@@ -108,7 +108,7 @@ Perl_ios_interpreter_status(
     Perl_ios_interpreter *identity);
 
 int
-Perl_ios_interpreter_termination_requested(void);
+Perl_ios_interpreter_consume_termination(void);
 
 #endif
 

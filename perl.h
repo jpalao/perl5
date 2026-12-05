@@ -4040,7 +4040,7 @@ void Perl_ios_interpreter_clear_inherited_pid(void);
 void Perl_ios_interpreter_set_inherited_parent_pid(Pid_t);
 void Perl_ios_interpreter_clear_inherited_parent_pid(void);
 Pid_t Perl_ios_interpreter_getppid(void);
-int Perl_ios_interpreter_termination_requested(void);
+int Perl_ios_interpreter_consume_termination(void);
 void Perl_ios_pseudofork_dispatch_parent_events(pTHX);
 #    define PERL_WAIT_FOR_CHILDREN \
         Perl_ios_pseudofork_join_all(aTHX_ my_perl)
@@ -7640,7 +7640,7 @@ C<strtoul>.
 #              if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
 #                      define PERL_ASYNC_CHECK() \
                 do { \
-                    if (UNLIKELY(Perl_ios_interpreter_termination_requested())) { \
+                    if (UNLIKELY(Perl_ios_interpreter_consume_termination())) { \
                         PL_exit_flags |= PERL_EXIT_EXPECTED; \
                         my_exit(0); \
                     } \

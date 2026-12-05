@@ -21,6 +21,7 @@ struct Perl_ios_interpreter {
     int status;
     unsigned int refcount;
     volatile sig_atomic_t termination_requested;
+    volatile sig_atomic_t termination_consumed;
 };
 
 static pthread_mutex_t ios_interpreter_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -426,11 +427,20 @@ Perl_ios_interpreter_status(
 }
 
 int
-Perl_ios_interpreter_termination_requested(void)
+Perl_ios_interpreter_consume_termination(void)
 {
     Perl_ios_interpreter *identity = Perl_ios_interpreter_current();
+    int consume = FALSE;
 
-    return identity != NULL && identity->termination_requested;
+    if (identity == NULL)
+        return FALSE;
+    pthread_mutex_lock(&ios_interpreter_mutex);
+    if (identity->termination_requested && !identity->termination_consumed) {
+        identity->termination_consumed = TRUE;
+        consume = TRUE;
+    }
+    pthread_mutex_unlock(&ios_interpreter_mutex);
+    return consume;
 }
 
 #endif
