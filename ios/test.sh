@@ -47,8 +47,18 @@ fi
 # Tested on macOS Catalina 10.15.7 w/ XCode 12.4
 # check README.ios for details
 
-: "${PERL_MAJOR_VERSION:=37}"
-: "${PERL_MINOR_VERSION:=2}"
+PATCHLEVEL_FILE="$PERL5_SOURCE_ROOT/patchlevel.h"
+if [ ! -f "$PATCHLEVEL_FILE" ]; then
+    echo >&2 "Perl version metadata not found: $PATCHLEVEL_FILE"
+    exit 1
+fi
+
+PERL_MAJOR_VERSION="$(awk '/define[ 	]+PERL_VERSION/ {print $3}' "$PATCHLEVEL_FILE")"
+PERL_MINOR_VERSION="$(awk '/define[ 	]+PERL_SUBVERSION/ {print $3}' "$PATCHLEVEL_FILE")"
+if [ -z "$PERL_MAJOR_VERSION" ] || [ -z "$PERL_MINOR_VERSION" ]; then
+    echo >&2 "Could not determine Perl version from $PATCHLEVEL_FILE"
+    exit 1
+fi
 
 export PERL_VERSION="5.$PERL_MAJOR_VERSION.$PERL_MINOR_VERSION"
 
