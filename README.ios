@@ -434,17 +434,49 @@ Embedded Perl command handling recognizes the app's own executable name
 and conventional `*-runner` or `*-runner-extension` names, so adding a
 platform runner does not require another native alias.
 
-`runperl` functionality is currently provided through CamelBones. The
-runperl config hash used in t/harness is converted to JSON and passed as
-a simple scalar to the ios XS method of CamelBones, which decodes
-the string into JSON, and executes and captures the output of the test.
-All perl interpreters are spawned as new threads, i.e. runperl. Perl
-never runs in the main thread.
+`runperl` functionality is currently provided through CamelBones. This uses
+the embedding model established by Sherm Pendley. Native application code can
+load and link the CamelBones framework and invoke Perl execution directly;
+the embedded runtime then loads the Perl-side `ios` module and its `ios.XS`
+implementation when that interface is used. Perl code can also load `ios`
+directly, with `ios.XS` calling through the native framework bridge. The
+framework is the native embedding boundary, not a replacement for the Perl
+module.
 
-This version of CamelBones is forked from the original by Sherm Pendley
-and provides iOS support.
+The runperl config hash used in t/harness is converted to JSON and passed as
+a simple scalar to the ios XS method of CamelBones, which decodes the string
+into JSON, and executes and captures the output of the test. All perl
+interpreters are spawned as new threads, i.e. runperl. Perl never runs in the
+main thread.
+
+This version of CamelBones is forked from the original by Sherm Pendley and
+provides iOS support.
 
 https://github.com/jpalao/camelbones
+
+The resulting integration is a bidirectional functional embedding:
+
+```
+Native Objective-C/Swift application
+    -> CamelBones framework
+    -> embedded Perl runtime
+    -> Perl code
+         -> ios.pm
+         -> ios.XS
+         -> native framework
+
+Perl code
+    -> ios.pm
+    -> ios.XS
+    -> native framework
+    -> native callback into the embedded Perl runtime
+```
+
+The native side may therefore start Perl execution, and Perl may call native
+functionality and receive native callbacks. Native executable code remains
+framework/application content that must be built and signed with the app;
+this embedding model does not permit arbitrary unsigned XS bundles or other
+native code to be loaded from the app's data directory.
 
 Using CamelBones offered me some advantages but it also comes with some
 trade-offs. As the build is actually performed twice. I realize this is
@@ -534,11 +566,12 @@ C<fork()> in the following ways:
 
 =item *
 
-Builtin C<kill> and C<POSIX::kill> can target a live pseudofork child by its
-negative pseudo-PID. The iOS pseudofork layer resolves that ID and sends the
-signal to the child's pthread. Only pseudofork children are routable this
-way in the current implementation; ordinary embedded interpreters are not
-yet in the shared signal registry.
+Builtin C<kill> and C<POSIX::kill> can target a live registered interpreter
+by its negative logical PID. The iOS identity layer resolves that ID and sends
+the signal to the logical interpreter's registered owner pthread. Root,
+nested, and pseudofork interpreters are routable this way. Ordinary ithreads
+inherit their owning logical process identity but are not registered or
+independently targetable logical processes.
 
 =item *
 
