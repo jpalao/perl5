@@ -82,8 +82,6 @@ write(1,"ok $test\nnot ok $test\n", 5);
 
 SKIP: {
     skip("no sigaction support on win32", 6) if $Is_W32;
-    skip("iOS: host-owned root logical self-delivery is unsupported", 6)
-        if $Is_iOS;
 
     my $sigset = new POSIX::SigSet 1, 3;
     $sigset->delset(1);
