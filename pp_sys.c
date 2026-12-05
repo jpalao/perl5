@@ -31,6 +31,18 @@
 #include "perl.h"
 #include "time64.h"
 
+#ifdef PERL_IOS
+typedef int (*Perl_ios_system_callback)(void *context, const char *program,
+                                        int argc, char **argv);
+static Perl_ios_system_callback PL_ios_system_callback;
+
+void
+Perl_ios_set_system_callback(Perl_ios_system_callback callback)
+{
+    PL_ios_system_callback = callback;
+}
+#endif
+
 #ifdef I_SHADOW
 /* Shadow password support for solaris - pdo@cs.umd.edu
  * Not just Solaris: at least HP-UX, IRIX, Linux.
@@ -4542,7 +4554,7 @@ PP_wrapped(pp_fork, 0, 0)
     }
     PUSHi(childpid);
     RETURN;
-#elif (defined(USE_ITHREADS) && defined(PERL_IMPLICIT_SYS)) || defined(__amigaos4__)
+#elif (defined(USE_ITHREADS) && defined(PERL_IMPLICIT_SYS)) || defined(__amigaos4__) || (defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK))
     dSP; dTARGET;
     Pid_t childpid;
 
@@ -4586,7 +4598,8 @@ PP_wrapped(pp_wait, 0, 0)
           PERL_ASYNC_CHECK();
         }
     }
-#  if defined(USE_ITHREADS) && defined(PERL_IMPLICIT_SYS)
+#  if (defined(USE_ITHREADS) && defined(PERL_IMPLICIT_SYS)) \
+      || (defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK))
     /* 0 and -1 are both error returns (the former applies to WNOHANG case) */
     STATUS_NATIVE_CHILD_SET((childpid && childpid != -1) ? argflags : -1);
 #  else
@@ -4622,7 +4635,8 @@ PP_wrapped(pp_waitpid, 2, 0)
           PERL_ASYNC_CHECK();
         }
     }
-#  if defined(USE_ITHREADS) && defined(PERL_IMPLICIT_SYS)
+#  if (defined(USE_ITHREADS) && defined(PERL_IMPLICIT_SYS)) \
+      || (defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK))
     /* 0 and -1 are both error returns (the former applies to WNOHANG case) */
     STATUS_NATIVE_CHILD_SET((result && result != -1) ? argflags : -1);
 #  else
@@ -4643,6 +4657,62 @@ PP_wrapped(pp_system, 0, 1)
     PL_statusvalue = -1;
     SP = ORIGMARK;
     XPUSHi(-1);
+#elif PERL_IOS
+    I32 argc = SP - MARK;
+    char **argv;
+    I32 index;
+    I32 status;
+    int saved_errno;
+    const I32 program_offset = (PL_op->op_flags & OPf_STACKED) ? 1 : 0;
+
+    assert(argc >= program_offset);
+
+    for (index = 0; index < argc; index++) {
+        SV *origsv = MARK[index + 1];
+        STRLEN len;
+        const char *pv;
+
+        SvGETMAGIC(origsv);
+        pv = SvPV_nomg(origsv, len);
+        MARK[index + 1] = newSVpvn_flags(pv, len,
+                            (SvFLAGS(origsv) & SVf_UTF8) | SVs_TEMP);
+    }
+
+    if (TAINTING_get) {
+        TAINT_ENV();
+        TAINT_PROPER("system");
+    }
+
+    if (PL_ios_system_callback == NULL) {
+        SETERRNO(ENOSYS, LIB_INVARG);
+        STATUS_NATIVE_CHILD_SET(-1);
+        SP = ORIGMARK;
+        XPUSHi(STATUS_CURRENT);
+        RETURN;
+    }
+
+    ENTER;
+    Newx(argv, argc + 1, char *);
+    SAVEFREEPV(argv);
+    for (index = 0; index < argc; index++) {
+        STRLEN len;
+        const char *pv = SvPV_nomg(MARK[index + 1], len);
+        argv[index] = savepvn(pv, len);
+        SAVEFREEPV(argv[index]);
+    }
+    argv[argc] = NULL;
+
+    status = PL_ios_system_callback(PERL_GET_CONTEXT,
+                                    program_offset ? argv[0] : NULL,
+                                    argc - program_offset,
+                                    argv + program_offset);
+    saved_errno = errno;
+    LEAVE;
+    errno = saved_errno;
+    STATUS_NATIVE_CHILD_SET(status);
+    SP = ORIGMARK;
+    XPUSHi(STATUS_CURRENT);
+    RETURN;
 #else
     I32 value;
 # ifdef __amigaos4__
@@ -4861,6 +4931,11 @@ PP_wrapped(pp_exec, 0, 1)
         TAINT_PROPER("exec");
     }
 
+#if PERL_IOS
+    /* iOS apps cannot replace their process image */
+    SETERRNO(ENOSYS, LIB_INVARG);
+    value = 0;
+#else
     PERL_FLUSHALL_FOR_CHILD;
     if (PL_op->op_flags & OPf_STACKED) {
         SV * const really = *++MARK;
@@ -4879,6 +4954,7 @@ PP_wrapped(pp_exec, 0, 1)
         value = (I32)do_exec(SvPVx_nolen(sv_mortalcopy(*SP)));
 #endif
     }
+#endif /* PERL_IOS */
     SP = ORIGMARK;
     XPUSHi(value);
     RETURN;
@@ -4888,7 +4964,13 @@ PP(pp_getppid)
 {
 #ifdef HAS_GETPPID
     dTARGET;
-    TARGi(getppid(), 1);
+    TARGi(
+#  if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+        Perl_ios_interpreter_getppid()
+#  else
+        getppid()
+#  endif
+        , 1);
     rpp_xpush_1(targ);
     return NORMAL;
 #else
@@ -4907,7 +4989,12 @@ PP_wrapped(pp_getpgrp, MAXARG, 0)
 #ifdef BSD_GETPGRP
     pgrp = (I32)BSD_GETPGRP(pid);
 #else
-    if (pid != 0 && pid != PerlProc_getpid())
+    if (pid != 0 &&
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+        pid != PerlProc_native_pid())
+#else
+        pid != PerlProc_getpid())
+#endif
         DIE(aTHX_ "POSIX getpgrp can't take an argument");
     pgrp = getpgrp();
 #endif
@@ -4936,8 +5023,18 @@ PP_wrapped(pp_setpgrp, MAXARG, 0)
 #ifdef BSD_SETPGRP
     SETi( BSD_SETPGRP(pid, pgrp) >= 0 );
 #else
-    if ((pgrp != 0 && pgrp != PerlProc_getpid())
-        || (pid != 0 && pid != PerlProc_getpid()))
+    if ((pgrp != 0 &&
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+         pgrp != PerlProc_native_pid())
+#else
+         pgrp != PerlProc_getpid())
+#endif
+        || (pid != 0 &&
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+             pid != PerlProc_native_pid()))
+#else
+             pid != PerlProc_getpid()))
+#endif
     {
         DIE(aTHX_ "setpgrp can't take arguments");
     }

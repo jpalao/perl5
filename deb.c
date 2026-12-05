@@ -88,8 +88,13 @@ Perl_vdeb(pTHX_ const char *pat, va_list *args)
         line = 0;
 
     if (DEBUG_v_TEST)
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+        PerlIO_printf(Perl_debug_log, "(%ld:%s:%ld)\t",
+                      (long)PerlProc_native_pid(), display_file, line);
+#else
         PerlIO_printf(Perl_debug_log, "(%ld:%s:%" LINE_Tf ")\t",
                       (long)PerlProc_getpid(), display_file, line);
+#endif
     else
         PerlIO_printf(Perl_debug_log, "(%s:%" LINE_Tf ")\t",
                       display_file, line);
