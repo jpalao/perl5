@@ -42,7 +42,7 @@
 #include <stdlib.h>
 
 /* For get_entropy() on non-Linux systems (MacOS, Android) we need sys/random.h */
-#ifdef I_SYS_RANDOM
+#if defined(I_SYS_RANDOM) && !defined(PERL_IOS)
 #include <sys/random.h>
 #endif
 
@@ -4729,7 +4729,7 @@ Perl_seed(pTHX)
 #  endif
 #endif
 
-#ifdef HAS_GETENTROPY
+#if defined(HAS_GETENTROPY) && !defined(PERL_IOS)
     U8 ok = (getentropy(&seed, sizeof(seed)) == 0);
     /* PerlIO_printf(Perl_debug_log, "Entropy: OK:%i Seed:%lu\n", ok, seed); */
     if (ok) {
