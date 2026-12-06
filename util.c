@@ -4782,6 +4782,7 @@ Perl_seed(pTHX)
     (void)time(&when);
     /* Seconds */
     U64 epoch = when;
+#endif
 
 #if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
     UV pid       = PerlProc_native_pid();
