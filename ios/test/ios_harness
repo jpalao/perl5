@@ -39,9 +39,7 @@ if (!grep { $_ !~ /^-/ } @ARGV) {
 
     my @tests;
     for my $directory (qw(base comp run cmd io re opbasic op uni mro lib porting perf)) {
-        @ARGV = ();
-        _find_tests($directory);
-        push @tests, @ARGV;
+        push @tests, _find_files('\.t$', $directory);
     }
 
     my ($extensions, $known_extensions);
@@ -53,9 +51,7 @@ if (!grep { $_ !~ /^-/ } @ARGV) {
     close($config);
     push @tests, _tests_from_manifest($extensions, $known_extensions);
 
-    @ARGV = ();
-    _find_tests('../ext/ios/t');
-    push @tests, @ARGV;
+    push @tests, _find_files('\.t$', '../ext/ios/t');
 
     # ExtUtils-MakeMaker needs make and a compiler, which will come from
     # the optional ios::make module.  Test-Harness needs piped open, and
