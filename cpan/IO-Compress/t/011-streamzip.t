@@ -17,6 +17,9 @@ use IO::Uncompress::Unzip 'unzip' ;
 
 BEGIN
 {
+    plan(skip_all => "iOS: backticks do not support <infile or >outfile redirection" )
+        if $^O =~ /darwin-ios/;
+
     # use Test::NoWarnings, if available
     my $extra = 0 ;
     $extra = 1
