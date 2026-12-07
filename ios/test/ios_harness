@@ -53,11 +53,20 @@ if (!grep { $_ !~ /^-/ } @ARGV) {
 
     push @tests, _find_files('\.t$', '../ext/ios/t');
 
-    # ExtUtils-MakeMaker needs make and a compiler, which will come from
-    # the optional ios::make module.  Test-Harness needs piped open, and
-    # 01_IPC-Cmd.t needs pipelines and fork; these come with pipe, popen
-    # and pseudofork support.
-    my $unsupported = qr{^\.\./cpan/(?:ExtUtils-MakeMaker/|Test-Harness/|IPC-Cmd/t/01_IPC-Cmd\.t$)};
+    # ExtUtils-MakeMaker needs make and a compiler
+    # Test-Harness needs piped open
+    # 01_IPC-Cmd.t needs pipelines and fork
+    # t/run/todo.t contains crash-oriented fresh_perl cases for GH 15654,
+    # GH 16008, GH 16364, and subsequent related tickets.  Embedded iOS
+    # runperl has no native-process isolation for these cases.
+    my $unsupported = qr{
+        (?:
+            ^run/todo\.t$
+            | ^\.\./cpan/ExtUtils-MakeMaker/
+            | ^\.\./cpan/Test-Harness/
+            | ^\.\./cpan/IPC-Cmd/t/01_IPC-Cmd\.t$
+        )
+    }x;
     my %seen;
     @tests = grep { $_ !~ $unsupported && !$seen{$_}++ } @tests;
 
