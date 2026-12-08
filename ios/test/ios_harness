@@ -44,6 +44,10 @@ if (!grep { $_ !~ /^-/ } @ARGV) {
         push @tests, @ARGV;
     }
 
+    @ARGV = ();
+    _find_tests('../ext/ios/t');
+    push @tests, @ARGV;
+
     my ($extensions, $known_extensions);
     open(my $config, '<', '../config.sh') or die "Cannot open ../config.sh: $!";
     while (my $line = <$config>) {
@@ -52,10 +56,6 @@ if (!grep { $_ !~ /^-/ } @ARGV) {
     }
     close($config);
     push @tests, _tests_from_manifest($extensions, $known_extensions);
-
-    @ARGV = ();
-    _find_tests('../ext/ios/t');
-    push @tests, @ARGV;
 
     # ExtUtils-MakeMaker needs make and a compiler, which will come from
     # the optional ios::make module.  Test-Harness needs piped open, and
