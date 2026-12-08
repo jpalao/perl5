@@ -261,7 +261,11 @@ is $@, "foo\n";
 
 ok !*@{HASH}, 'no %@';
 
-cmp_ok($$, '>', 0);
+if ($Is_Ios) {
+    cmp_ok($$, '<', 0);
+} else {
+    cmp_ok($$, '>', 0);
+}
 my $pid = $$;
 eval { $$ = 42 };
 is $$, 42, '$$ can be modified';
@@ -291,7 +295,7 @@ $$ = $pid; # Tests below use $$
     elsif($^O =~ /android/) {
         chomp($wd = `sh -c 'pwd'`);
     }
-    elsif($Is_Cygwin || $is_abs) {
+    elsif($Is_Cygwin || ($is_abs && !$Is_Ios)) {
        # Cygwin turns the symlink into the real file
        chomp($wd = `pwd`);
        $wd =~ s#/t$##;

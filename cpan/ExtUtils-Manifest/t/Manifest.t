@@ -496,5 +496,7 @@ END {
 
     # now get rid of the parent directory
     ok( chdir( $cwd ), 'return to parent directory' );
+    skip "iOS sandbox may retain the test directory during cleanup", 1
+        if $^O eq 'darwin-ios';
     remove_dir( 'mantest' );
 }
