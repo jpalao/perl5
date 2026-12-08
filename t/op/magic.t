@@ -5,6 +5,8 @@ BEGIN {
     chdir 't' if -d 't';
     require './test.pl';
     set_up_inc( '../lib' );
+    plan skip_all => 'magic environment and generated-script cases require native iOS process support'
+        if $^O eq 'darwin-ios';
     plan (tests => 208); # some tests are run in BEGIN block
 }
 
