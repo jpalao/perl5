@@ -327,6 +327,7 @@ OPTION random
 parent died at - line 2.
 child died at - line 5.
 ########
+# SKIP ?$^O =~ /darwin-ios/ && 'iOS pseudofork reports native eval locations'
 if ($pid = fork) {
     eval { die "parent died" };
     print $@;
@@ -339,7 +340,6 @@ EXPECT
 OPTION random
 parent died at - line 2.
 child died at - line 6.
-# SKIP ?$^O =~ /darwin-ios/ && 'iOS pseudofork reports native eval locations'
 ########
 if (eval q{$pid = fork}) {
     eval q{ die "parent died" };
