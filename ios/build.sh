@@ -5,6 +5,8 @@
 # perl binaries
 : "${BITCODE:=0}"
 : "${DEBUG:=0}"
+: "${DEBUG_LEAKING_SCALARS:=0}"
+: "${DEBUG_LEAKING_SCALARS_FORK_DUMP:=0}"
 : "${IOS_BUILD_CONFIGURATION:=Release}"
 export IOS_BUILD_CONFIGURATION
 : "${INSTALL_DIR:=local}"
@@ -195,6 +197,16 @@ else
   BUILD_FLAGS="$DEVICE_BUILD_FLAGS"
   LINK_FLAGS="$DEVICE_LINK_FLAGS"
   SDK_PATH="$DEVICE_SDK_PATH"
+fi
+
+# DEBUG_LEAKING_SCALARS changes the SV layout and must be enabled for the
+# complete Perl, XS, and framework build. Keep it opt-in for normal builds.
+if [ "$DEBUG_LEAKING_SCALARS" -ne 0 ] ||
+   [ "$DEBUG_LEAKING_SCALARS_FORK_DUMP" -ne 0 ]; then
+  BUILD_FLAGS="$BUILD_FLAGS -DDEBUG_LEAKING_SCALARS"
+fi
+if [ "$DEBUG_LEAKING_SCALARS_FORK_DUMP" -ne 0 ]; then
+  BUILD_FLAGS="$BUILD_FLAGS -DDEBUG_LEAKING_SCALARS_FORK_DUMP"
 fi
 
 if [ -n "${IOS_PLATFORM:-}" ] && [ "$IOS_PLATFORM" != "$IOS_TARGET" ]; then
