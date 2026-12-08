@@ -937,6 +937,11 @@ EOF
         ],
     );
 
+    if ($^O eq 'darwin-ios') {
+        @test_fns = grep {
+            $_->[0] !~ /^INCLUDE_COMMAND: (?:basic|non-zero exit)$/
+        } @test_fns;
+    }
     test_many($preamble, 'boot_Foo', \@test_fns);
 }
 

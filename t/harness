@@ -521,7 +521,19 @@ $h->callback(
              }
              );
 
-my $agg = $h->runtests(@tests);
+my $agg;
+if ($^O =~ /darwin-ios/) {
+    my $reported_harness_failure = 0;
+    local $SIG{__DIE__} = sub {
+        my $message = shift // 'unknown iOS harness error';
+        print STDERR "iOS harness failed: $message"
+            unless $reported_harness_failure++;
+        $::ios_harness_status = 255;
+    };
+    $agg = $h->runtests(@tests);
+} else {
+    $agg = $h->runtests(@tests);
+}
 _cleanup_valgrind(\$htoolnm, \$hgrind_ct);
 printf "Finished test run at %s.\n", scalar(localtime);
 exit($agg->has_errors ? 1 : 0);

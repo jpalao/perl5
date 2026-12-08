@@ -24,6 +24,9 @@
 #include "EXTERN.h"
 #define PERL_IN_UTIL_C
 #include "perl.h"
+#ifdef PERL_IOS
+# include "ios/core/ios_pseudofork.h"
+#endif
 #include "reentr.h"
 
 #if defined(USE_PERLIO)
@@ -39,7 +42,7 @@
 #include <stdlib.h>
 
 /* For get_entropy() on non-Linux systems (MacOS, Android) we need sys/random.h */
-#ifdef I_SYS_RANDOM
+#if defined(I_SYS_RANDOM) && !defined(PERL_IOS)
 #include <sys/random.h>
 #endif
 
@@ -2547,6 +2550,10 @@ Perl_my_popen_list(pTHX_ const char *mode, int n, SV **args)
         taint_env();
         taint_proper("Insecure %s%s", "EXEC");
     }
+#if PERL_IOS
+    SETERRNO(ENOSYS, LIB_INVARG);
+    return NULL;
+#endif
     if (PerlProc_pipe_cloexec(p) < 0)
         return NULL;
     /* Try for another pipe pair for error return */
@@ -2700,6 +2707,10 @@ Perl_my_popen(pTHX_ const char *cmd, const char *mode)
         taint_env();
         taint_proper("Insecure %s%s", "EXEC");
     }
+#if PERL_IOS
+    SETERRNO(ENOSYS, LIB_INVARG);
+    return NULL;
+#endif
     if (PerlProc_pipe_cloexec(p) < 0)
         return NULL;
     if (doexec && PerlProc_pipe_cloexec(pp) >= 0)
@@ -2988,7 +2999,12 @@ Perl_rsignal(pTHX_ int signo, Sighandler_t handler)
 
 #ifdef USE_ITHREADS
     /* only "parent" interpreter can diddle signals */
-    if (PL_curinterp != aTHX)
+    if (PL_curinterp != aTHX
+#ifdef PERL_IOS
+        /* iOS shares Perl's signal trampoline across interpreters. */
+        && handler != PL_csighandlerp
+#endif
+    )
         return (Sighandler_t) SIG_ERR;
 #endif
 
@@ -3082,7 +3098,12 @@ Perl_rsignal(pTHX_ int signo, Sighandler_t handler)
 
 #if defined(USE_ITHREADS) && !defined(WIN32)
     /* only "parent" interpreter can diddle signals */
-    if (PL_curinterp != aTHX)
+    if (PL_curinterp != aTHX
+#ifdef PERL_IOS
+        /* iOS shares Perl's signal trampoline across interpreters. */
+        && handler != PL_csighandlerp
+#endif
+    )
         return (Sighandler_t) SIG_ERR;
 #endif
 
@@ -3112,8 +3133,13 @@ Perl_rsignal_state(pTHX_ int signo)
     PL_sig_trapped = 0;
     oldsig = PerlProc_signal(signo, sig_trap);
     PerlProc_signal(signo, oldsig);
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+    if (PL_sig_trapped)
+        Perl_ios_interpreter_kill(aTHX_ PerlProc_getpid(), signo);
+#else
     if (PL_sig_trapped)
         PerlProc_kill(PerlProc_getpid(), signo);
+#endif
     return oldsig;
 }
 
@@ -3223,7 +3249,9 @@ I32
 Perl_wait4pid(pTHX_ Pid_t pid, int *statusp, int flags)
 {
     PERL_ARGS_ASSERT_WAIT4PID;
-
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+    return Perl_ios_pseudofork_wait(aTHX_ pid, statusp, flags);
+#endif
     I32 result = 0;
 #ifdef PERL_USES_PL_PIDSTATUS
     if (!pid) {
@@ -4701,7 +4729,7 @@ Perl_seed(pTHX)
 #  endif
 #endif
 
-#ifdef HAS_GETENTROPY
+#if defined(HAS_GETENTROPY) && !defined(PERL_IOS)
     U8 ok = (getentropy(&seed, sizeof(seed)) == 0);
     /* PerlIO_printf(Perl_debug_log, "Entropy: OK:%i Seed:%lu\n", ok, seed); */
     if (ok) {
@@ -4756,7 +4784,11 @@ Perl_seed(pTHX)
     U64 epoch = when;
 #endif
 
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+    UV pid       = PerlProc_native_pid();
+#else
     UV pid       = PerlProc_getpid();
+#endif
     UV time_ptr  = PTR2UV(&when);
     UV stack_ptr = PTR2UV(PL_stack_sp);
 

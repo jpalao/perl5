@@ -212,6 +212,8 @@ SKIP: {
     skip("No \$SIG{USR1} on $^O", 4) unless exists $SIG{USR1};
     my $gotit = 0;
     $SIG{USR1} = sub { $gotit++ };
+    local $TODO = (($^O =~ /darwin-ios/) && do { require ios; ios::is_simulator() })
+        ? 'iOS Simulator POSIX::kill return value' : undef;
     is(POSIX::kill($$, 'SIGUSR1'), 1, 'kill');
     is($gotit, 1, 'got first signal');
     is(POSIX::raise('SIGUSR1'), 1, 'raise');

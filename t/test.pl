@@ -701,6 +701,7 @@ USE_OK
 my $is_mswin    = $^O eq 'MSWin32';
 my $is_vms      = $^O eq 'VMS';
 my $is_cygwin   = $^O eq 'cygwin';
+my $is_ios      = $^O =~ /darwin-ios/;
 
 # /dev/null appears to be surprisingly portable.
 $::devnull = ($is_mswin ? 'nul' : '/dev/null');
@@ -866,6 +867,9 @@ sub untaint_path {
 sub runperl {
     die "test.pl:runperl() does not take a hashref"
 	if ref $_[0] and ref $_[0] eq 'HASH';
+
+    require ios && return ios::runperl(@_) if $is_ios;
+
     my $runperl = &_create_runperl;
     my $result;
 
@@ -1087,10 +1091,15 @@ my $max_file_chars = 3;
 # Note that the max number of is NOT 26**3, it is 26**3 + 26**2 + 26,
 # as 3 character files are distinct from 2 character files, from 1 characters
 # files, etc.
+my $tempfile_pid = $$;
+if ($is_ios) {
+    require ios;
+    $tempfile_pid = ios::native_pid();
+}
 sub tempfile {
     # if you change the format returned by tempfile() you MUST change
     # the $::tempfile_regex define above.
-    my $try_prefix = (-d "t" ? "t/" : "")."tmp_"._num_to_alpha($$);
+    my $try_prefix = (-d "t" ? "t/" : "")."tmp_"._num_to_alpha($tempfile_pid);
     while (1) {
         my $alpha = _num_to_alpha($tempfile_count,$max_file_chars);
         last unless defined $alpha;
@@ -1867,6 +1876,8 @@ sub warning_like {
 
 sub watchdog ($;$)
 {
+    return if $is_ios; # no alarm or kill on ios
+
     my $timeout = shift;
 
     # Cancel any existing timer, so the caller can set multiple ones without

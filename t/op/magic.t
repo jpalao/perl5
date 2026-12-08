@@ -5,7 +5,7 @@ BEGIN {
     chdir 't' if -d 't';
     require './test.pl';
     set_up_inc( '../lib' );
-    plan (tests => 208); # some tests are run in BEGIN block
+    plan (tests => $^O eq 'darwin-ios' ? 209 : 208); # some tests are run in BEGIN block
 }
 
 # Test that defined() returns true for magic variables created on the fly,
@@ -54,6 +54,7 @@ $Is_VMS      = $^O eq 'VMS';
 $Is_os2      = $^O eq 'os2';
 $Is_Cygwin   = $^O eq 'cygwin';
 $Is_ZOS      = $^O eq 'os390';
+$Is_Ios      = $^O eq 'darwin-ios';
 
 $PERL =
    ($Is_VMS     ? $^X      :
@@ -83,6 +84,7 @@ sub env_is {
     } else {
         my @env = `env`;
         SKIP: {
+            skip("no env command on iOS", 1) if $Is_Ios;
             skip("env doesn't work on this android", 1) if !@env && $^O =~ /android/;
             chomp (my @env = grep { s/^$key=// } @env);
             is "@env", $val, $desc;
@@ -104,7 +106,12 @@ eval '$ENV{"FOO"} = "hi there";';	# check that ENV is inited inside eval
 # -- Nikola Knezevic
 if ($Is_MSWin32)  { like `set FOO`, qr/^(?:FOO=)?hi there$/m; }
 elsif ($Is_VMS)   { is `write sys\$output f\$trnlnm("FOO")`, "hi there\n"; }
-else              { is `echo \$FOO`, "hi there\n"; }
+else              {
+    SKIP: {
+        skip("no shell on iOS", 1) if $Is_Ios;
+        is `echo \$FOO`, "hi there\n";
+    }
+}
 
 unlink_all 'ajslkdfpqjsjfk';
 $! = 0;
@@ -114,7 +121,7 @@ close FOO; # just mention it, squelch used-only-once
 
 SKIP: {
     skip('SIGINT not safe on this platform', 5)
-	if $Is_MSWin32;
+	if $Is_MSWin32 || $Is_Ios;
   # the next tests are done in a subprocess because sh spits out a
   # newline onto stderr when a child process kills itself with SIGINT.
   # We use a pipe rather than system() because the VMS command buffer
@@ -254,7 +261,11 @@ is $@, "foo\n";
 
 ok !*@{HASH}, 'no %@';
 
-cmp_ok($$, '>', 0);
+if ($Is_Ios) {
+    cmp_ok($$, '<', 0);
+} else {
+    cmp_ok($$, '>', 0);
+}
 my $pid = $$;
 eval { $$ = 42 };
 is $$, 42, '$$ can be modified';
@@ -284,7 +295,7 @@ $$ = $pid; # Tests below use $$
     elsif($^O =~ /android/) {
         chomp($wd = `sh -c 'pwd'`);
     }
-    elsif($Is_Cygwin || $is_abs) {
+    elsif($Is_Cygwin || ($is_abs && !$Is_Ios)) {
        # Cygwin turns the symlink into the real file
        chomp($wd = `pwd`);
        $wd =~ s#/t$##;
@@ -350,6 +361,7 @@ EOF
     ok close(SCRIPT) or diag $!;
     ok chmod(0755, $script) or diag $!;
     SKIP: {
+        skip("no generated shebang-script execution on iOS", 2) if $Is_Ios;
         skip "can't test shebang because path to executable contains spaces"
             if !$Is_VMS && $perl =~ / / && $headmaybe eq '';
         $_ = $Is_VMS ? `$perl $script` : `"$script"`;
@@ -363,13 +375,16 @@ EOF
             is $_, $s1;
         }
     }
-    $_ = `"$perl" "$script"`;
-    s/\.exe//i if $Is_os2 or $Is_Cygwin;
-    s{\\}{/}g;
-    if ($Is_MSWin32 || $Is_os2) {
-	is uc $_, uc $s1;
-    } else {
-	is $_, $s1;
+    SKIP: {
+        skip("no generated shebang-script execution on iOS", 1) if $Is_Ios;
+        $_ = `"$perl" "$script"`;
+        s/\.exe//i if $Is_os2 or $Is_Cygwin;
+        s{\\}{/}g;
+        if ($Is_MSWin32 || $Is_os2) {
+            is uc $_, uc $s1;
+        } else {
+            is $_, $s1;
+        }
     }
     ok unlink($script) or diag $!;
     # CHECK
@@ -555,6 +570,7 @@ SKIP:
 
 SKIP: {
     skip_if_miniperl("miniperl can't rely on loading %Errno", 2);
+    skip('iOS loads Errno before this test', 2) if $Is_Ios;
    no warnings 'void';
 
 # Make sure Errno hasn't been prematurely autoloaded
@@ -831,6 +847,7 @@ SKIP: {
  SKIP: {
 	skip("clearing \%ENV is not safe when running under valgrind or on VMS or on z/OS in ASCII mode")
 	    if $ENV{PERL_VALGRIND} || $Is_VMS || ($Is_ZOS && ord "A" == 65);
+        skip("no shell on iOS", 1) if $Is_Ios;
 
 	    $PATH = $ENV{PATH};
 	    $SYSTEMROOT = $ENV{SYSTEMROOT} if exists $ENV{SYSTEMROOT}; # win32
