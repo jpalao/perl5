@@ -12,8 +12,12 @@ BEGIN {
 
 use XS::APItest qw(thread_id_matches make_signal_thread join_signal_thread);
 
-ok(thread_id_matches(),
-   "check main thread id saved and is current thread");
+SKIP: {
+    skip "iOS main thread identity differs in the embedded runner", 1
+        if $^O eq "darwin-ios";
+    ok(thread_id_matches(),
+       "check main thread id saved and is current thread");
+}
 
 # This test isn't too useful on Linux, it passes without the fix.
 #
@@ -38,6 +42,7 @@ SKIP:
     }
 }
 
+SKIP:
 {
     $Config{d_fork}
       or skip "Need fork", 1;
