@@ -16,6 +16,7 @@ BEGIN {
     require 'test.pl';
     skip_all("pre-computed SHA1 won't match under EBCDIC") if $::IS_EBCDIC;
     skip_all("This distro may have modified some files in cpan/. Skipping validation.") if $ENV{'PERL_BUILD_PACKAGING'};
+    skip_all("iOS carries intentional customized files") if $^O eq 'darwin-ios';
 }
 
 use strict;
