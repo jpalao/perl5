@@ -5,6 +5,7 @@ my $is_vos = ($^O eq 'vos');
 
 use Time::Piece;
 use Time::Seconds;
+my $is_ios = $^O =~ /darwin-ios/;
 
 my $t = gmtime(951831296); # 2000-02-29T13:34:56
 
@@ -49,6 +50,7 @@ if (defined &Win32::GetCurrentProcessId
 }
 SKIP: {
     skip "can't register TZ changes in a pseudo-fork", 2 if $is_pseudo_fork;
+    skip "iOS libc can't register TZ changes", 2 if $is_ios;
     local $ENV{TZ} = "EST5EDT4,M3.2.0/2,M11.1.0/2";
     Time::Piece::_tzset();  # register the environment change
     my $lt = localtime(1735880528); #2025-01-03T05:02:08
