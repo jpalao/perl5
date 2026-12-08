@@ -341,7 +341,7 @@ OPTION random
 parent died at - line 2.
 child died at - line 6.
 ########
-# SKIP ?$^O =~ /darwin-ios/ && 'iOS pseudofork loses eval locations after fork'
+# TODO ?$^O =~ /darwin-ios/ && 'iOS pseudofork loses eval locations after fork; passes on the Perl 5.37.2 iOS baseline'
 if (eval q{$pid = fork}) {
     eval q{ die "parent died" };
     print $@;
