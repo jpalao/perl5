@@ -5,8 +5,6 @@ BEGIN {
     chdir 't' if -d 't';
     require './test.pl';
     set_up_inc( '../lib' );
-    plan( skip_all => 'magic environment and generated-script cases require native iOS process support' )
-        if $^O eq 'darwin-ios';
     plan (tests => 208); # some tests are run in BEGIN block
 }
 
@@ -56,6 +54,7 @@ $Is_VMS      = $^O eq 'VMS';
 $Is_os2      = $^O eq 'os2';
 $Is_Cygwin   = $^O eq 'cygwin';
 $Is_ZOS      = $^O eq 'os390';
+$Is_Ios      = $^O eq 'darwin-ios';
 
 $PERL =
    ($Is_VMS     ? $^X      :
@@ -85,6 +84,7 @@ sub env_is {
     } else {
         my @env = `env`;
         SKIP: {
+            skip("no env command on iOS", 1) if $Is_Ios;
             skip("env doesn't work on this android", 1) if !@env && $^O =~ /android/;
             chomp (my @env = grep { s/^$key=// } @env);
             is "@env", $val, $desc;
@@ -106,7 +106,12 @@ eval '$ENV{"FOO"} = "hi there";';	# check that ENV is inited inside eval
 # -- Nikola Knezevic
 if ($Is_MSWin32)  { like `set FOO`, qr/^(?:FOO=)?hi there$/m; }
 elsif ($Is_VMS)   { is `write sys\$output f\$trnlnm("FOO")`, "hi there\n"; }
-else              { is `echo \$FOO`, "hi there\n"; }
+else              {
+    SKIP: {
+        skip("no shell on iOS", 1) if $Is_Ios;
+        is `echo \$FOO`, "hi there\n";
+    }
+}
 
 unlink_all 'ajslkdfpqjsjfk';
 $! = 0;
@@ -116,7 +121,7 @@ close FOO; # just mention it, squelch used-only-once
 
 SKIP: {
     skip('SIGINT not safe on this platform', 5)
-	if $Is_MSWin32;
+	if $Is_MSWin32 || $Is_Ios;
   # the next tests are done in a subprocess because sh spits out a
   # newline onto stderr when a child process kills itself with SIGINT.
   # We use a pipe rather than system() because the VMS command buffer
@@ -352,6 +357,7 @@ EOF
     ok close(SCRIPT) or diag $!;
     ok chmod(0755, $script) or diag $!;
     SKIP: {
+        skip("no generated shebang-script execution on iOS", 2) if $Is_Ios;
         skip "can't test shebang because path to executable contains spaces"
             if !$Is_VMS && $perl =~ / / && $headmaybe eq '';
         $_ = $Is_VMS ? `$perl $script` : `"$script"`;
