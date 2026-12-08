@@ -87,7 +87,7 @@ if (-e ".git") {
         $files{$file}++;
     }
     if ($^O eq 'darwin-ios') {
-        print "ok  # skip iOS source tree contains intentional WARN_DEPRECATED references\n";
+        skip "iOS source tree contains intentional WARN_DEPRECATED references", 1;
     } else {
         is(0+keys %files, 0,
             "There should not be any new files which mention WARN_DEPRECATED");
