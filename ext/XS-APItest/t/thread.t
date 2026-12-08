@@ -8,8 +8,6 @@ use Config;
 BEGIN {
     skip_all "Not pthreads or is win32"
       if !$Config{usethreads} || $^O eq "MSWin32";
-    skip_all "foreign pthread execution is unavailable on iOS"
-      if $^O eq "darwin-ios";
 }
 
 use XS::APItest qw(thread_id_matches make_signal_thread join_signal_thread);
@@ -63,11 +61,15 @@ SKIP:
 }
 
 {
-    my $saw_signal;
-    local $SIG{USR1} = sub { ++$saw_signal };
-    my $pid = make_signal_thread();
-    join_signal_thread($pid);
-    ok($saw_signal, "saw signal sent to non-perl thread");
+    SKIP: {
+        skip "foreign pthread execution is unavailable on iOS", 1
+            if $^O eq "darwin-ios";
+        my $saw_signal;
+        local $SIG{USR1} = sub { ++$saw_signal };
+        my $pid = make_signal_thread();
+        join_signal_thread($pid);
+        ok($saw_signal, "saw signal sent to non-perl thread");
+    }
 }
 
 
