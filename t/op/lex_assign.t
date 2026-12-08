@@ -135,7 +135,7 @@ EOE
     eval "\$m = $op";
     SKIP: {
         skip "iOS readline STORE count differs in the embedded runner", 1
-            if $^O eq 'darwin-ios' && $comment =~ /STORE count for readline/;
+            if $^O eq 'darwin-ios' && $comment eq 'readline';
         is $sc, $@ ? 0 : 1, "STORE count for $comment";
     }
   }

@@ -375,13 +375,16 @@ EOF
             is $_, $s1;
         }
     }
-    $_ = `"$perl" "$script"`;
-    s/\.exe//i if $Is_os2 or $Is_Cygwin;
-    s{\\}{/}g;
-    if ($Is_MSWin32 || $Is_os2) {
-	is uc $_, uc $s1;
-    } else {
-	is $_, $s1;
+    SKIP: {
+        skip("no generated shebang-script execution on iOS", 1) if $Is_Ios;
+        $_ = `"$perl" "$script"`;
+        s/\.exe//i if $Is_os2 or $Is_Cygwin;
+        s{\\}{/}g;
+        if ($Is_MSWin32 || $Is_os2) {
+            is uc $_, uc $s1;
+        } else {
+            is $_, $s1;
+        }
     }
     ok unlink($script) or diag $!;
     # CHECK
@@ -567,6 +570,7 @@ SKIP:
 
 SKIP: {
     skip_if_miniperl("miniperl can't rely on loading %Errno", 2);
+    skip('iOS loads Errno before this test', 2) if $Is_Ios;
    no warnings 'void';
 
 # Make sure Errno hasn't been prematurely autoloaded
@@ -843,6 +847,7 @@ SKIP: {
  SKIP: {
 	skip("clearing \%ENV is not safe when running under valgrind or on VMS or on z/OS in ASCII mode")
 	    if $ENV{PERL_VALGRIND} || $Is_VMS || ($Is_ZOS && ord "A" == 65);
+        skip("no shell on iOS", 1) if $Is_Ios;
 
 	    $PATH = $ENV{PATH};
 	    $SYSTEMROOT = $ENV{SYSTEMROOT} if exists $ENV{SYSTEMROOT}; # win32
