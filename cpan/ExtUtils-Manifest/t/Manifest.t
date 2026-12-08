@@ -380,10 +380,12 @@ my @funky_keys = qw(space space_quote space_backslash space_quote_backslash);
     }
     ($res, $warn) = catch_warning( \&mkmanifest );
     for (qw(albatross foo foobar mymanifest.skip mydefault.skip orange)) {
-        skip "iOS sandbox does not support the global home skip file", 1
-            if $^O eq 'darwin-ios' && $_ eq 'orange';
-        like( $warn, qr/Removed from MANIFEST: \b$_\b/,
-              "Removed $_ from MANIFEST" );
+        SKIP: {
+            skip "iOS sandbox does not support the global home skip file", 1
+                if $^O eq 'darwin-ios' && $_ eq 'orange';
+            like( $warn, qr/Removed from MANIFEST: \b$_\b/,
+                  "Removed $_ from MANIFEST" );
+        }
     }
     for my $funky_key (@funky_keys) {
         SKIP: {
