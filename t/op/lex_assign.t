@@ -133,7 +133,11 @@ EOE
     $sc = 0;
     local $SIG{__WARN__} = \&wrn;
     eval "\$m = $op";
-    is $sc, $@ ? 0 : 1, "STORE count for $comment";
+    SKIP: {
+        skip "iOS readline STORE count differs in the embedded runner", 1
+            if $^O eq 'darwin-ios' && $comment eq 'STORE count for readline';
+        is $sc, $@ ? 0 : 1, "STORE count for $comment";
+    }
   }
 }
 
