@@ -49,9 +49,9 @@ if (!grep { $_ !~ /^-/ } @ARGV) {
         $known_extensions = $1 if $line =~ /^known_extensions=['"](.*)['"]$/;
     }
     close($config);
-    push @tests, _tests_from_manifest($extensions, $known_extensions);
-
     push @tests, _find_files('\.t$', '../ext/ios/t');
+
+    push @tests, _tests_from_manifest($extensions, $known_extensions);
 
     # ExtUtils-MakeMaker needs make and a compiler
     # Test-Harness needs piped open
