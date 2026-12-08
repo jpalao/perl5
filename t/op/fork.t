@@ -341,7 +341,7 @@ OPTION random
 parent died at - line 2.
 child died at - line 6.
 ########
-# TODO ?$^O =~ /darwin-ios/ && 'iOS pseudofork loses eval locations after fork; passes on the Perl 5.37.2 iOS baseline'
+# TODO ?$^O =~ /darwin-ios/ && do {require ios; !ios::is_simulator() && 'eval site lost'}
 if (eval q{$pid = fork}) {
     eval q{ die "parent died" };
     print $@;
@@ -487,13 +487,26 @@ child: called as [main::f(foo,bar)]
 waitpid() returned ok
 ########
 # Windows 2000: https://rt.cpan.org/Ticket/Display.html?id=66016#txn-908976
-system $^X,  "-e", "if (\$pid=fork){sleep 1;if (\$^O =~ /darwin-ios/){require ios;ios::terminate(\$pid)}else{kill(9,\$pid)}} else {sleep 5}";
+system $^X,  "-e", "if (\$pid=fork){
+    sleep 1;
+    if (\$^O =~ /darwin-ios/){
+        require ios;ios::terminate(\$pid)
+    } else {
+        kill(9,\$pid)
+    }
+} else {sleep 5}";
 print $?>>8, "\n";
 EXPECT
 0
 ########
 # Windows 7: https://rt.cpan.org/Ticket/Display.html?id=66016#txn-908976
-system $^X,  "-e", "if (\$pid=fork){if (\$^O =~ /darwin-ios/){require ios;ios::terminate(\$pid)}else{kill(9,\$pid)}} else {sleep 5}";
+system $^X,  "-e", "if (\$pid=fork){
+    if (\$^O =~ /darwin-ios/){
+        require ios;ios::terminate(\$pid)
+    } else {
+        kill(9,\$pid)
+    }
+} else {sleep 5}";
 print $?>>8, "\n";
 EXPECT
 0
