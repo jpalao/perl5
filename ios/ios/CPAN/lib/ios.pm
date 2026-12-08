@@ -84,7 +84,8 @@ my $current_runner_name_pattern = length $current_runner_name
 my $PERL_RUNNER_NAME = qr/(?:perl(?:5(?:\.\d+)*)?|harness|[A-Za-z0-9_.-]+-runner(?:-extension)?|$current_runner_name_pattern)/;
 
 sub is_simulator {
-    return (($Config{ios_sdk} // '') =~ /simulator/) ? 1 : 0;
+    my $flags = join ' ', map { $Config{$_} // '' } qw(ccflags ldflags);
+    return $flags =~ /simulator/i ? 1 : 0;
 }
 
 require XSLoader;

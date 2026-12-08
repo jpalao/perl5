@@ -289,7 +289,6 @@ build_perl() {
     -Dtargetrun=darwin-ios \
     -Dtargetarch="${PERL_ARCH}-darwin" \
     -Dtargetdir="$CROSS_TARGET_DIR" \
-    -Dios_sdk="$IOS_PLATFORM" \
     -Dcc=/usr/bin/clang \
     -Dccflags="$BUILD_FLAGS" \
     -Doptimize="$OPTIMIZER" \
