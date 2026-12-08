@@ -32,12 +32,15 @@ $ENV{HOME} = getcwd();
 # $ENV{PERL_TEST_HARNESS_ASAP} = 1;
 # $ENV{PERL_USE_UNSAFE_INC}
 # $ENV{PERL_DEBUG_FULL_TEST}
+
+system $^X, '-V';
+
 if (!grep { $_ !~ /^-/ } @ARGV) {
     my @options = @ARGV;
     $::do_nothing = $::do_nothing = 1;
     require './TEST';
 
-    my @tests;
+    my @tests = _find_files('\.t$', '../ext/ios/t');
     for my $directory (qw(base comp run cmd io re opbasic op uni mro lib porting perf)) {
         push @tests, _find_files('\.t$', $directory);
     }
@@ -49,7 +52,6 @@ if (!grep { $_ !~ /^-/ } @ARGV) {
         $known_extensions = $1 if $line =~ /^known_extensions=['"](.*)['"]$/;
     }
     close($config);
-    push @tests, _find_files('\.t$', '../ext/ios/t');
 
     push @tests, _tests_from_manifest($extensions, $known_extensions);
 
