@@ -8,6 +8,8 @@ use Config;
 BEGIN {
     skip_all "Not pthreads or is win32"
       if !$Config{usethreads} || $^O eq "MSWin32";
+    skip_all "foreign pthread execution is unavailable on iOS"
+      if $^O eq "darwin-ios";
 }
 
 use XS::APItest qw(thread_id_matches make_signal_thread join_signal_thread);
