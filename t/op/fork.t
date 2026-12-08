@@ -19,6 +19,8 @@ run_multiple_progs('', \*DATA);
 
 my $shell = $ENV{SHELL} || '';
 SKIP: {
+    skip "shell process limits are unavailable on iOS", 1
+        if $^O =~ /darwin-ios/;
     skip "This test can only be run under bash or zsh"
         unless $shell =~ m{/(?:ba|z)sh$};
     skip "LSAN noise failing to create a thread due to limits"
