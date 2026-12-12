@@ -45,7 +45,9 @@ __END__
 $| = 1;
 if ($cid = fork) {
     sleep 1;
-    if ($result = (kill 9, $cid)) {
+    if ($result = ($^O =~ /darwin-ios/
+            ? do { require ios; ios::terminate($cid) }
+            : kill(9, $cid))) {
 	print "ok 2\n";
     }
     else {
@@ -249,6 +251,7 @@ OPTION random
 ok 1 parent
 ok 1 child
 ########
+# SKIP ?$^O =~ /darwin-ios/ && 'iOS pseudofork shares the native process environment'
 $| = 1;
 $\ = "\n";
 my $getenv;
@@ -290,6 +293,7 @@ EXPECT
 OPTION random
 parent got 10752
 ########
+# SKIP ?$^O =~ /darwin-ios/ && 'exec() is unsupported on iOS'
 $| = 1;
 $\ = "\n";
 my $echo = 'echo';
@@ -477,13 +481,13 @@ child: called as [main::f(foo,bar)]
 waitpid() returned ok
 ########
 # Windows 2000: https://rt.cpan.org/Ticket/Display.html?id=66016#txn-908976
-system $^X,  "-e", "if (\$pid=fork){sleep 1;kill(9, \$pid)} else {sleep 5}";
+system $^X,  "-e", "if (\$pid=fork){sleep 1;if (\$^O =~ /darwin-ios/){require ios;ios::terminate(\$pid)}else{kill(9,\$pid)}} else {sleep 5}";
 print $?>>8, "\n";
 EXPECT
 0
 ########
 # Windows 7: https://rt.cpan.org/Ticket/Display.html?id=66016#txn-908976
-system $^X,  "-e", "if (\$pid=fork){kill(9, \$pid)} else {sleep 5}";
+system $^X,  "-e", "if (\$pid=fork){if (\$^O =~ /darwin-ios/){require ios;ios::terminate(\$pid)}else{kill(9,\$pid)}} else {sleep 5}";
 print $?>>8, "\n";
 EXPECT
 0

@@ -4,7 +4,12 @@ use Test::More  'no_plan';
 
 my $Class   = 'Module::Loaded';
 my @Funcs   = qw[mark_as_loaded mark_as_unloaded is_loaded];
-my $Mod     = 'Foo::Bar'.$$;
+my $test_pid = $$;
+if ($^O =~ /darwin-ios/) {
+    require ios;
+    $test_pid = ios::native_pid();
+}
+my $Mod     = 'Foo::Bar'.$test_pid;
 my $Strict  = $ENV{'PERL_CORE'} ? 'less' : 'strict';
 
 ### load the thing

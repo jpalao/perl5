@@ -4027,7 +4027,26 @@ out there, Solaris being the most prominent.
 #endif
 
 #ifndef PERL_WAIT_FOR_CHILDREN
-#  define PERL_WAIT_FOR_CHILDREN	NOOP
+#  if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+void Perl_ios_pseudofork_join_all(pTHX_ PerlInterpreter *);
+void Perl_ios_pseudofork_record_exit_status(I32);
+int Perl_ios_pseudofork_get_exit_status(I32 *);
+int Perl_ios_interpreter_kill(pTHX_ Pid_t, int);
+Pid_t Perl_ios_interpreter_getpid(void);
+Pid_t Perl_ios_interpreter_native_pid(void);
+Pid_t Perl_ios_interpreter_native_ppid(void);
+void Perl_ios_interpreter_set_inherited_pid(Pid_t);
+void Perl_ios_interpreter_clear_inherited_pid(void);
+void Perl_ios_interpreter_set_inherited_parent_pid(Pid_t);
+void Perl_ios_interpreter_clear_inherited_parent_pid(void);
+Pid_t Perl_ios_interpreter_getppid(void);
+int Perl_ios_interpreter_consume_termination(void);
+void Perl_ios_pseudofork_dispatch_parent_events(pTHX);
+#    define PERL_WAIT_FOR_CHILDREN \
+        Perl_ios_pseudofork_join_all(aTHX_ my_perl)
+#  else
+#    define PERL_WAIT_FOR_CHILDREN	NOOP
+#  endif
 #endif
 
 /* the traditional thread-unsafe notion of "current interpreter". */
@@ -5240,7 +5259,7 @@ typedef OP* (*PPADDR_t[]) (pTHX);
 typedef bool (*destroyable_proc_t) (pTHX_ SV *sv);
 typedef void (*despatch_signals_proc_t) (pTHX);
 
-#if defined(__DYNAMIC__) && defined(PERL_DARWIN) && defined(PERL_CORE)
+#if defined(__DYNAMIC__) && defined(PERL_DARWIN) && defined(PERL_CORE) && !PERL_IOS
 #  include <crt_externs.h>	/* for the env array */
 #  define environ (*_NSGetEnviron())
 #elif defined(USE_ENVIRON_ARRAY) && !defined(environ)
@@ -7617,9 +7636,23 @@ C<strtoul>.
  */
 
 #ifndef PERL_MICRO
-#	ifndef PERL_ASYNC_CHECK
-#		define PERL_ASYNC_CHECK() if (UNLIKELY(PL_sig_pending)) PL_signalhook(aTHX)
-#	endif
+#      ifndef PERL_ASYNC_CHECK
+#              if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+#                      define PERL_ASYNC_CHECK() \
+                do { \
+                    if (UNLIKELY(Perl_ios_interpreter_consume_termination())) { \
+                        PL_exit_flags |= PERL_EXIT_EXPECTED; \
+                        my_exit(0); \
+                    } \
+                    Perl_ios_pseudofork_dispatch_parent_events(aTHX); \
+                    if (UNLIKELY(PL_sig_pending)) \
+                        PL_signalhook(aTHX); \
+                } while (0)
+#              else
+#                      define PERL_ASYNC_CHECK() \
+                if (UNLIKELY(PL_sig_pending)) PL_signalhook(aTHX)
+#              endif
+#      endif
 #endif
 
 #ifndef PERL_ASYNC_CHECK

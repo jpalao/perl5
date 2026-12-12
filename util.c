@@ -24,6 +24,9 @@
 #include "EXTERN.h"
 #define PERL_IN_UTIL_C
 #include "perl.h"
+#ifdef PERL_IOS
+# include "ios/core/ios_pseudofork.h"
+#endif
 #include "reentr.h"
 
 #if defined(USE_PERLIO)
@@ -2568,6 +2571,10 @@ Perl_my_popen_list(pTHX_ const char *mode, int n, SV **args)
         taint_env();
         taint_proper("Insecure %s%s", "EXEC");
     }
+#if PERL_IOS
+    SETERRNO(ENOSYS, LIB_INVARG);
+    return NULL;
+#endif
     if (PerlProc_pipe_cloexec(p) < 0)
         return NULL;
     /* Try for another pipe pair for error return */
@@ -2740,6 +2747,10 @@ Perl_my_popen(pTHX_ const char *cmd, const char *mode)
         taint_env();
         taint_proper("Insecure %s%s", "EXEC");
     }
+#if PERL_IOS
+    SETERRNO(ENOSYS, LIB_INVARG);
+    return NULL;
+#endif
     if (PerlProc_pipe_cloexec(p) < 0)
         return NULL;
     if (doexec && PerlProc_pipe_cloexec(pp) >= 0)
@@ -3024,7 +3035,12 @@ Perl_rsignal(pTHX_ int signo, Sighandler_t handler)
 
 #ifdef USE_ITHREADS
     /* only "parent" interpreter can diddle signals */
-    if (PL_curinterp != aTHX)
+    if (PL_curinterp != aTHX
+#ifdef PERL_IOS
+        /* iOS shares Perl's signal trampoline across interpreters. */
+        && handler != PL_csighandlerp
+#endif
+    )
         return (Sighandler_t) SIG_ERR;
 #endif
 
@@ -3114,7 +3130,12 @@ Perl_rsignal(pTHX_ int signo, Sighandler_t handler)
 {
 #if defined(USE_ITHREADS) && !defined(WIN32)
     /* only "parent" interpreter can diddle signals */
-    if (PL_curinterp != aTHX)
+    if (PL_curinterp != aTHX
+#ifdef PERL_IOS
+        /* iOS shares Perl's signal trampoline across interpreters. */
+        && handler != PL_csighandlerp
+#endif
+    )
         return (Sighandler_t) SIG_ERR;
 #endif
 
@@ -3141,8 +3162,13 @@ Perl_rsignal_state(pTHX_ int signo)
     PL_sig_trapped = 0;
     oldsig = PerlProc_signal(signo, sig_trap);
     PerlProc_signal(signo, oldsig);
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+    if (PL_sig_trapped)
+        Perl_ios_interpreter_kill(aTHX_ PerlProc_getpid(), signo);
+#else
     if (PL_sig_trapped)
         PerlProc_kill(PerlProc_getpid(), signo);
+#endif
     return oldsig;
 }
 
@@ -3248,6 +3274,9 @@ Perl_wait4pid(pTHX_ Pid_t pid, int *statusp, int flags)
 {
     I32 result = 0;
     PERL_ARGS_ASSERT_WAIT4PID;
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+    return Perl_ios_pseudofork_wait(aTHX_ pid, statusp, flags);
+#endif
 #ifdef PERL_USES_PL_PIDSTATUS
     if (!pid) {
         /* PERL_USES_PL_PIDSTATUS is only defined when neither
@@ -4935,7 +4964,11 @@ Perl_seed(pTHX)
     (void)time(&when);
     u = (U32)SEED_C1 * when;
 #endif
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+    u += SEED_C3 * (U32)PerlProc_native_pid();
+#else
     u += SEED_C3 * (U32)PerlProc_getpid();
+#endif
     u += SEED_C4 * (U32)PTR2UV(PL_stack_sp);
 #ifndef PLAN9           /* XXX Plan9 assembler chokes on this; fix needed  */
     u += SEED_C5 * (U32)PTR2UV(&when);
