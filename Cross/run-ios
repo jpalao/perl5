@@ -55,6 +55,8 @@ shift
 : "${IOS_PLATFORM:=iphoneos}"
 : "${IOS_PROBE_BUNDLE_ID:=net.pytm.perl.ios-configure-probe}"
 : "${IOS_PROBE_BUILD_ROOT:=${TMPDIR:-/tmp}/perl-ios-configure-probe}"
+: "${IDEVICEDEBUG:=$(command -v idevicedebug || true)}"
+: "${IDEVICEINSTALLER:=$(command -v ideviceinstaller || true)}"
 probe_bundle_id=$IOS_PROBE_BUNDLE_ID
 watch_companion_bundle_id=""
 
@@ -155,6 +157,15 @@ if [ "$simulator_probe" = false ]; then
 
     [ -n "$IOS_PROBE_SIGNING_IDENTITY" ] || {
         echo "run-ios: no valid Apple Development identity is included in provisioning profile $IOS_PROBE_PROVISIONING_PROFILE" >&2
+        exit 2
+    }
+
+    [ -x "$IDEVICEDEBUG" ] || {
+        echo "run-ios: idevicedebug is required for physical-device probes; set IDEVICEDEBUG to its executable path" >&2
+        exit 2
+    }
+    [ -x "$IDEVICEINSTALLER" ] || {
+        echo "run-ios: ideviceinstaller is required for physical-device probes; set IDEVICEINSTALLER to its executable path" >&2
         exit 2
     }
 fi
@@ -330,15 +341,21 @@ cp "$IOS_PROBE_PROVISIONING_PROFILE" "$bundle_root/embedded.mobileprovision"
 xattr -cr "$bundle_root" 2>/dev/null || true
 codesign --force --sign "$IOS_PROBE_SIGNING_IDENTITY" --entitlements "$entitlements" "$bundle_root"
 codesign --verify --deep --strict "$bundle_root"
-ideviceinstaller -u "$IOS_DEVICE_UUID" uninstall "$probe_bundle_id" >/dev/null 2>&1 || true
-ideviceinstaller -u "$IOS_DEVICE_UUID" install "$bundle_root" >/dev/null
-idevicedebug -u "$IOS_DEVICE_UUID" kill "$probe_bundle_id" >/dev/null 2>&1 || true
+ideviceinstaller_help=$("$IDEVICEINSTALLER" --help 2>&1 || true)
+if printf '%s\n' "$ideviceinstaller_help" | grep -q '^[[:space:]]*install PATH'; then
+    "$IDEVICEINSTALLER" -u "$IOS_DEVICE_UUID" uninstall "$probe_bundle_id" >/dev/null 2>&1 || true
+    "$IDEVICEINSTALLER" -u "$IOS_DEVICE_UUID" install "$bundle_root" >/dev/null
+else
+    "$IDEVICEINSTALLER" -u "$IOS_DEVICE_UUID" -U "$probe_bundle_id" >/dev/null 2>&1 || true
+    "$IDEVICEINSTALLER" -u "$IOS_DEVICE_UUID" -i "$bundle_root" >/dev/null
+fi
+"$IDEVICEDEBUG" -u "$IOS_DEVICE_UUID" kill "$probe_bundle_id" >/dev/null 2>&1 || true
 
 set +e
 if [ -n "$env_spec" ]; then
-    eval "env $env_spec idevicedebug -u \"\$IOS_DEVICE_UUID\" run \"\$probe_bundle_id\" \"\$@\"" > "$IOS_PROBE_BUILD_ROOT/output"
+    eval "env $env_spec \"\$IDEVICEDEBUG\" -u \"\$IOS_DEVICE_UUID\" run \"\$probe_bundle_id\" \"\$@\"" > "$IOS_PROBE_BUILD_ROOT/output"
 else
-    idevicedebug -u "$IOS_DEVICE_UUID" run "$probe_bundle_id" "$@" > "$IOS_PROBE_BUILD_ROOT/output"
+    "$IDEVICEDEBUG" -u "$IOS_DEVICE_UUID" run "$probe_bundle_id" "$@" > "$IOS_PROBE_BUILD_ROOT/output"
 fi
 status=$?
 set -e
