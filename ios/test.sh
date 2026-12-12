@@ -699,6 +699,9 @@ test_perl_device() {
         BUILD_CAMELBONES_BOOLEAN="YES"
     fi
 
+    local perl_core_path="$PERL_INSTALL_PREFIX/lib/perl5/$PERL_VERSION/darwin-thread-multi-2level/CORE"
+    local framework_headers_path="$PERL_BUILD_DIR/ios/Build/Products/$IOS_BUILD_CONFIGURATION-$IOS_TARGET/ios.framework/Headers"
+
     xcodebuild -project "$HARNESS_PROJECT" -sdk "$HARNESS_TARGET" ARCHS="$ARCHS" \
         "$deployment_setting" \
         EMBED_CAMELBONES_FRAMEWORK="$BUILD_CAMELBONES_BOOLEAN" \
@@ -706,7 +709,8 @@ test_perl_device() {
         IOS_FRAMEWORK_PATH="$PERL_BUILD_DIR/ios/Build/Products/$IOS_BUILD_CONFIGURATION-$IOS_TARGET" \
         PERL_DIST_PATH="$PERL_INSTALL_PREFIX/lib/perl5" \
         PERL_INSTALL_PREFIX="$PERL_INSTALL_PREFIX" \
-        LIBPERL_PATH="$PERL_INSTALL_PREFIX/lib/perl5/$PERL_VERSION/darwin-thread-multi-2level/CORE" \
+        LIBPERL_PATH="$perl_core_path" \
+        HEADER_SEARCH_PATHS="$PERL_BUILD_DIR $perl_core_path $framework_headers_path" \
         PERL_VERSION="$PERL_VERSION" ARCHS="$ARCHS" ONLY_ACTIVE_ARCH=NO \
         MACOS_PERL_PATH="$MACOS_PERL_PATH" \
         ${DEVELOPMENT_TEAM:+DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM"} \
