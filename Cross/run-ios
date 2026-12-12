@@ -19,6 +19,24 @@ profile_supports_device() {
     return 1
 }
 
+profile_contains_identity() {
+    profile_path=$1
+    identity=$2
+    identity=$(printf '%s' "$identity" | tr -d ':')
+    profile_certificate_index=0
+    while profile_certificate=$(plutil -extract "DeveloperCertificates.$profile_certificate_index" raw -o - "$profile_path" 2>/dev/null); do
+        profile_certificate_fingerprint=$(
+            printf '%s' "$profile_certificate" |
+                base64 --decode 2>/dev/null |
+                openssl x509 -inform DER -noout -fingerprint -sha1 2>/dev/null |
+                sed 's/^.*=//; s/://g'
+        )
+        [ "$profile_certificate_fingerprint" = "$identity" ] && return 0
+        profile_certificate_index=$((profile_certificate_index + 1))
+    done
+    return 1
+}
+
 cwd=""
 env_spec=""
 while [ "$#" -gt 0 ]; do
@@ -78,15 +96,12 @@ if [ "$simulator_probe" = false ]; then
 
     [ -n "${IOS_DEVICE_UUID:-}" ] || { echo "run-ios: IOS_DEVICE_UUID is required for device probes" >&2; exit 2; }
 
-    : "${IOS_PROBE_SIGNING_IDENTITY:=${CODE_SIGN_IDENTITY:-}}"
-    if [ -z "$IOS_PROBE_SIGNING_IDENTITY" ]; then
-        IOS_PROBE_SIGNING_IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null |
-            awk '/Apple Development:/{print $2; exit}')
-    fi
-
     : "${IOS_PROBE_PROVISIONING_PROFILE:=${PROVISIONING_PROFILE_PATH:-}}"
     if [ -z "$IOS_PROBE_PROVISIONING_PROFILE" ]; then
-        for candidate in "$HOME"/Library/MobileDevice/Provisioning\ Profiles/*.mobileprovision; do
+        for profile_directory in \
+            "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" \
+            "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+            for candidate in "$profile_directory"/*.mobileprovision; do
             [ -f "$candidate" ] || continue
             profile_plist=${TMPDIR:-/tmp}/perl-ios-profile.$$
             if security cms -D -i "$candidate" -o "$profile_plist" 2>/dev/null; then
@@ -110,15 +125,38 @@ if [ "$simulator_probe" = false ]; then
             else
                 rm -f "$profile_plist"
             fi
+            done
+            [ -n "$IOS_PROBE_PROVISIONING_PROFILE" ] && break
         done
     fi
 
-    [ -n "$IOS_PROBE_SIGNING_IDENTITY" ] || { echo "run-ios: IOS_PROBE_SIGNING_IDENTITY is required" >&2; exit 2; }
     [ -n "$IOS_PROBE_PROVISIONING_PROFILE" ] || {
         echo "run-ios: no $expected_profile_platform development profile found for bundle ID $IOS_PROBE_BUNDLE_ID and this device; set IOS_PROBE_PROVISIONING_PROFILE to a matching profile" >&2
         exit 2
     }
     [ -f "$IOS_PROBE_PROVISIONING_PROFILE" ] || { echo "run-ios: provisioning profile not found: $IOS_PROBE_PROVISIONING_PROFILE" >&2; exit 2; }
+
+    if [ -z "$IOS_PROBE_SIGNING_IDENTITY" ]; then
+        profile_identity_plist=${TMPDIR:-/tmp}/perl-ios-profile-identity.$$
+        if ! security cms -D -i "$IOS_PROBE_PROVISIONING_PROFILE" -o "$profile_identity_plist" 2>/dev/null; then
+            rm -f "$profile_identity_plist"
+            echo "run-ios: could not decode provisioning profile: $IOS_PROBE_PROVISIONING_PROFILE" >&2
+            exit 2
+        fi
+        for candidate_identity in $(security find-identity -v -p codesigning 2>/dev/null |
+            awk '/Apple Development:/{print $2}'); do
+            if profile_contains_identity "$profile_identity_plist" "$candidate_identity"; then
+                IOS_PROBE_SIGNING_IDENTITY=$candidate_identity
+                break
+            fi
+        done
+        rm -f "$profile_identity_plist"
+    fi
+
+    [ -n "$IOS_PROBE_SIGNING_IDENTITY" ] || {
+        echo "run-ios: no valid Apple Development identity is included in provisioning profile $IOS_PROBE_PROVISIONING_PROFILE" >&2
+        exit 2
+    }
 fi
 
 case "$executable" in /*) executable_path=$executable ;; *) executable_path=$PWD/$executable ;; esac
@@ -292,8 +330,8 @@ cp "$IOS_PROBE_PROVISIONING_PROFILE" "$bundle_root/embedded.mobileprovision"
 xattr -cr "$bundle_root" 2>/dev/null || true
 codesign --force --sign "$IOS_PROBE_SIGNING_IDENTITY" --entitlements "$entitlements" "$bundle_root"
 codesign --verify --deep --strict "$bundle_root"
-ideviceinstaller -u "$IOS_DEVICE_UUID" -U "$probe_bundle_id" >/dev/null 2>&1 || true
-ideviceinstaller -u "$IOS_DEVICE_UUID" -i "$bundle_root" >/dev/null
+ideviceinstaller -u "$IOS_DEVICE_UUID" uninstall "$probe_bundle_id" >/dev/null 2>&1 || true
+ideviceinstaller -u "$IOS_DEVICE_UUID" install "$bundle_root" >/dev/null
 idevicedebug -u "$IOS_DEVICE_UUID" kill "$probe_bundle_id" >/dev/null 2>&1 || true
 
 set +e
