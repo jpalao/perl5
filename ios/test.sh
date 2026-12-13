@@ -699,7 +699,7 @@ test_perl_device() {
         BUILD_CAMELBONES_BOOLEAN="YES"
     fi
 
-    local perl_core_path="$PERL_INSTALL_PREFIX/lib/perl5/$PERL_VERSION/darwin-thread-multi-2level/CORE"
+    local perl_core_path="$PERL_DIST_PATH/$PERL_VERSION/darwin-thread-multi-2level/CORE"
     local framework_headers_path="$PERL_BUILD_DIR/ios/Build/Products/$IOS_BUILD_CONFIGURATION-$IOS_TARGET/ios.framework/Headers"
 
     xcodebuild -project "$HARNESS_PROJECT" -sdk "$HARNESS_TARGET" ARCHS="$ARCHS" \
@@ -707,7 +707,7 @@ test_perl_device() {
         EMBED_CAMELBONES_FRAMEWORK="$BUILD_CAMELBONES_BOOLEAN" \
         CAMELBONES_FRAMEWORK_PATH="$CAMELBONES_ROOT/CamelBones/build/Products/$CAMELBONES_BUILD_CONFIGURATION-$CAMELBONES_TARGET" \
         IOS_FRAMEWORK_PATH="$PERL_BUILD_DIR/ios/Build/Products/$IOS_BUILD_CONFIGURATION-$IOS_TARGET" \
-        PERL_DIST_PATH="$PERL_INSTALL_PREFIX/lib/perl5" \
+        PERL_DIST_PATH="$PERL_DIST_PATH" \
         PERL_INSTALL_PREFIX="$PERL_INSTALL_PREFIX" \
         LIBPERL_PATH="$perl_core_path" \
         HEADER_SEARCH_PATHS="$PERL_BUILD_DIR $perl_core_path $framework_headers_path" \
@@ -813,29 +813,40 @@ rm -Rf "$INSTALL_DIR"
 PERL_ARCH="$ARCHS" DEBUG="$DEBUG" sh -x "$PERL_BUILD_DIR/ios/build.sh"
 check_exit_code
 
-# enable APItest.bundle and Typemap.bundle loading
-mkdir -p "$INSTALL_DIR/lib/perl5/$PERL_VERSION/darwin-thread-multi-2level/auto/XS/APItest"
-mkdir -p "$INSTALL_DIR/lib/perl5/$PERL_VERSION/darwin-thread-multi-2level/auto/XS/Typemap"
-cp "$PERL_BUILD_DIR/lib/auto/XS/APItest/APItest.bs" "$INSTALL_DIR/lib/perl5/$PERL_VERSION/darwin-thread-multi-2level/auto/XS/APItest"
-cp "$PERL_BUILD_DIR/lib/auto/XS/APItest/APItest.bundle" "$INSTALL_DIR/lib/perl5/$PERL_VERSION/darwin-thread-multi-2level/auto/XS/APItest"
-cp "$PERL_BUILD_DIR/lib/auto/XS/Typemap/Typemap.bundle" "$INSTALL_DIR/lib/perl5/$PERL_VERSION/darwin-thread-multi-2level/auto/XS/Typemap"
+if [ ! -d "$PERL_DIST_PATH/$PERL_VERSION/darwin-thread-multi-2level/CORE" ]; then
+    alternate_perl_dist_path="$PERL_INSTALL_PREFIX/lib"
+    if [ -d "$alternate_perl_dist_path/$PERL_VERSION/darwin-thread-multi-2level/CORE" ]; then
+        PERL_DIST_PATH="$alternate_perl_dist_path"
+        export PERL_DIST_PATH
+    else
+        echo >&2 "Could not locate installed Perl CORE directory for $PERL_VERSION under $PERL_INSTALL_PREFIX"
+        exit 1
+    fi
+fi
 
-mkdir -p "$INSTALL_DIR/lib/perl5/$PERL_VERSION/XS/"
-chmod u+w "$INSTALL_DIR/lib/perl5/$PERL_VERSION/XS/APItest.pm" 2>/dev/null || true
-cp "$PERL_BUILD_DIR/lib/XS/APItest.pm" "$INSTALL_DIR/lib/perl5/$PERL_VERSION/XS/"
+# enable APItest.bundle and Typemap.bundle loading
+mkdir -p "$PERL_DIST_PATH/$PERL_VERSION/darwin-thread-multi-2level/auto/XS/APItest"
+mkdir -p "$PERL_DIST_PATH/$PERL_VERSION/darwin-thread-multi-2level/auto/XS/Typemap"
+cp "$PERL_BUILD_DIR/lib/auto/XS/APItest/APItest.bs" "$PERL_DIST_PATH/$PERL_VERSION/darwin-thread-multi-2level/auto/XS/APItest"
+cp "$PERL_BUILD_DIR/lib/auto/XS/APItest/APItest.bundle" "$PERL_DIST_PATH/$PERL_VERSION/darwin-thread-multi-2level/auto/XS/APItest"
+cp "$PERL_BUILD_DIR/lib/auto/XS/Typemap/Typemap.bundle" "$PERL_DIST_PATH/$PERL_VERSION/darwin-thread-multi-2level/auto/XS/Typemap"
+
+mkdir -p "$PERL_DIST_PATH/$PERL_VERSION/XS/"
+chmod u+w "$PERL_DIST_PATH/$PERL_VERSION/XS/APItest.pm" 2>/dev/null || true
+cp "$PERL_BUILD_DIR/lib/XS/APItest.pm" "$PERL_DIST_PATH/$PERL_VERSION/XS/"
 check_exit_code $? "APItest.pm installation"
 
-mkdir -p "$INSTALL_DIR/lib/perl5/$PERL_VERSION/darwin-thread-multi-2level/TAP/Parser/Iterator"
-mkdir -p "$INSTALL_DIR/lib/perl5/$PERL_VERSION/darwin-thread-multi-2level/TAP/Parser/SourceHandler"
-chmod u+w "$INSTALL_DIR/lib/perl5/$PERL_VERSION/darwin-thread-multi-2level/TAP/Parser/Iterator/iOS.pm" 2>/dev/null || true
-chmod u+w "$INSTALL_DIR/lib/perl5/$PERL_VERSION/darwin-thread-multi-2level/TAP/Parser/SourceHandler/iOSExecutable.pm" 2>/dev/null || true
-chmod u+w "$INSTALL_DIR/lib/perl5/$PERL_VERSION/darwin-thread-multi-2level/TAP/Parser/SourceHandler/iOSPerl.pm" 2>/dev/null || true
+mkdir -p "$PERL_DIST_PATH/$PERL_VERSION/darwin-thread-multi-2level/TAP/Parser/Iterator"
+mkdir -p "$PERL_DIST_PATH/$PERL_VERSION/darwin-thread-multi-2level/TAP/Parser/SourceHandler"
+chmod u+w "$PERL_DIST_PATH/$PERL_VERSION/darwin-thread-multi-2level/TAP/Parser/Iterator/iOS.pm" 2>/dev/null || true
+chmod u+w "$PERL_DIST_PATH/$PERL_VERSION/darwin-thread-multi-2level/TAP/Parser/SourceHandler/iOSExecutable.pm" 2>/dev/null || true
+chmod u+w "$PERL_DIST_PATH/$PERL_VERSION/darwin-thread-multi-2level/TAP/Parser/SourceHandler/iOSPerl.pm" 2>/dev/null || true
 cp "$PERL_BUILD_DIR/lib/TAP/Parser/Iterator/iOS.pm" \
-    "$INSTALL_DIR/lib/perl5/$PERL_VERSION/darwin-thread-multi-2level/TAP/Parser/Iterator/"
+    "$PERL_DIST_PATH/$PERL_VERSION/darwin-thread-multi-2level/TAP/Parser/Iterator/"
 cp "$PERL_BUILD_DIR/lib/TAP/Parser/SourceHandler/iOSExecutable.pm" \
-    "$INSTALL_DIR/lib/perl5/$PERL_VERSION/darwin-thread-multi-2level/TAP/Parser/SourceHandler/"
+    "$PERL_DIST_PATH/$PERL_VERSION/darwin-thread-multi-2level/TAP/Parser/SourceHandler/"
 cp "$PERL_BUILD_DIR/lib/TAP/Parser/SourceHandler/iOSPerl.pm" \
-    "$INSTALL_DIR/lib/perl5/$PERL_VERSION/darwin-thread-multi-2level/TAP/Parser/SourceHandler/"
+    "$PERL_DIST_PATH/$PERL_VERSION/darwin-thread-multi-2level/TAP/Parser/SourceHandler/"
 check_exit_code $? "iOS TAP module installation"
 
 test_perl_device
