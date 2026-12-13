@@ -48,7 +48,8 @@ for my $case ( @bad_pids ) {
 # trigger the above
 {
   my $x = $$ . " ";
-  $x =~ /(\d+)/;
+  my $pid_pattern = $^O =~ /darwin-ios/ ? qr/(-?\d+)/ : qr/(\d+)/;
+  $x =~ $pid_pattern;
   ok(eval { kill 0, $1 }, "can kill a number string in a magic variable");
 }
 

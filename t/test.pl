@@ -631,6 +631,7 @@ USE_OK
 my $is_mswin    = $^O eq 'MSWin32';
 my $is_vms      = $^O eq 'VMS';
 my $is_cygwin   = $^O eq 'cygwin';
+my $is_ios      = $^O =~ /darwin-ios/;
 
 sub _quote_args {
     my ($runperl, $args) = @_;
@@ -792,6 +793,9 @@ sub untaint_path {
 sub runperl {
     die "test.pl:runperl() does not take a hashref"
 	if ref $_[0] and ref $_[0] eq 'HASH';
+
+    require ios && return ios::runperl(@_) if $is_ios;
+
     my $runperl = &_create_runperl;
     my $result;
 
@@ -1010,10 +1014,15 @@ $::tempfile_regexp = 'tmp_[A-Z]+_[A-Z]+';
 # Avoid ++, avoid ranges, avoid split //
 my $tempfile_count = 0;
 my $max_file_chars = 3;
+my $tempfile_pid = $$;
+if ($^O =~ /darwin-ios/) {
+    require ios;
+    $tempfile_pid = ios::native_pid();
+}
 sub tempfile {
     # if you change the format returned by tempfile() you MUST change
     # the $::tempfile_regex define above.
-    my $try_prefix = (-d "t" ? "t/" : "")."tmp_"._num_to_alpha($$);
+    my $try_prefix = (-d "t" ? "t/" : "")."tmp_"._num_to_alpha($tempfile_pid);
     while (1) {
         my $alpha = _num_to_alpha($tempfile_count,$max_file_chars);
         last unless defined $alpha;
@@ -1716,6 +1725,8 @@ sub warning_like {
 #        _AFTER_ the 'threads' module is loaded.
 sub watchdog ($;$)
 {
+    return if $is_ios; # no alarm or kill on ios
+
     my $timeout = shift;
     my $method  = shift || "";
     my $timeout_msg = 'Test process timed out - terminating';

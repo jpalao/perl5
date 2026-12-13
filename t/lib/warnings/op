@@ -1773,6 +1773,7 @@ EXPECT
 Constant subroutine main::ᚠርƊ redefined at - line 5.
 ########
 # OPTION regex
+# SKIP ? ($^O =~ /darwin-ios/) && 'iOS: unsupported DynaLoader warning path'
 sub DynaLoader::dl_error {};
 use warnings;
 # We're testing that the warnings report the same line number:
