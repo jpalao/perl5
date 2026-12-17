@@ -18,3 +18,5 @@ like($flags, qr/(?:iphone|ios|tvos|watchos).*version-min=/i,
 my $expected = $flags =~ /simulator/i ? 1 : 0;
 is(ios::is_simulator(), $expected,
     'is_simulator agrees with the configured platform flags');
+
+done_testing();
