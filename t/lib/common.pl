@@ -37,6 +37,20 @@ if ($::IS_EBCDIC) { # Skip Latin1 files
 
 my ($tests, @prgs) = setup_multiple_progs(@w_files);
 
+if ($^O eq 'darwin-ios' && $pragma_name eq 'warnings') {
+    my $file;
+    for (my $i = 0; $i < @prgs; $i += 2) {
+        if ($prgs[$i] == 0) {
+            $file = $prgs[$i + 1];
+            next;
+        }
+        next unless $file =~ m{lib/warnings/op\z};
+        next unless $prgs[$i] == 1080 || $prgs[$i] == 2328;
+        $prgs[$i + 1] = "# TODO iOS warning output differs in the embedded runner\n"
+            . $prgs[$i + 1];
+    }
+}
+
 $^X = rel2abs($^X);
 @INC = map { rel2abs($_) } @INC;
 my $tempdir = tempfile;

@@ -1,0 +1,80 @@
+#!./perl
+
+$|=1;
+use open ":std", ":encoding(UTF-8)";
+use IO::Handle;
+STDOUT->autoflush(1);
+use strict;
+use warnings;
+use Config;
+use Cwd qw/getcwd/;
+use JSON::PP;
+
+use ios;
+use TAP::Parser::Iterator::iOS;
+use TAP::Parser::SourceHandler::iOSExecutable;
+use TAP::Parser::SourceHandler::iOSPerl;
+
+BEGIN {
+    *CORE::GLOBAL::exit = sub {
+        $::ios_harness_status = shift // 0;
+    };
+}
+
+$ENV{LC_ALL} = 'C';
+$ENV{LC_CTYPE} = 'C';
+$ENV{PERL_TEST_ABORT_FIRST_FAILURE} = 0;
+$ENV{HOME} = getcwd();
+# $ENV{PERL_TEST_TIME_OUT_FACTOR} = 15;
+# $ENV{PERL_SKIP_PSYCHO_TEST} = 1;
+# $ENV{PERL_BENCHMARK} = 1;
+# $ENV{PERL_TEST_MEMORY} = 1;
+# $ENV{PERL_TEST_HARNESS_ASAP} = 1;
+# $ENV{PERL_USE_UNSAFE_INC}
+# $ENV{PERL_DEBUG_FULL_TEST}
+
+system $^X, '-V';
+
+if (!grep { $_ !~ /^-/ } @ARGV) {
+    my @options = @ARGV;
+    $::do_nothing = $::do_nothing = 1;
+    require './TEST';
+
+    my @tests = _find_files('\.t$', '../ext/ios/t');
+    for my $directory (qw(base comp run cmd io re opbasic op uni mro lib porting perf)) {
+        push @tests, _find_files('\.t$', $directory);
+    }
+
+    my ($extensions, $known_extensions);
+    open(my $config, '<', '../config.sh') or die "Cannot open ../config.sh: $!";
+    while (my $line = <$config>) {
+        $extensions = $1 if $line =~ /^extensions=['"](.*)['"]$/;
+        $known_extensions = $1 if $line =~ /^known_extensions=['"](.*)['"]$/;
+    }
+    close($config);
+
+    push @tests, _tests_from_manifest($extensions, $known_extensions);
+
+    # ExtUtils-MakeMaker needs make and a compiler
+    # Test-Harness needs piped open
+    # 01_IPC-Cmd.t needs pipelines and fork
+    # t/run/todo.t contains crash-oriented fresh_perl cases for GH 15654,
+    # GH 16008, GH 16364, and subsequent related tickets.  Embedded iOS
+    # runperl has no native-process isolation for these cases.
+    my $unsupported = qr{
+        (?:
+            ^run/todo\.t$
+            | ^\.\./cpan/ExtUtils-MakeMaker/
+            | ^\.\./cpan/Test-Harness/
+            | ^\.\./cpan/IPC-Cmd/t/01_IPC-Cmd\.t$
+        )
+    }x;
+    my %seen;
+    @tests = grep { $_ !~ $unsupported && !$seen{$_}++ } @tests;
+
+    @ARGV = (@options, @tests);
+}
+
+do './harness';
+
+CORE::exit($::ios_harness_status // 0);

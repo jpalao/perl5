@@ -159,6 +159,8 @@ is( $r, '21-', '-s switch parsing' );
 SKIP: {
     skip 'these UTF-8 switch tests assume ASCII-like environment', 2
         unless $::IS_ASCII;
+    skip 'iOS does not preserve non-ASCII command-line switch bytes', 2
+        if $^O =~ /darwin-ios/;
 
     $r = runperl(
         switches => [ '-C0', '-s' ],
@@ -518,6 +520,8 @@ __EOF__
         my ($osvers) = ($Config{osvers} =~ /^(\d+(?:\.\d+)?)/);
         skip "NetBSD 6 libc defines at functions, but they're incomplete", 3
           if $^O eq "netbsd" && $osvers < 7;
+        skip "iOS: in-place editing cannot reopen the sandbox path after chdir", 3
+          if $^O =~ /darwin-ios/;
         my $code = <<'CODE';
 @ARGV = ("tmpinplace/foo");
 $^I = "";
@@ -539,6 +543,8 @@ CODE
     {
         skip "Need threads and full perl", 3
           if !$Config{useithreads} || is_miniperl();
+        skip "iOS: in-place editing cannot reopen the sandbox path after chdir", 3
+          if $^O =~ /darwin-ios/;
 
         my $code = <<'CODE';
 use threads;

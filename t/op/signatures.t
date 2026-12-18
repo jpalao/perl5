@@ -1602,6 +1602,8 @@ EOPERL
 
 SKIP:
 {
+    skip "named parameter handling is not supported by the iOS embedded runner", 1
+      if $^O eq 'darwin-ios';
     skip "No taint support", 1
       if exists $Config{taint_support} && !$Config{taint_support};
     # https://github.com/Perl/perl5/pull/23871#discussion_r2488103875

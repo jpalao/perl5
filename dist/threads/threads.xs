@@ -101,6 +101,10 @@ typedef struct _ithread {
 #ifndef WIN32
     sigset_t initial_sigmask;   /* Thread wakes up with signals blocked */
 #endif
+#if defined(PERL_IOS) && defined(HAS_PSEUDOFORK)
+    Pid_t ios_effective_pid;
+    Pid_t ios_effective_parent_pid;
+#endif
 } ithread;
 
 
@@ -645,6 +649,13 @@ S_ithread_run(void * arg)
     PERL_SET_CONTEXT(thread->interp);
     S_ithread_set(aTHX_ thread);
 
+#if defined(PERL_IOS) && defined(HAS_PSEUDOFORK)
+    Perl_ios_interpreter_set_inherited_pid(
+        thread->ios_effective_pid);
+    Perl_ios_interpreter_set_inherited_parent_pid(
+        thread->ios_effective_parent_pid);
+#endif
+
 #ifdef THREAD_SIGNAL_BLOCKING
     /* Thread starts with most signals blocked - restore the signal mask from
      * the ithread struct.
@@ -758,6 +769,11 @@ S_ithread_run(void * arg)
 
 #if PERL_VERSION_GE(5, 27, 9)
     thread_locale_term();
+#endif
+
+#if defined(PERL_IOS) && defined(HAS_PSEUDOFORK)
+    Perl_ios_interpreter_clear_inherited_pid();
+    Perl_ios_interpreter_clear_inherited_parent_pid();
 #endif
 
     /* Exit application if required */
@@ -1061,6 +1077,10 @@ S_ithread_create(
     /* Block new thread until ->create() call finishes */
     MUTEX_LOCK(&thread->mutex); /* See S_ithread_run() for more detail. */
 
+#if defined(PERL_IOS) && defined(HAS_PSEUDOFORK)
+    thread->ios_effective_pid = Perl_ios_interpreter_getpid();
+    thread->ios_effective_parent_pid = Perl_ios_interpreter_getppid();
+#endif
 
     /* Create/start the thread */
 #ifdef WIN32

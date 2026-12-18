@@ -389,13 +389,7 @@ PERLVARA(G, native_octet_utf8, 256, native_octet_utf8_t)
 PERLVAR(G, perllib_sep, char)
 #endif
 
-/* Definitions of user-defined \p{} properties, as the subs that define them
- * are only called once */
-PERLVARI(G, user_def_props,	HV *, NULL)
-
 #if defined(USE_ITHREADS)
-PERLVAR(G, user_def_props_aTHX, PerlInterpreter *)  /* aTHX that user_def_props
-                                                       was defined in */
 PERLVAR(G, user_prop_mutex, perl_mutex)    /* Mutex for manipulating
                                               PL_user_defined_properties */
 #endif

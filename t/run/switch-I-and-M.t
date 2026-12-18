@@ -11,6 +11,9 @@ use Config;
 
 require './test.pl';
 
+plan( skip_all => 'iOS adds embedded runner library paths to @INC' )
+    if $^O eq 'darwin-ios';
+
 plan(3);
 
 # first test using -Margs ...

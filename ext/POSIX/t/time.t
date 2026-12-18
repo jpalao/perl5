@@ -43,7 +43,7 @@ SKIP: {
 $ENV{TZ} = "UTC0UTC";
 
 SKIP: {
-    skip "No tzset()", 2 unless $has_tzset;
+    skip "No tzset()", 2 if !$has_tzset || $^O =~ /darwin-ios/;
     tzset();
     my @tzname = tzname();
     like($tzname[0], qr/(GMT|UTC)/i, "tzset() to GMT/UTC");

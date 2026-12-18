@@ -1133,6 +1133,14 @@ PERLVARI(I, load_mathoms, shutdown_proc_t, PERL_LOAD_MATHOMS_HOOK)
  * See its description in perlvar for the meanings of its value. */
 PERLVARI(I, re_superlinear_cache_delay, IV, 0)
 
+/* Definitions of user-defined \p{} properties, as the subs that define them
+ * are only called once. Cloned threads share this cache. */
+PERLVARI(I, user_def_props, HV *, NULL)
+#if defined(USE_ITHREADS)
+PERLVAR(I, user_def_props_aTHX, PerlInterpreter *)  /* aTHX that user_def_props
+                                                       was defined in */
+#endif
+
 /* If you are adding a U8 or U16, check to see if there are 'Space' comments
  * above on where there are gaps which currently will be structure padding.  */
 

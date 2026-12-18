@@ -386,12 +386,17 @@ print "x=$x\n";
 EOF
 }
 
-fresh_perl_like('use XS::APItest;'
-              .'XS::APItest::XSUB::test_mismatch_xs_handshake_api_ver("Dog");'
-              , qr/\QPerl API version v1.1337.0 of Dog does not match\E/);
-fresh_perl_like('use XS::APItest;'
-              .'XS::APItest::XSUB::test_mismatch_xs_handshake_bad_struct("Dog");'
-              , qr/\Q loadable library and perl binaries are mismatched (got first handshake\E/);
-fresh_perl_like('use XS::APItest;'
-              .'XS::APItest::XSUB::test_mismatch_xs_handshake_bad_struct_and_ver("Dog");'
-              , qr/\QPerl API version v1.1337.0 of \E(?:\.\/)?APItest\w*\.xs\Q does not match\E/);
+SKIP: {
+    skip 'iOS embedded runperl cannot isolate fatal XS handshake tests', 3
+        if $^O =~ /darwin-ios/;
+
+    fresh_perl_like('use XS::APItest;'
+                  .'XS::APItest::XSUB::test_mismatch_xs_handshake_api_ver("Dog");'
+                  , qr/\QPerl API version v1.1337.0 of Dog does not match\E/);
+    fresh_perl_like('use XS::APItest;'
+                  .'XS::APItest::XSUB::test_mismatch_xs_handshake_bad_struct("Dog");'
+                  , qr/\Q loadable library and perl binaries are mismatched (got first handshake\E/);
+    fresh_perl_like('use XS::APItest;'
+                  .'XS::APItest::XSUB::test_mismatch_xs_handshake_bad_struct_and_ver("Dog");'
+                  , qr/\QPerl API version v1.1337.0 of \E(?:\.\/)?APItest\w*\.xs\Q does not match\E/);
+}

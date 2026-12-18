@@ -16975,11 +16975,18 @@ Perl_ss_dup(pTHX_ PerlInterpreter *proto_perl, CLONE_PARAMS* param)
             break;
         case SAVEt_HPTR:			/* HV* reference */
         case SAVEt_APTR:			/* AV* reference */
-        case SAVEt_SPTR:			/* SV* reference */
             ptr = POPPTR(ss,ix);
             TOPPTR(nss,ix) = any_dup(ptr, proto_perl);
             sv = (const SV *)POPPTR(ss,ix);
             TOPPTR(nss,ix) = sv_dup(sv, param);
+            break;
+        case SAVEt_SPTR:			/* SV* reference */
+            ptr = POPPTR(ss,ix);
+            TOPPTR(nss,ix) = any_dup(ptr, proto_perl);
+            sv = (const SV *)POPPTR(ss,ix);
+            TOPPTR(nss,ix) = ptr == &proto_perl->Ibeginav
+                ? sv_dup_inc(sv, param)
+                : sv_dup(sv, param);
             break;
         case SAVEt_VPTR:			/* random* reference */
             ptr = POPPTR(ss,ix);
@@ -17417,6 +17424,12 @@ perl_clone_using(PerlInterpreter *proto_perl, UV flags,
     PL_re_superlinear_cache_delay = proto_perl->Ire_superlinear_cache_delay;
 
     PL_sub_generation	= proto_perl->Isub_generation;
+
+    /* User-defined property definitions are shared between cloned threads. */
+    PL_user_def_props = proto_perl->Iuser_def_props;
+#ifdef USE_ITHREADS
+    PL_user_def_props_aTHX = proto_perl->Iuser_def_props_aTHX;
+#endif
 
     /* funky return mechanisms */
     PL_forkprocess	= proto_perl->Iforkprocess;

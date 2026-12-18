@@ -154,6 +154,11 @@ our %Modules = (
         'DISTRIBUTION' => 'TODDR/autodie-2.37.tar.gz',
         'SYNCINFO'     => 'jkeenan on Sat Dec 30 15:24:00 2023',
         'FILES'        => q[cpan/autodie],
+        # iOS portability changes; upstream submissions are pending.
+        'CUSTOMIZED'   => [
+            't/exec.t',
+            't/recv.t',
+        ],
         'EXCLUDED'     => [
             qr{benchmarks},
             qr{README\.md},
@@ -277,6 +282,10 @@ our %Modules = (
         'DISTRIBUTION' => 'ANDK/CPAN-2.41.tar.gz',
         'SYNCINFO'     => 'jkeenan on Fri Oct  2 08:49:23 2026',
         'FILES'        => q[cpan/CPAN],
+        # iOS portability change; upstream submission is pending.
+        'CUSTOMIZED'   => [
+            'lib/CPAN/HandleConfig.pm',
+        ],
         'EXCLUDED'     => [
             qr{^distroprefs/},
             qr{^inc/Test/},
@@ -563,6 +572,10 @@ our %Modules = (
         'DISTRIBUTION' => 'ETHER/File-Temp-0.2312.tar.gz',
         'SYNCINFO'     => 'ether on Mon Sep  1 13:49:39 2025',
         'FILES'        => q[cpan/File-Temp],
+        # iOS portability change; upstream submission is pending.
+        'CUSTOMIZED'   => [
+            't/lock.t',
+        ],
         'EXCLUDED'     => [
             qw( README.mkdn
                 misc/benchmark.pl
@@ -685,6 +698,10 @@ our %Modules = (
         'SYNCINFO'     => 'jkeenan on Mon Oct 12 14:38:45 2026',
         'MAIN_MODULE'  => 'IO::Compress::Base',
         'FILES'        => q[cpan/IO-Compress],
+        # iOS portability change; upstream submission is pending.
+        'CUSTOMIZED'   => [
+            't/011-streamzip.t',
+        ],
         'EXCLUDED'     => [
             qr{^examples/},
             qr{^t/Test/},
@@ -931,6 +948,10 @@ our %Modules = (
     'Perl::OSType' => {
         'DISTRIBUTION' => 'DAGOLDEN/Perl-OSType-1.010.tar.gz',
         'FILES'        => q[cpan/Perl-OSType],
+        # iOS OS-type additions; upstream submission is pending.
+        'CUSTOMIZED'   => [
+            'lib/Perl/OSType.pm',
+        ],
         'EXCLUDED'     => [qw(tidyall.ini), qr/^xt/, qr{^t/00-}],
     },
 
@@ -998,6 +1019,10 @@ our %Modules = (
         'DISTRIBUTION' => 'MAREKR/Pod-Usage-2.05.tar.gz',
         'SYNCINFO'     => 'jkeenan on Sun Mar 30 10:25:52 2025',
         'FILES'        => q[cpan/Pod-Usage],
+        # iOS portability change; upstream submission is pending.
+        'CUSTOMIZED'   => [
+            't/pod/pod2usage2.t',
+        ],
         'EXCLUDED' => [
             qr{^t/00-},
             qr{^xt/}
@@ -1282,6 +1307,10 @@ our %Modules = (
         'DISTRIBUTION' => 'ESAYM/Time-Piece-1.41.tar.gz',
         'SYNCINFO'     => 'tib on Fri Nov 14 11:59:09 2025',
         'FILES'        => q[cpan/Time-Piece],
+        # iOS portability change; upstream submission is pending.
+        'CUSTOMIZED'   => [
+            't/02core.t',
+        ],
         'EXCLUDED'     => [ qw[reverse_deps.txt] ],
     },
 
@@ -1502,6 +1531,7 @@ our %Modules = (
                 lib/h2ph.t
                 lib/h2xs.t
                 lib/integer.{pm,t}
+                lib/ios.pm
                 lib/less.{pm,t}
                 lib/locale.{pm,t}
                 lib/locale_threads.t

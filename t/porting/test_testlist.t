@@ -4,6 +4,9 @@ BEGIN {
     require './t/test.pl';
 }
 
+skip_all("test discovery uses unavailable native process paths on iOS")
+    if $^O eq 'darwin-ios';
+
 use strict;
 use warnings;
 use File::Find;

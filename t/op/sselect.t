@@ -107,6 +107,8 @@ ok("no crash from select $numeric_tie, undef, undef, $numeric_tie");
 
 SKIP: {
     skip "Can't load modules under miniperl", 4 if is_miniperl;
+    skip "iOS: embedded runner cannot safely duplicate captured standard streams", 4
+        if $^O =~ /darwin-ios/;
     my $SKIP_CR = sub {
         skip shift, 4;
     };

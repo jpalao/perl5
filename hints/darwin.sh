@@ -268,6 +268,16 @@ add_macosx_version_min () {
   esac
 }
 
+# Mobile targets must not use the host's macOS version.
+case "$targetrun" in
+darwin-ios)
+   lddlflags="${ldflags} -bundle -undefined dynamic_lookup"
+   # Newer SDKs export these only for OS releases above our deployment
+   # targets, so the link-only probe finds them but headers hide them.
+   d_dup3='undef'
+   d_pipe2='undef'
+   ;;
+*)
 # Perl bundles do not expect two-level namespace, added in Darwin 1.4.
 # But starting from perl 5.8.1/Darwin 7 the default is the two-level.
 case "$osvers" in  # Note: osvers is the kernel version, not the 10.x
@@ -350,6 +360,8 @@ EOM
         esac
     fi
 
+   ;;
+esac
    ;;
 esac
 

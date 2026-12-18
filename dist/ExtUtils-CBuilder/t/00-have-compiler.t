@@ -57,12 +57,14 @@ ok( $b, "got CBuilder object" ) or diag $@;
 }
 
 # test found compiler
+SKIP: {
+skip "process execution is unavailable on iOS", 2
+    if $^O eq 'darwin-ios';
 {
 my $b3 = ExtUtils::CBuilder->new(quiet => 1);
 configure_fake_present_compilers($b3);
 is( $b3->have_compiler, 1, "have_compiler: fake present cc" );
 }
-SKIP: {
 skip 'C++ test is broken on windows', 1 if $^O eq 'MSWin32';
 my $b4 = ExtUtils::CBuilder->new(quiet => 1);
 configure_fake_present_compilers($b4);
