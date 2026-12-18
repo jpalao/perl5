@@ -161,6 +161,8 @@ jobs:
           BUILD_CAMELBONES: ${{ matrix.build_camelbones }}
           DEVICE_TRANSPORT: ${{ matrix.transport }}
           TEST_LOG_WAIT_TIMEOUT: ${{ matrix.status_wait }}
+          IDEVICEDEBUG: /Users/jose/.local/libimobiledevice-pass-signal/bin/idevicedebug
+          IDEVICEINSTALLER: /opt/homebrew/bin/ideviceinstaller
         run: |
           if [ -z "$IOS_DEVICE_UUID" ]; then
               echo >&2 "Set the ${{ matrix.udid_var }} repository variable"
