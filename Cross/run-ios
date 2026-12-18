@@ -138,7 +138,7 @@ if [ "$simulator_probe" = false ]; then
     }
     [ -f "$IOS_PROBE_PROVISIONING_PROFILE" ] || { echo "run-ios: provisioning profile not found: $IOS_PROBE_PROVISIONING_PROFILE" >&2; exit 2; }
 
-    if [ -z "$IOS_PROBE_SIGNING_IDENTITY" ]; then
+    if [ -z "${IOS_PROBE_SIGNING_IDENTITY:-}" ]; then
         profile_identity_plist=${TMPDIR:-/tmp}/perl-ios-profile-identity.$$
         if ! security cms -D -i "$IOS_PROBE_PROVISIONING_PROFILE" -o "$profile_identity_plist" 2>/dev/null; then
             rm -f "$profile_identity_plist"
@@ -155,7 +155,7 @@ if [ "$simulator_probe" = false ]; then
         rm -f "$profile_identity_plist"
     fi
 
-    [ -n "$IOS_PROBE_SIGNING_IDENTITY" ] || {
+    [ -n "${IOS_PROBE_SIGNING_IDENTITY:-}" ] || {
         echo "run-ios: no valid Apple Development identity is included in provisioning profile $IOS_PROBE_PROVISIONING_PROFILE" >&2
         exit 2
     }
