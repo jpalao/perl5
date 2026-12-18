@@ -20,7 +20,9 @@ env:
 
 jobs:
   # Hosted images only ship Xcode 26, which cannot target iOS/tvOS before 15.
+  # Runs only where the repository variable PERL_IOS_SIMULATORS is true.
   simulator:
+    if: vars.PERL_IOS_SIMULATORS == 'true'
     name: "${{ matrix.target }} on ${{ matrix.runner }}"
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
