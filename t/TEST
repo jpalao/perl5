@@ -509,6 +509,8 @@ sub _tests_from_manifest {
                 my $munged = $file;
                 next if $munged=~m!^(?:t/)?os2/!    and !$is_os2;
                 next if $munged=~m!^(?:t/)?win32/!    and !$is_win32;
+                next if $munged=~m!^ios/ios/CPAN/t/!;
+                next if $munged=~m!^ios/test/t/!;
                 next if $munged=~m!^(?:t/)?japh/!    and !($::torture or $ENV{PERL_TORTURE_TEST});
                 next if $munged=~m!^(?:t/)?benchmark/!    and !($::benchmark or $ENV{PERL_BENCHMARK});
                 next if $munged=~m!^(?:t/)?bigmem/!    and !$ENV{PERL_TEST_MEMORY};

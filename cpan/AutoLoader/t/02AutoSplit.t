@@ -105,7 +105,7 @@ if ($Is_VMS_mode) {
 }
 
 foreach (@tests) {
-  my $module = 'A' . $i . '_' . $$ . 'splittest';
+  my $module = 'A' . $i . '_' . ($^O =~ /darwin-ios/ ? do { require ios; ios::native_pid() } : $$) . 'splittest';
   my $file = File::Spec->catfile($incdir,"$module.pm");
   s/\*INC\*/$incdir/gm;
   s/\*DIR\*/$dir/gm;

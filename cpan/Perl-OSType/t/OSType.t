@@ -5,6 +5,12 @@ use Test::More 0.88;
 
 use constant NON_EXISTENT_OS => 'titanix'; #the system they said could not go down...
 
+my $test_pid = $$;
+if ($^O =~ /darwin-ios/) {
+    require ios;
+    $test_pid = ios::native_pid();
+}
+
 #--------------------------------------------------------------------------#
 # API tests
 #--------------------------------------------------------------------------#
@@ -19,7 +25,7 @@ for my $sub (@functions) {
     can_ok( 'main', $sub );
 }
 
-my $test_pkg = "testpackage$$";
+my $test_pkg = "testpackage$test_pid";
 
 ok( eval "package $test_pkg; use Perl::OSType ':all'; 1",
     "Testing 'use Perl::OSType qw/:all/'" );

@@ -1,0 +1,663 @@
+If you read this file _as_is_, just ignore the funny characters you see.
+It is written in the POD format (see pod/perlpod.pod) which is specially
+designed to be readable as is.
+
+=head1 NAME
+
+perlios - Perl under iOS, Apple TV and Apple Watch
+
+=head1 SYNOPSIS
+
+This document briefly describes an experimental procedure to cross
+compile Perl targeting iOS, tvOS and watchOS (and their simulators)
+using a macOS or Mac OS X host.
+
+=head1 BUILDING REQUISITES
+
+The build requires Xcode, its platform SDKs, and the accompanying Command
+Line Tools, which provide C<make>, Clang, and the other required tools.
+Install them from the Mac App Store or Apple's developer downloads, then
+select the intended Xcode installation with C<xcode-select> or the
+C<XCODE_PATH> and C<XCODE_DEVELOPER_PATH> settings documented below.
+
+Configure is run with C<-Dusecrosscompile>, C<-Dtargetarch>, and the
+iOS-specific C<targetrun=darwin-ios> runner. Configure builds host
+C<miniperl> and C<generate_uudmap> from the same source tree and uses
+those host binaries during the target build, so the build itself needs no
+host Perl. The target SDK selects device versus simulator; device CPU
+architecture comes from C<PERL_ARCH>, while simulator builds use the macOS
+host architecture. The test script still needs a host Perl 5 for packaging
+and test setup. Set
+C<MACOS_PERL_PATH> to that interpreter if it is not the Perl found on
+C<PATH>. Its version does not need to match the Perl being built. The
+packaging scripts use only core Perl modules.
+
+=head1 CONFIGURATION
+
+The public environment variables used by F<ios/build.sh>, F<ios/test.sh>,
+and the iOS Makefiles are documented here. C<IOS_TARGET> is required by all
+of these entry points; set it to C<iphoneos>, C<iphonesimulator>, or the
+appropriate tvOS/watchOS target.
+C<IOS_DEVICE_UUID> and C<HARNESS_APP_ID> are required by F<ios/test.sh>.
+All other variables are optional unless a specific target or workflow
+requires an override.
+
+Simulator versus device builds are determined by the target SDK, not by
+C<PERL_ARCH>. The scripts select the host Mac architecture for simulators,
+C<arm64> for iOS and tvOS devices, and the platform-specific architecture
+for watchOS devices.
+
+The required variables and important defaults are:
+
+=over 2
+
+=item * Required for F<ios/test.sh>: C<IOS_DEVICE_UUID> and
+C<HARNESS_APP_ID>. They have no defaults.
+
+=item * C<IOS_TARGET> is required by F<ios/build.sh>, F<ios/test.sh>, and
+the iOS Makefiles; it has no default.
+
+=item * C<PERL_ARCH> and C<ARCHS> default to the selected platform and host
+architecture as described above.
+
+=item * C<MIN_VERSION> and C<IOS_DEPLOYMENT_TARGET> default to C<12.0> and
+must match when both are set.
+
+=item * C<DEBUG> and C<BITCODE> default to C<0>.
+
+=item * C<INSTALL_DIR> defaults to C<local> for a direct build. The test
+driver derives a target-specific installation directory when it is not set.
+
+=item * C<IOS_BUILD_CONFIGURATION> and C<HARNESS_BUILD_CONFIGURATION>
+default to C<Release>.
+
+=item * C<MACOS_PERL_PATH> defaults to the executable Perl found on
+C<PATH>.
+
+=item * C<DEVICE_TRANSPORT> defaults to C<ios-deploy> for physical devices.
+Simulator tests use C<simctl>.
+
+=item * C<AUTO_LAUNCH> defaults to C<1> and C<TEST_LOG_WAIT_TIMEOUT>
+defaults to C<120> seconds.
+
+=back
+
+The following public environment variables control or customize the build
+and test workflows:
+
+=over 2
+
+=item PERL_ARCH
+
+The architecture of the Perl binaries. Only one can be built at a time.
+For device builds this selects the target CPU architecture. Simulator
+builds use the host Mac architecture by default; an explicit mismatch is
+rejected.
+
+=item ARCHS
+
+Runner architecture. It is selected automatically from the target and host
+architecture. An explicit value is optional and must match the selected
+simulator architecture.
+
+=item IOS_TARGET
+
+The target SDK. Must be one of C<iphoneos>, C<iphonesimulator>,
+C<appletvos>, C<appletvsimulator>, C<watchos>, or C<watchsimulator>. It is
+required and has no default.
+
+=back
+
+For direct Configure invocations with C<-Dtargetrun=darwin-ios>, implicit
+include and library searches use the selected SDK and target compiler.
+Additional target-built dependency directories can be supplied with the
+standard C<-Dlocincpth='dir1 dir2'> and C<-Dloclibpth='dir1 dir2'> options,
+or explicit C<-I> and C<-L> compiler/linker flags. These directories need not
+be beneath the Perl installation prefix and must contain dependencies built
+for the selected SDK and architecture. Deployment, install-name changes and
+signing of external libraries are separate packaging steps.
+
+From the Perl source directory, representative builds are:
+
+  IOS_TARGET=iphonesimulator ./ios/build.sh
+  IOS_TARGET=iphoneos ./ios/build.sh
+  IOS_TARGET=appletvos ./ios/build.sh
+
+The build selects the default architecture automatically: the host Mac
+architecture for simulators, C<arm64> for iOS and tvOS devices, and the
+platform-specific architecture for watchOS devices.
+
+Device builds default to C<PERL_ARCH=arm64>; watchOS device builds use
+C<armv7k>. Simulator builds use the host Mac architecture (C<x86_64> on
+Intel, C<arm64> on Apple silicon). An explicitly requested simulator
+architecture that differs from the host is rejected.
+
+  PERL_ARCH=arm64 # for iOS or tvOS
+
+=over 2
+
+=item BITCODE
+
+Build bitcode information into the binary when set to C<1>. The default
+is C<0>; simulator builds do not use bitcode.
+
+=item MIN_VERSION
+
+Minimum OS version used to compile Perl and the iOS framework. It defaults
+to C<IOS_DEPLOYMENT_TARGET> if set, otherwise C<12.0> for all target SDKs.
+If both variables are set, they must match. Set an appropriate value for the
+selected platform and SDK, for example C<MIN_VERSION=10.0> for a watchOS
+simulator build. The available SDK and Xcode may impose a newer minimum.
+
+=item DEBUG
+
+Set to 1 if you want to produce a debug build. Debugging symbols will be
+generated in the build directory in 'libperl.dylib.dSYM' for source code
+debugging. DEBUG=1
+
+`Debug` builds have no optimizations (-O0) and produce detached dSYM symbol
+files along with the corresponding .dylib files. Debug application packages
+include the dSYM for convenient local Xcode or LLDB debugging. Release
+packages do not include it, but the build-directory copy must be preserved
+and archived with the matching binary UUID so remote crashes can be
+symbolicated later.
+
+=item INSTALL_DIR
+
+Set to the name of the subdirectory within your working directory (the
+one you are on when you call the build.sh script) where your device or
+simulator perl will be installed INSTALL_DIR='local'
+
+$INSTALL_DIR allows the build to find other libraries for the target
+platform and arch if you want to build XS modules by using 'lib' and
+'include' directories within
+
+=item IOS_DEVICE_SDK_PATH, IOS_SIMULATOR_SDK_PATH
+
+=item APPLETV_DEVICE_SDK_PATH, APPLETV_SIMULATOR_SDK_PATH
+
+=item WATCHOS_DEVICE_SDK_PATH, WATCHOS_SIMULATOR_SDK_PATH
+
+Override the default SDK location for the corresponding device or
+simulator platform.
+
+=item XCODE_PATH, XCODE_DEVELOPER_PATH
+
+Override the Xcode application or developer directory used to locate the
+SDKs and developer tools.
+
+=item IOS_BUILD_CONFIGURATION
+
+Framework build configuration, normally C<Release> or C<Debug>. It defaults
+to C<Release>.
+
+=item DEBUG_LEAKING_SCALARS, DEBUG_LEAKING_SCALARS_FORK_DUMP
+
+Enable the corresponding Perl scalar-leak diagnostics when set to a nonzero
+value.
+
+=item PERL_BUILD_DIR
+
+Override the generated Perl build directory. The default is derived from the
+working directory, Perl version, and selected target.
+
+=item IOS_FRAMEWORK_DIR, IOS_MODULE_PATH, IOS_CPAN_DIR, IOS_CPAN_EXT_DIR
+
+Override the generated framework, module, CPAN, or iOS extension paths.
+These are normally derived and should only be set by an advanced build
+workflow.
+
+=item PERL5_SOURCE_ROOT
+
+Source checkout used by F<ios/test.sh>. It defaults to the parent directory
+of F<ios/test.sh>.
+
+=item PERL_IOS_WORKDIR
+
+Directory for generated test builds, installations, staging data, and locks.
+It defaults to the current working directory.
+
+=item PERL5_REVISION
+
+Git revision checked out into the generated test tree. It defaults to
+C<HEAD>.
+
+=item IOS_SETUP_FILE
+
+Optional path to a local shell configuration file. F<ios/test.sh> sources
+it before validating the test configuration. Keep this file outside the
+source tree.
+
+=item IOS_DEVICE_UUID
+
+Required by F<ios/test.sh>. UDID of the selected physical device or
+simulator.
+
+=item HARNESS_APP_ID
+
+Required by F<ios/test.sh>. Bundle identifier of the signed runner
+application.
+
+=item IOS_TEST_APP
+
+Runner product to build. Supported values are C<iphone-runner>, C<runner>,
+C<appletv-runner>, and C<watch-runner>. C<runner> is retained as an alias for
+C<iphone-runner>.
+
+=item HARNESS_BUILD_CONFIGURATION
+
+Runner build configuration, normally C<Release> or C<Debug>. It defaults to
+C<Release>.
+
+=item HARNESS_PRODUCT_NAME
+
+Override the application product name used to locate the built runner. It is
+normally derived from C<IOS_TEST_APP>.
+
+=item PERL_IOS_PREFIX
+
+Installation root used by the test harness. It defaults to the test work
+directory.
+
+=item DEVELOPMENT_TEAM, IOS_CI_DEVELOPMENT_TEAM
+
+Apple development team identifier for physical-device signing. Local setup
+files may set C<DEVELOPMENT_TEAM> directly. C<IOS_CI_DEVELOPMENT_TEAM> is
+the CI input name; on physical-device builds it is normalized to
+C<DEVELOPMENT_TEAM> and takes precedence when both are set.
+
+=item IOS_CI_SIGNING_IDENTITY
+
+Apple Development signing identity used for CI physical-device application
+packaging. Local builds should use the standard Xcode
+C<CODE_SIGN_IDENTITY> variable. This remains an accepted CI alias.
+
+=item PROVISIONING_PROFILE_PATH, IOS_CI_PROVISIONING_PROFILE
+
+Path to the development provisioning profile used for physical-device
+application packaging. Local builds should use
+C<PROVISIONING_PROFILE_PATH>; C<IOS_CI_PROVISIONING_PROFILE> remains the CI
+alias. The profile must match the application identifier and include the
+selected device.
+
+=item MACOS_PERL_PATH
+
+Host Perl 5 used for packaging and test setup. It defaults to the Perl found
+on C<PATH> and must name an executable.
+
+=item DEVICE_TRANSPORT
+
+Physical-device transport. C<ios-deploy> is the default; C<devicectl> and
+C<auto> are also supported. C<auto> tries C<devicectl> and then
+C<ios-deploy>. Simulator tests use C<simctl>.
+
+=item IDEVICEDEBUG
+
+Override the path to C<idevicedebug>, used for physical-device launch when
+the selected transport requires it.
+
+=item IOS_PROBE_TRANSPORT
+
+Physical Configure-probe launch backend. The default is C<idevicedebug>.
+C<devicectl-lldb> launches the signed probe suspended with C<devicectl>,
+loads the probe executable as the LLDB target, selects the CoreDevice, and
+attaches with C<device process attach --name probe --waitfor
+--include-existing>. It waits for the asynchronous attach to stop the
+process, continues it, and returns the process exit status reported by LLDB.
+This is intended for devices using the current CoreDevice workflow.
+
+=item AUTO_LAUNCH
+
+Set to C<0> to install a physical-device runner without launching it
+automatically. It defaults to C<1>.
+
+=item TEST_LOG_WAIT_TIMEOUT
+
+Seconds to wait for the runner's completion status after launch. It
+defaults to C<120>.
+
+=back
+
+=head2 Extensions
+
+To build extensions as part of the target build, place their expanded source
+directories in the workflow F<ext> directory. F<ios/build.sh> copies these
+sources into the generated Perl build directory before Configure and
+compilation. Archive inputs such as C<.tar.gz>, C<.tar.bz2>, C<.tar.xz>,
+C<.tgz>, and C<.zip> are rejected; expand and review them before placing
+their source directories in C<ext>. The workflow does not download or
+verify extension archives.
+The test workflow clones the selected source from the local
+C<PERL5_SOURCE_ROOT> and checks out C<PERL5_REVISION>. Git verifies object
+integrity during checkout, but commit or tag authenticity requires a
+separate trusted key check with C<git verify-commit> or C<git verify-tag>.
+
+Not all modules will work directly though, this is being investigated
+
+All extensions that have associated *.bundle objects will need to be
+installed at compile time because they need to be signed to run in the
+device
+
+It should also be possible to install pure perl modules from an app
+running the embedded perl
+
+=head2 Universal Binary support
+
+The build script only builds one platform at a time. If you want to
+produce a Universal binary, build both versions with different PERL_ARCH
+flags and use the 'lipo' command to produce fat binaries from both
+builds that support both arm64 and armv7. This can also be done with
+.dSYM debugging symbols files.
+
+Simulator builds use the host architecture. Apple TV device builds are
+arm64 only. The build script currently selects armv7k for Apple Watch
+device builds.
+
+x86_64 targets cannot be built with Apple bitcode support
+
+=head2 TESTING REQUIREMENTS
+
+
+In addition to Xcode, the test script requires C<git>, C<rsync> and a
+host Perl 5. Configure probes using C<IOS_PROBE_TRANSPORT=devicectl-lldb>
+also require C<jq>. For a physical device the default C<DEVICE_TRANSPORT> is
+C<ios-deploy>, and automatic launch uses C<idevicedebug> from
+libimobiledevice. They can be installed with a package manager such as
+Homebrew or MacPorts. A simulator uses C<xcrun simctl> instead.
+
+The Configure runner does not explicitly sign simulator probes; signatures
+produced by the compiler or linker are left intact. On Apple silicon,
+simulator executables must already have an ad-hoc or other valid signature.
+Physical-device probes still require a signing identity and provisioning
+profile.
+
+In libimobiledevice 1.4.0 builds where C<char> is signed, C<idevicedebug>
+may mishandle child exit codes from 128 to 255. Verify those statuses on the
+device or use a corrected debugger before relying on them.
+
+On supported devices, C<DEVICE_TRANSPORT=devicectl> requests Xcode's
+C<devicectl>; the script can fall back to C<ios-deploy>.
+C<DEVICE_TRANSPORT=auto> tries C<devicectl> first and then
+C<ios-deploy>. C<ifuse> is optional for manually mounting an app's
+Documents directory and is not used by the test script.
+
+=over
+
+=item libimobiledevice - L<https://libimobiledevice.org/>
+
+=item ifuse - L<https://github.com/libimobiledevice/ifuse/>
+
+=back
+
+=head2 BEFORE TESTING
+
+=over
+
+=item * Ensure you can build and deploy a simple application to your iOS
+device and ensure that you have valid provisioning profile and signing
+identity.
+
+=item * Disable screen locking. It will take a long build time since you
+start test.sh until tests actually start running in the device. If the
+device is locked when the installation needs to happen, tests will fail
+
+=item * Make sure your device is in a ventilated place. It will get hot
+
+=item * Make sure your device is connected with USB to the building
+host. This is only needed to install the application and perl build
+directory to your iOS device. Once this is done the tests can be
+restarted without USB connection, however it is comfortable to be able
+to see the output in the building host terminal.
+
+=item * Optionally restart the device to make sure as much resources are
+available to run the test suite as possible
+
+=back
+
+=head2 TESTING
+
+The default C<ios_harness> run includes the runtime tests from
+F<ios/ios/CPAN/t>, copied by the build into F<ext/ios/t>. These tests are
+discovered directly, even if absent from the top-level MANIFEST; tests also
+listed there run only once. A missing generated test directory is an error.
+Explicit test selections are not expanded.
+
+The host-side tests under F<ios/test> are not part of device discovery.
+Run them separately on the build host, for example with
+C<prove> F<ios/test/t>. New runtime regressions must be tracked before the
+device workflow.
+
+To start the perl test suite on the device:
+
+=over
+
+=item 1. Create a local configuration file containing the required
+variables described in L</CONFIGURATION>. Keep this file
+outside the source tree. For example:
+
+  HARNESS_APP_ID=net.pytm.perl
+  IOS_DEVICE_UUID=<device-or-simulator-udid>
+  IOS_TARGET=iphonesimulator
+  export HARNESS_APP_ID IOS_DEVICE_UUID IOS_TARGET
+
+=item 2. Run the Bash test script from the outer build directory,
+pointing it at the local configuration:
+
+  cd /path/to/ios-builds
+  IOS_SETUP_FILE=local-setup.sh bash ./perl5/ios/test.sh
+
+C<IOS_SETUP_FILE> is sourced by the script when set. The same command form
+works for iOS, tvOS, and watchOS by changing C<IOS_TARGET> and the
+runner-specific variables.
+
+The checkout at F<./perl5> is the authoritative Perl source tree. The script
+does not build in that checkout: it creates a detached build clone for each
+target under the outer directory (for example,
+F<perl-5.X.Y-iphonesimulator-15.0>). This keeps generated files and build
+artifacts separate from the source checkout.
+
+=back
+
+The no-argument command runs the complete workflow:
+
+  clone -> build -> package -> deploy -> copy -> launch
+
+The phases can also be run independently when iterating locally:
+
+  bash /path/to/perl5/ios/test.sh host-sanity
+  bash /path/to/perl5/ios/test.sh clone
+  bash /path/to/perl5/ios/test.sh build
+  bash /path/to/perl5/ios/test.sh package
+  bash /path/to/perl5/ios/test.sh deploy
+  bash /path/to/perl5/ios/test.sh copy
+  bash /path/to/perl5/ios/test.sh launch
+
+Set C<PERL_BUILD_DIR> and, when needed, C<INSTALL_DIR> to keep a particular
+generated checkout and installation in custom directories across these
+invocations. The C<clone> phase replaces the generated checkout; the later
+phases require it to exist and do not clone implicitly. The complete
+no-argument workflow therefore retains the clean clone behavior used by CI,
+while separate phases support incremental local testing.
+
+The C<host-sanity> phase runs the host-side deployment, discovery, simulator
+probe, and workflow tests before any cross-build. The default workflow runs
+this phase automatically. These tests are not part of generic F<t/harness>
+discovery because they validate the Apple build workflow rather than the
+target Perl runtime.
+
+Capture console output explicitly if a persistent build/test log is needed,
+for example:
+
+  set -o pipefail
+  IOS_SETUP_FILE=/path/to/local-setup.sh bash ios/test.sh
+
+The Foundation runner writes C<perl-tests.txt> in its app data directory
+after the run. The script does not create timestamped logs or periodically
+download and tail that file.
+
+=head3 tvOS simulator
+
+The Apple TV runner uses the shared Foundation runner and the same
+embedded Perl framework as the iOS and Watch runners. The direct Makefile
+builds the tvOS framework and app separately for the selected simulator or
+device.
+
+For an Apple TV simulator, set C<IOS_TARGET=appletvsimulator>,
+C<IOS_DEVICE_UUID>, and C<HARNESS_APP_ID> in
+the local setup file, then use the command above. For a connected Apple
+TV, use C<IOS_TARGET=appletvos> and C<IOS_DEVICE_UUID>. The device
+must be paired and configured for development. Simulator architecture
+follows the Mac host.
+
+For physical devices, C<AUTO_LAUNCH=0> requests a manual launch in an
+interactive terminal. Simulator runs launch automatically.
+
+=head2 TESTING PROCESS
+
+The ios/test directory contains direct Makefile targets for the Foundation,
+Apple TV, and Apple Watch runners. The targets compile and package the
+runner app, embed the Perl framework and installed runtime, and sign the
+resulting bundle for the selected simulator or device.
+
+With a debug build you can run the selected runner through the device or
+simulator transport used by F<ios/test.sh>. Native debugging can still use
+the platform tools, but the upstream test path no longer depends on an
+Xcode project.
+
+Embedded Perl command handling recognizes the app's own executable name
+and conventional `*-runner` or `*-runner-extension` names, so adding a
+platform runner does not require another native alias.
+
+(1) The selected transport uninstalls and reinstalls the app. This clears
+the existing app data.
+
+(2) The test tree is copied into the app's data container. The default
+physical-device transport uses C<ios-deploy>; C<devicectl> or C<auto>
+can also be selected. Simulator runs use C<simctl>. The tvOS runner uses
+its Caches directory; the other runners use Documents.
+
+(3) Then all dynamic .bundle binaries are removed from the test data
+directory.
+These cannot be loaded from outside the harness.app bundle where the
+equivalent installed and signed copies are. Software cannot normally run
+on iOS if it is not properly installed and signed. This has a number of
+implications, for example it is not possible to install XS extensions
+after the app is installed, only at app build time.
+
+(4) The physical-device default launches with C<idevicedebug>. With
+C<devicectl> selected, launch uses C<devicectl> and can fall back to
+C<idevicedebug>. Simulators launch with C<simctl>.
+
+(5) The selected runner starts the embedded test harness.
+
+Capture the launch console output to retain the test report. The output
+file and display behavior depend on the selected runner.
+
+Native executable content, including XS bundles, must be compiled, signed,
+and embedded in the application bundle. The test data directory is writable
+application data, not a native plugin location; arbitrary unsigned native
+code must not be loaded from it. This packaging constraint applies to the
+direct Perl iOS bridge and to downstream integrations that add another native
+embedding layer.
+
+=head2 Known problems
+
+=head3 Locale capability on the iOS simulator
+
+The iOS simulator can expose locale APIs and locale names without providing
+the usable locale data and behavior available to Perl on the target device.
+Simulator builds therefore define C<-DNO_LOCALE> so Perl's capability checks
+skip locale-dependent tests instead of discovering names that cannot be used
+at runtime.
+
+=head3 System V IPC
+
+The Apple SDKs expose System V IPC functions, but sandboxed apps cannot use
+them. Configure therefore disables message queues, semaphores, and shared
+memory for C<targetrun=darwin-ios>, including simulator builds. A fresh
+default build consequently omits C<IPC::SysV>.
+
+iOS, tvOS and watchOS do not provide a general shell or subprocess
+execution. With the embedded iOS framework initialized, C<system> can
+dispatch Perl invocations to a separate embedded interpreter, but cannot
+run arbitrary programs. In taint mode (C<-T> or C<-t>), C<system> checks
+its arguments and environment before dispatch. The C<ios> module also
+provides limited backtick emulation, not a general shell. In taint mode,
+backticks check the command and environment and mark captured output tainted;
+C<-t> warnings follow the caller's taint-warning settings.
+C<exec> performs the same taint checks, then fails with C<ENOSYS>.
+
+The perl binary that is built is of no use for Cocoa based programming
+however libperl.dylib and the built modules can be embedded on an iOS or
+Apple TV application and can be consumed from C/C++/Objective-C code.
+Swift interfaces are planned.
+
+=head3 Signals and pseudofork
+
+iOS pseudofork interpreters run as pthread-backed interpreters in the same
+native process. They have negative pseudo-PIDs and are not isolated POSIX
+processes. The current signal behavior therefore differs from a real
+C<fork()> in the following ways:
+
+=over 4
+
+=item *
+
+Builtin C<kill> and C<POSIX::kill> can target a live registered interpreter
+by its negative logical PID. The iOS identity layer resolves that ID and sends
+the signal to the logical interpreter's registered owner pthread. Root,
+nested, and pseudofork interpreters are routable this way. Ordinary ithreads
+inherit their owning logical process identity but are not registered or
+independently targetable logical processes.
+
+=item *
+
+C<SIGUSR1> remains a normal Perl signal for the receiving child, including
+its installed Perl handler. In addition, a C<SIGUSR1> received by a
+pseudofork child records an event for its immediate parent. The parent
+handler, when applicable, runs later at a safe Perl async point. This
+parent notification is an iOS pseudofork extension and is not POSIX
+process behavior.
+
+=item *
+
+C<POSIX::raise('SIGUSR1')> from a pseudofork child is directed to that
+child's Perl thread. A process-directed signal can instead arrive on a
+non-Perl thread; without an interpreter context the current iOS signal
+boundary does not dispatch a Perl handler. Reliable signal routing for
+ordinary embedded interpreters is deferred until the interpreter registry
+is implemented.
+
+=item *
+
+C<SIGUSR2> is reserved by the iOS embedding contract as a cooperative
+termination request for a pseudofork child. It bypasses a user C<SIGUSR2>
+handler and exits the child at a Perl safe point through the normal
+pseudofork status and C<wait>/C<waitpid> path. This is the iOS replacement
+for tests that require C<SIGKILL>; sending native C<SIGKILL> to a pthread
+would terminate the entire application.
+
+=item *
+
+Signal dispositions and process state are still shared by all interpreters
+because they share one native process. A signal cannot provide the process
+isolation that a real C<fork()> would provide.
+
+=back
+
+The pseudofork implementation is available only for configured iOS targets
+that provide the required pthread and interpreter support. It does not make
+arbitrary subprocess execution or C<execv> available in the iOS sandbox.
+
+=head1 AUTHOR
+
+This README.ios was written by Jose Palao E<lt>p5p@palao.comE<gt>
+Partly based on README.macosx by Sherm Pendley
+E<lt>sherm@dot-app.orgE<gt>, and subsequently updated by Dominic Dunlop
+E<lt>domo@computer.orgE<gt> and Breno G. de Oliveira
+E<lt>garu@cpan.orgE<gt>
+
+
+=head1 DATE
+
+Last modified 2026-11-16

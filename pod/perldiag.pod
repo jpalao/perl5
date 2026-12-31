@@ -914,6 +914,10 @@ of C<SV*> scalars containing the arguments.
 integer format can only be used with positive integers, and you attempted
 to compress something else.  See L<perlfunc/pack>.
 
+=item Current Perl interpreter has no iOS logical identity
+
+(F) The iOS XS bridge was called without a managed iOS interpreter identity.
+
 =item Can't "%s" out of a "defer" block
 
 (F) An attempt was made to jump out of the scope of a C<defer> block by using

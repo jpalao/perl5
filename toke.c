@@ -8115,10 +8115,12 @@ yyl_fake_eof(pTHX_ U32 fake_eof, bool bof, char *s)
                 else
                     newargv = PL_origargv;
                 newargv[0] = ipath;
+#if !PERL_IOS
                 PERL_FPU_PRE_EXEC
                 PerlProc_execv(ipath, EXEC_ARGV_CAST(newargv));
                 PERL_FPU_POST_EXEC
-                croak("Can't exec %s", ipath);
+#endif
+                Perl_croak(aTHX_ "Can't exec %s", ipath);
             }
             if (d) {
                 while (*d && !isSPACE(*d))

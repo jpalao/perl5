@@ -37,6 +37,7 @@ For ease of access, the Perl manual has been split up into several sections.
 flag =g  perluniprops perlmodlib perlapi perlintern
 flag =go perltoc
 flag =ro perlcn perljp perlko perltw
+flag =r  perlios
 flag =   perlvms
 
 path perlfaq.*               cpan/perlfaq/lib/
@@ -313,6 +314,7 @@ aux h2ph h2xs perlbug pl2pm pod2html pod2man splain xsubpp
     perllinux           Perl notes for Linux
     perlmacosx          Perl notes for Mac OS X
     perlopenbsd         Perl notes for OpenBSD
+    perlios             Perl notes for iOS, Apple TV and Apple Watch
     perlos2             Perl notes for OS/2
     perlos390           Perl notes for OS/390
     perlos400           Perl notes for OS/400

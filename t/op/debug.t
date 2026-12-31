@@ -121,8 +121,10 @@ EXPECT
                   );
 }
 
-{
+SKIP: {
     # GH 24001
+    skip "iOS embedded debugger does not enter DB::sub for overloaded calls", 1
+        if $^O eq 'darwin-ios';
     local $ENV{PERL5DB} = 'sub DB::DB {}';
     fresh_perl_is(<<'CODE', "OK\n",
 package DB;

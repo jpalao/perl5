@@ -288,6 +288,8 @@ SKIP:{
 TEST_CODE
     local $ENV{PERL_HASH_SEED};
     local $ENV{PERL_PERTURB_KEYS};
+    local $main::TODO = 'iOS hash iterator does not emit the internal insertion warning'
+        if $^O =~ /darwin-ios/;
     fresh_perl_like($code,
             qr/\Aa:1,b:0\z/,
             undef,

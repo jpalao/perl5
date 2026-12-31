@@ -24,6 +24,14 @@
 #include "EXTERN.h"
 #define PERL_IN_UTIL_C
 #include "perl.h"
+#ifdef PERL_IOS
+# include "ios/core/ios_pseudofork.h"
+# include "ios/core/ios_perlio.h"
+# include <unistd.h>
+# if defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+static PerlIO *ios_popen_embedded(pTHX_ const char *mode);
+# endif
+#endif
 #include "reentr.h"
 
 #if defined(USE_PERLIO)
@@ -39,7 +47,7 @@
 #include <stdlib.h>
 
 /* For get_entropy() on non-Linux systems (MacOS, Android) we need sys/random.h */
-#ifdef I_SYS_RANDOM
+#if defined(I_SYS_RANDOM) && !defined(PERL_IOS)
 #include <sys/random.h>
 #endif
 
@@ -2548,6 +2556,12 @@ Perl_my_popen_list(pTHX_ const char *mode, int n, SV **args)
         taint_env();
         taint_proper("Insecure %s%s", "EXEC");
     }
+#if PERL_IOS
+    if (n == 0)
+        return ios_popen_embedded(aTHX_ mode);
+    SETERRNO(ENOSYS, LIB_INVARG);
+    return NULL;
+#endif
     if (PerlProc_pipe_cloexec(p) < 0)
         return NULL;
     /* Try for another pipe pair for error return */
@@ -2701,6 +2715,12 @@ Perl_my_popen(pTHX_ const char *cmd, const char *mode)
         taint_env();
         taint_proper("Insecure %s%s", "EXEC");
     }
+#if PERL_IOS
+    if (!doexec)
+        return ios_popen_embedded(aTHX_ mode);
+    SETERRNO(ENOSYS, LIB_INVARG);
+    return NULL;
+#endif
     if (PerlProc_pipe_cloexec(p) < 0)
         return NULL;
     if (doexec && PerlProc_pipe_cloexec(pp) >= 0)
@@ -2989,7 +3009,12 @@ Perl_rsignal(pTHX_ int signo, Sighandler_t handler)
 
 #ifdef USE_ITHREADS
     /* only "parent" interpreter can diddle signals */
-    if (PL_curinterp != aTHX)
+    if (PL_curinterp != aTHX
+#ifdef PERL_IOS
+        /* iOS shares Perl's signal trampoline across interpreters. */
+        && handler != PL_csighandlerp
+#endif
+    )
         return (Sighandler_t) SIG_ERR;
 #endif
 
@@ -3083,7 +3108,12 @@ Perl_rsignal(pTHX_ int signo, Sighandler_t handler)
 
 #if defined(USE_ITHREADS) && !defined(WIN32)
     /* only "parent" interpreter can diddle signals */
-    if (PL_curinterp != aTHX)
+    if (PL_curinterp != aTHX
+#ifdef PERL_IOS
+        /* iOS shares Perl's signal trampoline across interpreters. */
+        && handler != PL_csighandlerp
+#endif
+    )
         return (Sighandler_t) SIG_ERR;
 #endif
 
@@ -3113,8 +3143,13 @@ Perl_rsignal_state(pTHX_ int signo)
     PL_sig_trapped = 0;
     oldsig = PerlProc_signal(signo, sig_trap);
     PerlProc_signal(signo, oldsig);
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+    if (PL_sig_trapped)
+        Perl_ios_interpreter_kill(aTHX_ PerlProc_getpid(), signo);
+#else
     if (PL_sig_trapped)
         PerlProc_kill(PerlProc_getpid(), signo);
+#endif
     return oldsig;
 }
 
@@ -3158,6 +3193,223 @@ version knows things that interact with the rest of the perl interpreter.
 */
 
 #if (!defined(DOSISH) || defined(HAS_FORK)) && !defined(VMS) && !defined(__LIBCATAMOUNT__) && !defined(__amigaos4__)
+
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+typedef struct {
+    const char *mode;
+    int parent_fd;
+    int child_fd;
+    int startup_fd;
+    int error_read;
+    int error_write;
+} ios_popen_child_startup_arg;
+
+static int
+ios_popen_dup_fd(pTHX_ int fd)
+{
+    int duplicate = PerlLIO_dup_cloexec(fd);
+
+#if defined(HAS_FCNTL) && defined(F_DUPFD)
+    if (duplicate >= 0 && duplicate < 3) {
+        int elevated = fcntl(duplicate, F_DUPFD, 3);
+        int saved_errno = errno;
+        PerlLIO_close(duplicate);
+        if (elevated < 0)
+            errno = saved_errno;
+        duplicate = elevated;
+    }
+#endif
+    return duplicate;
+}
+
+static int
+ios_popen_child_startup(pTHX_ void *arg)
+{
+    ios_popen_child_startup_arg *startup =
+        (ios_popen_child_startup_arg *)arg;
+    int result;
+    int child_errno;
+    unsigned char *error_bytes;
+    size_t error_count = 0;
+
+    /*
+     * Pseudofork children share the native descriptor table with the
+     * parent.  Leave parent_fd and error_read open for the parent.  The
+     * parent closes child_fd after pseudofork creation; startup_fd is the
+     * descriptor transferred to the child IO context.
+     */
+    result = Perl_ios_perlio_set_current_fd(
+        aTHX_ startup->mode[0] == 'w'
+            ? PERL_IOS_IO_STDIN
+            : PERL_IOS_IO_STDOUT,
+        startup->startup_fd);
+    /*
+     * Perl_ios_perlio_set_current_fd() consumes the descriptor on both
+     * success (the IO context owns it) and failure.  Do not let the
+     * startup-argument cleanup close it a second time.
+     */
+    startup->startup_fd = -1;
+    if (result < 0) {
+        child_errno = errno;
+        error_bytes = (unsigned char *)&child_errno;
+        while (error_count < sizeof(child_errno)) {
+            ssize_t written = write(startup->error_write,
+                error_bytes + error_count,
+                sizeof(child_errno) - error_count);
+            if (written < 0 && errno == EINTR)
+                continue;
+            if (written <= 0)
+                break;
+            error_count += (size_t)written;
+        }
+    }
+    close(startup->error_write);
+    PL_forkprocess = 0;
+    return result;
+}
+
+static void
+ios_popen_child_startup_cleanup(void *arg)
+{
+    free(arg);
+}
+
+static PerlIO *
+ios_popen_embedded(pTHX_ const char *mode)
+{
+    int data_pipe[2] = { -1, -1 };
+    int error_pipe[2] = { -1, -1 };
+    int parent_fd;
+    int child_fd;
+    int startup_fd;
+    int error_read;
+    int error_write;
+    int child_errno = 0;
+    unsigned char *error_bytes = (unsigned char *)&child_errno;
+    size_t error_count = 0;
+    PerlIO *parent_stream;
+    PerlIO_list_t *parent_layers;
+    ios_popen_child_startup_arg *child_startup;
+    Pid_t pid;
+    SV *sv;
+
+    if (mode == NULL || (mode[0] != 'r' && mode[0] != 'w')
+        || mode[1] != '\0') {
+        SETERRNO(EINVAL, LIB_INVARG);
+        return NULL;
+    }
+    if (PerlProc_pipe_cloexec(data_pipe) < 0
+        || PerlProc_pipe_cloexec(error_pipe) < 0) {
+        if (data_pipe[0] >= 0)
+            close(data_pipe[0]);
+        if (data_pipe[1] >= 0)
+            close(data_pipe[1]);
+        return NULL;
+    }
+
+    parent_fd = ios_popen_dup_fd(aTHX_
+        mode[0] == 'w' ? data_pipe[1] : data_pipe[0]);
+    child_fd = ios_popen_dup_fd(aTHX_
+        mode[0] == 'w' ? data_pipe[0] : data_pipe[1]);
+    startup_fd = ios_popen_dup_fd(aTHX_ child_fd);
+    error_read = ios_popen_dup_fd(aTHX_ error_pipe[0]);
+    error_write = ios_popen_dup_fd(aTHX_ error_pipe[1]);
+    close(data_pipe[0]);
+    close(data_pipe[1]);
+    close(error_pipe[0]);
+    close(error_pipe[1]);
+    if (parent_fd < 0 || child_fd < 0 || startup_fd < 0
+        || error_read < 0 || error_write < 0) {
+        if (parent_fd >= 0)
+            close(parent_fd);
+        if (child_fd >= 0)
+            close(child_fd);
+        if (startup_fd >= 0)
+            close(startup_fd);
+        if (error_read >= 0)
+            close(error_read);
+        if (error_write >= 0)
+            close(error_write);
+        return NULL;
+    }
+
+    child_startup = (ios_popen_child_startup_arg *)malloc(
+        sizeof(*child_startup));
+    if (child_startup == NULL) {
+        close(parent_fd);
+        close(child_fd);
+        close(startup_fd);
+        close(error_read);
+        close(error_write);
+        errno = ENOMEM;
+        return NULL;
+    }
+    child_startup->mode = mode;
+    child_startup->parent_fd = parent_fd;
+    child_startup->child_fd = child_fd;
+    child_startup->startup_fd = startup_fd;
+    child_startup->error_read = error_read;
+    child_startup->error_write = error_write;
+    Perl_ios_pseudofork_set_child_startup(
+        ios_popen_child_startup,
+        child_startup,
+        ios_popen_child_startup_cleanup);
+    pid = PerlProc_fork();
+    if (pid == -1) {
+        ios_popen_child_startup_cleanup(child_startup);
+        close(parent_fd);
+        close(child_fd);
+        close(startup_fd);
+        close(error_read);
+        close(error_write);
+        return NULL;
+    }
+
+    close(child_fd);
+    while (error_count < sizeof(child_errno)) {
+        ssize_t read_count = read(error_read,
+            error_bytes + error_count,
+            sizeof(child_errno) - error_count);
+        if (read_count < 0 && errno == EINTR)
+            continue;
+        if (read_count <= 0)
+            break;
+        error_count += (size_t)read_count;
+    }
+    close(error_read);
+    if (error_count != 0) {
+        close(parent_fd);
+        errno = child_errno;
+        return NULL;
+    }
+
+    parent_layers = PerlIO_list_alloc(aTHX);
+    if (parent_layers == NULL) {
+        close(parent_fd);
+        errno = ENOMEM;
+        return NULL;
+    }
+    PerlIO_list_push(aTHX_ parent_layers,
+        PERLIO_FUNCS_CAST(&PerlIO_unix), NULL);
+    errno = 0;
+    parent_stream = PerlIOUnix_open(aTHX_ PERLIO_FUNCS_CAST(&PerlIO_unix),
+        parent_layers, 0, mode, parent_fd, 0, 0, NULL, 0, NULL);
+    PerlIO_list_free(aTHX_ parent_layers);
+    if (parent_stream == NULL) {
+        if (errno == 0)
+            errno = EIO;
+        close(parent_fd);
+        return NULL;
+    }
+
+    sv = *av_fetch(PL_fdpid, parent_fd, TRUE);
+    SvUPGRADE(sv, SVt_IV);
+    SvIV_set(sv, pid);
+    PL_forkprocess = pid;
+    return parent_stream;
+}
+#endif
+
 I32
 Perl_my_pclose(pTHX_ PerlIO *ptr)
 {
@@ -3224,7 +3476,9 @@ I32
 Perl_wait4pid(pTHX_ Pid_t pid, int *statusp, int flags)
 {
     PERL_ARGS_ASSERT_WAIT4PID;
-
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+    return Perl_ios_pseudofork_wait(aTHX_ pid, statusp, flags);
+#endif
     I32 result = 0;
 #ifdef PERL_USES_PL_PIDSTATUS
     if (!pid) {
@@ -4702,7 +4956,7 @@ Perl_seed(pTHX)
 #  endif
 #endif
 
-#ifdef HAS_GETENTROPY
+#if defined(HAS_GETENTROPY) && !defined(PERL_IOS)
     U8 ok = (getentropy(&seed, sizeof(seed)) == 0);
     /* PerlIO_printf(Perl_debug_log, "Entropy: OK:%i Seed:%lu\n", ok, seed); */
     if (ok) {
@@ -4757,7 +5011,11 @@ Perl_seed(pTHX)
     U64 epoch = when;
 #endif
 
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+    UV pid       = PerlProc_native_pid();
+#else
     UV pid       = PerlProc_getpid();
+#endif
     UV time_ptr  = PTR2UV(&when);
     UV stack_ptr = PTR2UV(PL_stack_sp);
 

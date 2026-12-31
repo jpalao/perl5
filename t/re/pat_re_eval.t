@@ -48,7 +48,8 @@ sub norun {
 # to 192 can then only be a signal reported by the shell.
 #
 # On Windows a crash is only an exit status and cannot be told apart from
-# an ordinary error, so these tests could pass there by accident. Skip them.
+# an ordinary error, so these tests could pass there by accident. Embedded
+# iOS runperl has no native-process isolation for crashes. Skip this test.
 
 sub runs_without_crash {
     my ($prog, $name) = @_;
@@ -57,6 +58,8 @@ sub runs_without_crash {
     SKIP: {
         skip "a crash cannot be detected reliably on Windows", 1
             if $^O eq 'MSWin32';
+        skip "crash tests require native-process isolation", 1
+            if $^O =~ /darwin-ios/;
 
         my $out = fresh_perl("END { \$? = 255 if \$? > 128 }\n$prog", {});
         my $status = $?;

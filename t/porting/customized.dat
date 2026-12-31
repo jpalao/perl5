@@ -1,14 +1,20 @@
 # Regenerate this file using:
 #    cd t; ./perl -I../lib porting/customized.t --regen; cd -
-AutoLoader cpan/AutoLoader/t/02AutoSplit.t bb90cda13b88599ad45de4b45799d5218afcb6d8
+AutoLoader cpan/AutoLoader/t/02AutoSplit.t 858bd9f3fdf7b8074f8075198755f54582e6cfae
+CPAN cpan/CPAN/lib/CPAN/HandleConfig.pm a5929b4f87ab29a51ea24c3004efa81271ae0cbb
 ExtUtils::Constant cpan/ExtUtils-Constant/lib/ExtUtils/Constant/Base.pm 7560e1018f806db5689dee78728ccb8374aea741
-ExtUtils::Constant cpan/ExtUtils-Constant/t/Constant.t 165e9c7132b003fd192d32a737b0f51f9ba4999e
+ExtUtils::Constant cpan/ExtUtils-Constant/t/Constant.t d26b115904cb0e57f8a2adbfc41f36747ee3948d
+File::Temp cpan/File-Temp/t/lock.t 143a06c57915e95065a112090f6f47e2eb33c289
 Filter::Util::Call pod/perlfilter.pod ca0959bc8813a1a07050d671d7bf39c8e71242ca
+IO-Compress cpan/IO-Compress/t/011-streamzip.t 2dd0da62958069c73cf82374bf96062399f1e227
 Locale::Maketext::Simple cpan/Locale-Maketext-Simple/lib/Locale/Maketext/Simple.pm 57ed38905791a17c150210cd6f42ead22a7707b6
 MIME::Base64 cpan/MIME-Base64/Base64.xs ad617fe2d01932c35b92defa26d40aba601a95a8
 MIME::Base64 cpan/MIME-Base64/lib/MIME/Base64.pm 18e38d197c7c83f96b24f48bef514e93908e6a82
 MIME::Base64 cpan/MIME-Base64/lib/MIME/QuotedPrint.pm 36cbb455ab57b9bbca7e86f50987c8b1df1a8122
+Perl::OSType cpan/Perl-OSType/lib/Perl/OSType.pm d8e8cebdbe8acfd83f100f2f87a637c306f91ba1
 Pod::Perldoc cpan/Pod-Perldoc/lib/Pod/Perldoc.pm 582be34c077c9ff44d99914724a0cc2140bcd48c
+Pod::Usage cpan/Pod-Usage/t/pod/pod2usage2.t 34004b0d46f49dbed2be9680508879a732b978f6
+Time::Piece cpan/Time-Piece/t/02core.t e47f8b5e94a2e484e4cc24826dc98a58863d002b
 Win32API::File cpan/Win32API-File/File.pm 8fd212857f821cb26648878b96e57f13bf21b99e
 Win32API::File cpan/Win32API-File/File.xs beb870fed4490d2faa547b4a8576b8d64d1d27c5
 autodie cpan/autodie/t/utime.t f94c3000b5b23db59df64895594050d7151f8333

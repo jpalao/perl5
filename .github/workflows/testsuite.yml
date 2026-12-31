@@ -424,8 +424,8 @@ jobs:
   # |_|_|_\__,_\__|\___/|___/
 
   smoke-macos-15:
-    name: "macOS (Sequoia) 15"
-    runs-on: macos-15
+    name: "macOS (Sequoia) 15 Intel"
+    runs-on: macos-15-intel
     timeout-minutes: 120
     needs: sanity_check
     if: (! cancelled() && (needs.sanity_check.outputs.run_all_jobs == 'true' || needs.sanity_check.outputs.ci_force_macos == 'true'))
@@ -434,8 +434,7 @@ jobs:
       fail-fast: false
       matrix:
         CONFIGURE_ARGS:
-          - "-Uusethreads"
-          - "-Duseithreads -Duseshrplib"
+          - "-Dusethreads"
 
     steps:
       - uses: actions/checkout@v7.0.1

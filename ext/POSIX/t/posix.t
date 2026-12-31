@@ -28,6 +28,7 @@ $Is_W32     = $^O eq 'MSWin32';
 $Is_VMS     = $^O eq 'VMS';
 $Is_OS2     = $^O eq 'os2';
 $Is_OS390   = $^O eq 'os390';
+$Is_iOS     = $^O =~ /darwin-ios/;
 
 my $vms_unix_rpt = 0;
 my $vms_efs = 0;
@@ -473,5 +474,5 @@ if ($^O eq 'vos') {
 			    (defined $ENV{PERLIO} &&
 			     $ENV{PERLIO} eq 'unix' &&
 			     $Config::Config{useperlio}));
- _exit(0);
+ $Is_iOS ? exit(0) : _exit(0);
 }
