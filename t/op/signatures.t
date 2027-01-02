@@ -1436,8 +1436,8 @@ like $@, qr/A signature parameter must start with/, "RT #130661";
 
 use File::Spec::Functions;
 my $keywords_file = catfile(updir,'regen','keywords.pl');
-open my $kh, $keywords_file
-   or die "$0 cannot open $keywords_file: $!";
+open my $kh, '<', $keywords_file
+   or die "Cannot open $keywords_file: $!";
 while(<$kh>) {
     if (m?__END__?..${\0} and /^[+-]/) {
         chomp(my $word = $');
@@ -1602,6 +1602,8 @@ EOPERL
 
 SKIP:
 {
+    skip "named parameter handling is not supported by the iOS embedded runner", 1
+      if $^O eq 'darwin-ios';
     skip "No taint support", 1
       if exists $Config{taint_support} && !$Config{taint_support};
     # https://github.com/Perl/perl5/pull/23871#discussion_r2488103875

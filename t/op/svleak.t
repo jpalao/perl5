@@ -15,8 +15,6 @@ BEGIN {
 
 use Config;
 
-plan tests => 158;
-
 # run some code N times. If the number of SVs at the end of loop N is
 # greater than (N-1)*delta at the end of loop 1, we've got a leak
 #
@@ -92,6 +90,39 @@ def_neg;
 leak(2, 0, \&def_neg, 'defined *{"-"} vivifying GV');
 
 # Fatal warnings
+# Keep these subjects unshareable during matching to exercise borrowed captures.
+{
+    use warnings FATAL => 'regexp';
+    for my $read (sub { my $value = $+{word} },
+                  sub { my $value = $-{word} }) {
+        leak(5, 0, sub {
+            my $subject = XS::APItest::new_uncowable_string('foofoo', 0);
+            Internals::SvREADONLY($$subject, 1);
+            $$subject =~ /(?<word>foo)(?<word>foo)/g or die 'match failed';
+            Internals::SvREADONLY($$subject, 0);
+            substr($$subject, 0, 3) = 'bar';
+            eval { $read->() };
+            die 'expected invalid-capture exception'
+                unless $@ =~ /Cannot read a capture after its subject changed/;
+        }, 'fatal invalid-capture warning does not leak named results');
+    }
+}
+
+{
+    use warnings 'regexp';
+    local $SIG{__WARN__} = sub { die "capture warning handler\n" };
+    leak(5, 0, sub {
+        my $subject = XS::APItest::new_uncowable_string('foofoo', 0);
+        Internals::SvREADONLY($$subject, 1);
+        $$subject =~ /(?<word>foo)(?<word>foo)/g or die 'match failed';
+        Internals::SvREADONLY($$subject, 0);
+        substr($$subject, 0, 3) = 'bar';
+        eval { my $values = $-{word} };
+        die 'expected warning handler exception'
+            unless $@ eq "capture warning handler\n";
+    }, 'dying capture warning handler does not leak named results');
+}
+
 my $f = "use warnings FATAL =>";
 my $all = "$f 'all';";
 eleak(2, 0, "$f 'deprecated'; qq|\\c\{|", 'qq|\c{| with fatal warnings');
@@ -584,6 +615,98 @@ EOF
 }
 
 
+# \p{Name=...} looks the name up through charnames when the pattern is
+# compiled
+
+{
+    my $i = 0;
+    for my $name ('LATIN SMALL LETTER E WITH ACUTE',
+                  'LATIN CAPITAL LETTER A WITH MACRON',
+                  'LATIN CAPITAL LETTER A WITH MACRON AND GRAVE')
+    {
+        ::leak(5, 0, sub { my $x = $i++; my $r = qr/x$x\p{Name=$name}/ },
+               "\\p{Name=$name}");
+    }
+}
+
+# A named sequence in a bracketed class is matched as an alternation
+
+{
+    my $i = 0;
+    ::leak(5, 0, sub {
+        my $x = $i++;
+        my $r = qr/x${x}[\N{LATIN CAPITAL LETTER A WITH MACRON AND GRAVE}]/;
+    }, '\N{} of a sequence in a class');
+}
+
+# Inverting such a class uses only the first character of the sequence.  A
+# character that folds to several, as \x{DF} does under /i, is matched as
+# an alternation too.
+
+{
+    my $i = 0;
+    ::leak(5, 0, sub {
+        my $x = $i++;
+        my $r = qr/x${x}[^\N{LATIN CAPITAL LETTER A WITH MACRON AND GRAVE}]/;
+    }, 'inverting a class with a \N{} sequence');
+    ::leak(5, 0, sub { my $x = $i++; my $r = qr/x${x}[\x{DF}]/i },
+           'a multi-character fold in a class');
+}
+
+# A \p{name=/.../} wildcard matches against every name charnames knows
+
+{
+    no warnings 'experimental::uniprop_wildcards';
+    my $i = 0;
+    my $wild = '\p{name=/^LATIN SMALL LETTER [AE] WITH MACRON\z/}';
+    ::leak(5, 0, sub { my $x = $i++; my $r = qr/x$x$wild/ },
+           '\p{name=/.../}');
+}
+
+# A wildcard on another property matches against that property's values
+
+{
+    no warnings 'experimental::uniprop_wildcards';
+    my $i = 0;
+    ::leak(5, 0, sub { my $x = $i++; my $r = qr/x$x\p{gc=\/^L\/}/ },
+           '\p{gc=/.../}');
+}
+
+# Compiling a pattern can die after such a lookup, or after a sequence or
+# a multi-character fold is added to a class
+
+{
+    my $i = 0;
+    ::leak(5, 0, sub {
+        my $x = $i++;
+        eval { qr/x$x(?[ \N{LATIN CAPITAL LETTER A WITH MACRON AND GRAVE} ])/ };
+    }, 'a \N{} sequence in (?[ ])');
+
+    my $seq = 'LATIN CAPITAL LETTER A WITH MACRON AND GRAVE';
+    ::leak(5, 0, sub {
+        my $x = $i++;
+        eval { qr/x$x\p{Name=NO SUCH CHARACTER NAME}/ };
+    }, 'an unknown \p{Name=...}');
+    ::leak(5, 0, sub {
+        my $x = $i++;
+        eval { qr/x${x}[^\p{Name=$seq}]/ };
+    }, 'inverting a class with a \p{Name=...} sequence');
+    ::leak(5, 0, sub {
+        my $x = $i++;
+        eval { qr/x$x(?[ \p{Name=$seq} ])/ };
+    }, '... or a \p{Name=...} sequence in (?[ ])');
+    ::leak(5, 0, sub {
+        my $x = $i++;
+        eval {
+            qr/x${x}[\N{LATIN CAPITAL LETTER A WITH MACRON AND GRAVE}\p{NoSuchProperty}]/;
+        };
+    }, 'a class that dies after a sequence');
+    ::leak(5, 0, sub {
+        my $x = $i++;
+        eval { qr/x${x}[\x{DF}\p{NoSuchProperty}]/i };
+    }, '... or after a multi-character fold');
+}
+
 # dying while compiling a regex with codeblocks imported from an embedded
 # qr// could leak
 
@@ -737,3 +860,5 @@ package GH16197 {
          "no leak in \$^R copy during stack unwind",
     );
 }
+
+done_testing();

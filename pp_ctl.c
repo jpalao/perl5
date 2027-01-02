@@ -343,7 +343,7 @@ PP(pp_substcont)
             SvSETMAGIC(TARG);
             TAINT_NOT;
 
-            CX_LEAVE_SCOPE(cx);
+            CX_LEAVE_SCOPE_AND_REFRESH(cx);
             CX_POPSUBST(cx);
             CX_POP(cx);
 
@@ -428,9 +428,9 @@ Perl_rxres_save(pTHX_ void **rsp, REGEXP *rx)
     /* deal with regexp_paren_pair items */
     if (!p || p[1] < RX_NPARENS(rx)) {
 #ifdef PERL_ANY_COW
-        i = 7 + (RX_NPARENS(rx)+1) * 2;
+        i = 9 + (RX_NPARENS(rx)+1) * 2;
 #else
-        i = 6 + (RX_NPARENS(rx)+1) * 2;
+        i = 8 + (RX_NPARENS(rx)+1) * 2;
 #endif
         if (!p)
             Newx(p, i, UV);
@@ -449,6 +449,10 @@ Perl_rxres_save(pTHX_ void **rsp, REGEXP *rx)
     RX_SAVED_COPY(rx) = NULL;
 #endif
 
+    *p++ = PTR2UV(ReANY(rx)->subvalid);
+    ReANY(rx)->subvalid = NULL;
+    *p++ = ReANY(rx)->subvalid_utf8
+           | (ReANY(rx)->subvalid_match_utf8 << 1);
     *p++ = PTR2UV(RX_SUBBEG(rx));
     *p++ = (UV)RX_SUBLEN(rx);
     *p++ = (UV)RX_SUBOFFSET(rx);
@@ -479,10 +483,15 @@ S_rxres_restore(pTHX_ void **rsp, REGEXP *rx)
     *p++ = 0;
 #endif
 
+    ReANY(rx)->subvalid = INT2PTR(SV *, *p);
+    *p++ = 0;
+    ReANY(rx)->subvalid_utf8 = *p & 1;
+    ReANY(rx)->subvalid_match_utf8 = (*p++ >> 1) & 1;
     RX_SUBBEG(rx) = INT2PTR(char*,*p++);
     RX_SUBLEN(rx) = (SSize_t)(*p++);
     RX_SUBOFFSET(rx) = (Size_t)*p++;
     RX_SUBCOFFSET(rx) = (SSize_t)*p++;
+    ReANY(rx)->offs_utf8_valid = FALSE;
     for (i = 0; i <= RX_NPARENS(rx); ++i) {
         RX_OFFSp(rx)[i].start = (SSize_t)(*p++);
         RX_OFFSp(rx)[i].end = (SSize_t)(*p++);
@@ -500,13 +509,16 @@ S_rxres_free(pTHX_ void **rsp)
         void *tmp = INT2PTR(char*,*p);
 #ifdef PERL_POISON
 #  ifdef PERL_ANY_COW
-        U32 i = 9 + p[1] * 2;
+        U32 i = 11 + p[1] * 2;
 #  else
-        U32 i = 8 + p[1] * 2;
+        U32 i = 10 + p[1] * 2;
 #  endif
 #endif
 
 #ifdef PERL_ANY_COW
+        SvREFCNT_dec (INT2PTR(SV*,p[2]));
+        SvREFCNT_dec (INT2PTR(SV*,p[3]));
+#else
         SvREFCNT_dec (INT2PTR(SV*,p[2]));
 #endif
 #ifdef PERL_POISON
@@ -1869,7 +1881,7 @@ Perl_dounwind(pTHX_ I32 cxix)
         CX_DEBUG(cx, "UNWIND");
         /* Note: we don't need to restore the base context info till the end. */
 
-        CX_LEAVE_SCOPE(cx);
+        CX_LEAVE_SCOPE_AND_REFRESH(cx);
 
         switch (CxTYPE(cx)) {
         case CXt_SUBST:
@@ -2048,7 +2060,7 @@ S_pop_eval_context_maybe_croak(pTHX_ PERL_CONTEXT *cx, SV *errsv, int action)
     SV  *namesv = NULL; /* init to avoid dumb compiler warning */
     bool do_croak;
 
-    CX_LEAVE_SCOPE(cx);
+    CX_LEAVE_SCOPE_AND_REFRESH(cx);
     do_croak = action && (CxOLD_OP_TYPE(cx) == OP_REQUIRE);
     if (do_croak) {
         /* keep namesv alive after cx_popeval() */
@@ -2740,7 +2752,7 @@ PP(pp_leave)
         leave_adjust_stacks(oldsp, oldsp, gimme,
                                 PL_op->op_private & OPpLVALUE ? 3 : 1);
 
-    CX_LEAVE_SCOPE(cx);
+    CX_LEAVE_SCOPE_AND_REFRESH(cx);
     cx_popblock(cx);
     CX_POP(cx);
 
@@ -2952,13 +2964,18 @@ PP(pp_leaveloop)
                 : oldsp;
     gimme = cx->blk_gimme;
 
+    /* Once the list items are removed, the loop's saved stack boundary
+     * must not remain above the value stack used by deferred cleanup.
+     */
+    cx->blk_oldsp = base - PL_stack_base;
     if (gimme == G_VOID)
         rpp_popfree_to_NN(base);
     else
         leave_adjust_stacks(oldsp, base, gimme,
                                 PL_op->op_private & OPpLVALUE ? 3 : 1);
 
-    CX_LEAVE_SCOPE(cx);
+    cx = CX_CUR();
+    CX_LEAVE_SCOPE_AND_REFRESH(cx);
     cx_poploop(cx);	/* Stack values are safe: release loop vars ... */
     cx_popblock(cx);
     CX_POP(cx);
@@ -3066,7 +3083,7 @@ PP(pp_leavesublv)
         }
     }
 
-    CX_LEAVE_SCOPE(cx);
+    CX_LEAVE_SCOPE_AND_REFRESH(cx);
     cx_popsub(cx);	/* Stack values are safe: release CV and @_ ... */
     cx_popblock(cx);
     retop =  cx->blk_sub.retop;
@@ -3284,16 +3301,15 @@ PP(pp_last)
     cx = S_unwind_loop(aTHX);
 
     assert(CxTYPE_is_LOOP(cx));
-    rpp_popfree_to_NN(PL_stack_base
-                + (CxTYPE(cx) == CXt_LOOP_LIST
-                    ?  cx->blk_loop.state_u.stack.basesp
-                    : cx->blk_oldsp
-                ));
+    if (CxTYPE(cx) == CXt_LOOP_LIST)
+        cx->blk_oldsp = cx->blk_loop.state_u.stack.basesp;
+    rpp_popfree_to_NN(PL_stack_base + cx->blk_oldsp);
+    cx = CX_CUR();
 
     TAINT_NOT;
 
     /* Stack values are safe: */
-    CX_LEAVE_SCOPE(cx);
+    CX_LEAVE_SCOPE_AND_REFRESH(cx);
     cx_poploop(cx);	/* release loop vars ... */
     cx_popblock(cx);
     nextop = cx->blk_loop.my_op->op_lastop->op_next;
@@ -3331,7 +3347,7 @@ PP(pp_redo)
     }
 
     FREETMPS;
-    CX_LEAVE_SCOPE(cx);
+    CX_LEAVE_SCOPE_AND_REFRESH(cx);
     cx_topblock(cx);
     PL_curcop = cx->blk_oldcop;
     PERL_ASYNC_CHECK();
@@ -3538,7 +3554,7 @@ PP(pp_goto)
                 SvREFCNT_inc_NN(sv_2mortal(MUTABLE_SV(arg)));
 
             assert(PL_scopestack_ix == cx->blk_oldscopesp);
-            CX_LEAVE_SCOPE(cx);
+            CX_LEAVE_SCOPE_AND_REFRESH(cx);
 
             if (CxTYPE(cx) == CXt_SUB && CxHASARGS(cx)) {
                 /* this is part of cx_popsub_args() */
@@ -3897,9 +3913,18 @@ PP(pp_goto)
         if (ix < cxstack_ix) {
             if (ix < 0)
                 DIE(aTHX_ "panic: docatch: illegal ix=%ld", (long)ix);
+
+            /* The last block popped by dounwind() restores the match
+             * in the block containing the label.  Keep it across
+             * cx_topblock(), which goes back one scope further.
+             * A substitution frame has no saved match to restore. */
+            const bool restores_pm = CxTYPE(&cxstack[ix+1]) != CXt_SUBST;
             dounwind(ix);
             cx = CX_CUR();
+            PMOP * const pm = PL_curpm;
             cx_topblock(cx);
+            if (restores_pm)
+                PL_curpm = pm;
         }
 
         /* push wanted frames */
@@ -5957,7 +5982,7 @@ Perl_delete_eval_scope(pTHX)
     PERL_CONTEXT *cx;
         
     cx = CX_CUR();
-    CX_LEAVE_SCOPE(cx);
+    CX_LEAVE_SCOPE_AND_REFRESH(cx);
     cx_popeval(cx);
     cx_popblock(cx);
     CX_POP(cx);
@@ -6032,7 +6057,7 @@ PP(pp_leavetry)
     }
     else
         leave_adjust_stacks(oldsp, oldsp, gimme, 1);
-    CX_LEAVE_SCOPE(cx);
+    CX_LEAVE_SCOPE_AND_REFRESH(cx);
     cx_popeval(cx);
     cx_popblock(cx);
     retop = CxTRY(cx) ? PL_op->op_next : cx->blk_eval.retop;
@@ -6074,7 +6099,7 @@ PP(pp_leavegiven)
     else
         leave_adjust_stacks(oldsp, oldsp, gimme, 1);
 
-    CX_LEAVE_SCOPE(cx);
+    CX_LEAVE_SCOPE_AND_REFRESH(cx);
     cx_popgiven(cx);
     cx_popblock(cx);
     CX_POP(cx);
@@ -6690,7 +6715,7 @@ PP(pp_continue)
     cx = CX_CUR();
     assert(CxTYPE(cx) == CXt_WHEN);
     rpp_popfree_to_NN(PL_stack_base + cx->blk_oldsp);
-    CX_LEAVE_SCOPE(cx);
+    CX_LEAVE_SCOPE_AND_REFRESH(cx);
     cx_popwhen(cx);
     cx_popblock(cx);
     nextop = cx->blk_givwhen.leave_op->op_next;
@@ -6789,7 +6814,7 @@ redo_body:
             PL_stack_sp = PL_stack_base + cx->blk_oldsp;
 
 
-        CX_LEAVE_SCOPE(cx);
+        CX_LEAVE_SCOPE_AND_REFRESH(cx);
         cx_popblock(cx);
         CX_POP(cx);
     }

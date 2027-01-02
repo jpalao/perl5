@@ -2169,6 +2169,9 @@ p	|int	|magic_copycallchecker					\
 				|NULLOK const char *name		\
 				|I32 namlen
 Adp	|void	|magic_dump	|NULLOK const MAGIC *mg
+p	|int	|magic_dupregcapture					\
+				|NN MAGIC *mg				\
+				|NN CLONE_PARAMS *param
 p	|int	|magic_existspack					\
 				|NN SV *sv				\
 				|NN const MAGIC *mg
@@ -2278,6 +2281,9 @@ p	|int	|magic_setnonelem					\
 p	|int	|magic_setpack	|NN SV *sv				\
 				|NN MAGIC *mg
 p	|int	|magic_setpos	|NN SV *sv				\
+				|NN MAGIC *mg
+p	|int	|magic_setregcapture					\
+				|NN SV *sv				\
 				|NN MAGIC *mg
 p	|int	|magic_setregexp|NN SV *sv				\
 				|NN MAGIC *mg
@@ -3059,6 +3065,15 @@ Xdp	|struct refcounted_he *|refcounted_he_new_sv			\
 				|U32 hash				\
 				|NULLOK SV *value			\
 				|U32 flags
+EXp	|void	|reg_capture_invalidate 				\
+				|NN SV *sv
+EXp	|SV *	|reg_capture_token					\
+				|NN SV *sv
+EXp	|bool	|reg_capture_valid					\
+				|NN REGEXP * const re			\
+				|SSize_t start				\
+				|SSize_t end				\
+				|bool warn_on_invalid
 Cp	|void	|regdump	|NN const regexp *r
 Cp	|I32	|regexec_flags	|NN REGEXP * const rx			\
 				|MPTR char *stringarg			\
@@ -6153,6 +6168,14 @@ ES	|void	|ssc_or 	|NN const RExC_state_t *pRExC_state	\
 ES	|void	|ssc_union	|NN regnode_ssc *ssc			\
 				|NN SV * const invlist			\
 				|const bool invert_2nd
+QST	|SSize_t|study_add_repeat					\
+				|const SSize_t base			\
+				|const SSize_t width			\
+				|const SSize_t count
+ES	|U8	|study_exact	|NN const RExC_state_t *pRExC_state	\
+				|NN const regnode *scan 		\
+				|NN UV *min_subtract			\
+				|NN bool *unfolded_multi_char
 ES	|void	|unwind_scan_frames					\
 				|NN void *p
 #endif /* defined(PERL_IN_REGCOMP_STUDY_C) */
@@ -6270,6 +6293,14 @@ ERSW	|I32	|regrepeat	|NN regexp *prog			\
 				|NZ I32 max
 ERS	|bool	|regtry 	|NN regmatch_info *reginfo		\
 				|NN char **startposp
+ES	|I32	|re_stclass_match					\
+				|NN REGEXP * const rx			\
+				|NN char *stringarg			\
+				|NN char *strend			\
+				|NN char *strbeg			\
+				|const SSize_t minend			\
+				|NN SV *sv				\
+				|const U32 flags
 ES	|bool	|to_byte_substr |NN regexp *prog
 ES	|void	|to_utf8_substr |NN regexp *prog
 EWi	|void	|unwind_paren	|NN regexp *rex 			\

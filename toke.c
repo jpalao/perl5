@@ -8115,10 +8115,12 @@ yyl_fake_eof(pTHX_ U32 fake_eof, bool bof, char *s)
                 else
                     newargv = PL_origargv;
                 newargv[0] = ipath;
+#if !PERL_IOS
                 PERL_FPU_PRE_EXEC
                 PerlProc_execv(ipath, EXEC_ARGV_CAST(newargv));
                 PERL_FPU_POST_EXEC
-                croak("Can't exec %s", ipath);
+#endif
+                Perl_croak(aTHX_ "Can't exec %s", ipath);
             }
             if (d) {
                 while (*d && !isSPACE(*d))
@@ -10703,9 +10705,15 @@ S_pending_ident(pTHX)
         && PL_lex_state != LEX_NORMAL
         && !PL_lex_brackets)
     {
+        /* GV_ADDMG creates the GV of a magic variable such as @ISA, @+
+         * or @DB::args, as a fetch at run time would.  SVt_NULL rather
+         * than SVt_PVAV stops it adding an empty array to every magic
+         * GV it creates.  The GVs of @$, @: and @1 are magic only for
+         * the scalars $$, $: and $1, so these arrays still count as
+         * missing. */
         GV *const gv = gv_fetchpvn_flags(PL_tokenbuf + 1, tokenbuf_len > 0 ? tokenbuf_len - 1 : 0,
                                          ( UTF ? SVf_UTF8 : 0 ) | GV_ADDMG,
-                                         SVt_PVAV);
+                                         SVt_NULL);
         if ((!gv || ((PL_tokenbuf[0] == '@') ? !GvAV(gv) : !GvHV(gv)))
            )
         {

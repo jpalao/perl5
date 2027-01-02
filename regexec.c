@@ -965,6 +965,10 @@ Perl_pregexec(pTHX_ REGEXP * const prog, char* stringarg, char *strend,
 
 
 
+static char *S_intuit_start(pTHX_ REGEXP * const rx, SV *sv,
+                            const char * const strbeg, char *strpos,
+                            char *strend, char **last_float);
+
 /* re_intuit_start():
  *
  * Based on some optimiser hints, try to find the earliest position in the
@@ -1040,6 +1044,15 @@ Perl_re_intuit_start(pTHX_
                     const U32 flags,
                     re_scream_pos_data *data)
 {
+    PERL_UNUSED_ARG(flags);
+    PERL_UNUSED_ARG(data);
+    return S_intuit_start(aTHX_ rx, sv, strbeg, strpos, strend, NULL);
+}
+
+static char *
+S_intuit_start(pTHX_ REGEXP * const rx, SV *sv, const char * const strbeg,
+               char *strpos, char *strend, char **last_float)
+{
     PERL_ARGS_ASSERT_RE_INTUIT_START;
 
     struct regexp *const prog = ReANY(rx);
@@ -1061,8 +1074,6 @@ Perl_re_intuit_start(pTHX_
     regmatch_info *const reginfo = &reginfo_buf;
     DECLARE_AND_GET_RE_DEBUG_FLAGS;
 
-    PERL_UNUSED_ARG(flags);
-    PERL_UNUSED_ARG(data);
     DEBUG_EXECUTE_r(re_printf(
                 "Intuit: trying to determine minimum start position...\n"));
 
@@ -1332,27 +1343,39 @@ Perl_re_intuit_start(pTHX_
             }
         }
 
-        check_at = (SvCUR(check) == 1 && !SvTAIL(check))
-                ? (char *)memchr(start_point, *(const U8 *)SvPVX_const(check),
-                      end_point - start_point)
-                : fbm_instr( start_point, end_point,
-                      check, multiline ? FBMrf_MULTILINE : 0);
+        /* Both /^.../m and /.*.../ retry with the same end point.
+         * The first occurrence is still the first until the minimum
+         * offset takes us past it. */
+        const bool reuse = last_float && *last_float
+                        && *last_float >= (char *)start_point;
+        if (reuse)
+            check_at = *last_float;
+        else {
+            check_at = (SvCUR(check) == 1 && !SvTAIL(check))
+                    ? (char *)memchr(start_point, *(const U8 *)SvPVX_const(check),
+                          end_point - start_point)
+                    : fbm_instr( start_point, end_point,
+                          check, multiline ? FBMrf_MULTILINE : 0);
 
-        DEBUG_EXECUTE_r(re_printf(
-            "  doing 'check' fbm scan, [%" IVdf "..%" IVdf "] gave %" IVdf "\n",
-            (IV)((char*)start_point - strbeg),
-            (IV)((char*)end_point   - strbeg),
-            (IV)(check_at ? check_at - strbeg : -1)
-        ));
+            DEBUG_EXECUTE_r(re_printf(
+                "  doing 'check' fbm scan, [%" IVdf "..%" IVdf "] gave %" IVdf "\n",
+                (IV)((char*)start_point - strbeg),
+                (IV)((char*)end_point   - strbeg),
+                (IV)(check_at ? check_at - strbeg : -1)
+            ));
 
-        /* Update the count-of-usability, remove useless subpatterns,
-            unshift s.  */
+            /* Embedded code can change the target between tries. */
+            if (last_float && (prog->intflags & PREGf_ANCH_MBOL)
+                && prog->substrs->check_ix
+                && !(prog->extflags & RXf_EVAL_SEEN))
+                *last_float = check_at;
+        }
 
         DEBUG_EXECUTE_r({
             RE_PV_QUOTED_DECL(quoted, utf8_target, PERL_DEBUG_PAD_ZERO(0),
                 SvPVX_const(check), RE_SV_DUMPLEN(check), 30);
             re_printf("  %s %s substr %s%s%s",
-                              (check_at ? "Found" : "Did not find"),
+                reuse ? "Reusing" : check_at ? "Found" : "Did not find",
                 (check == (utf8_target ? prog->anchored_utf8 : prog->anchored_substr)
                     ? "anchored" : "floating"),
                 quoted,
@@ -2194,11 +2217,13 @@ STMT_START {                                                                \
  * complement.  But in that branch we complement tmp, meaning that at the
  * bottom of the loop tmp is always going to be equal to TEST_NON_UTF8(s),
  * which means at the top of the loop in the next iteration, it is
- * TEST_NON_UTF8(s-1) */
+ * TEST_NON_UTF8(s-1).  If regtry() moves s for (*SKIP), refresh tmp at the
+ * new position before the scan advances to the next candidate. */
 #define FBC_UTF8_A(TEST_NON_UTF8, IF_SUCCESS, IF_FAIL)                      \
     tmp = (s != reginfo->strbeg) ? UCHARAT(s - 1) : '\n';                   \
     tmp = TEST_NON_UTF8(tmp);                                               \
     REXEC_FBC_UTF8_SCAN( /* advances s while s < strend */                  \
+        const char * const previous_s = s;                                  \
         if (tmp == ! TEST_NON_UTF8((U8) *s)) {                              \
             tmp = !tmp;                                                     \
             IF_SUCCESS; /* Is a boundary if values for s-1 and s differ */  \
@@ -2206,6 +2231,8 @@ STMT_START {                                                                \
         else {                                                              \
             IF_FAIL;                                                        \
         }                                                                   \
+        if (UNLIKELY(s != previous_s) && s < reginfo->strend)                 \
+            tmp = TEST_NON_UTF8((U8) *s);                                   \
     );                                                                      \
 
 /* Like FBC_UTF8_A, but TEST_UV is a macro which takes a UV as its input, and
@@ -2222,6 +2249,7 @@ STMT_START {                                                                \
     }                                                                       \
     tmp = TEST_UV(tmp);                                                     \
     REXEC_FBC_UTF8_SCAN(/* advances s while s < strend */                   \
+        const char * const previous_s = s;                                  \
         if (tmp == ! (TEST_UTF8((U8 *) s, (U8 *) reginfo->strend))) {       \
             tmp = !tmp;                                                     \
             IF_SUCCESS;                                                     \
@@ -2229,6 +2257,8 @@ STMT_START {                                                                \
         else {                                                              \
             IF_FAIL;                                                        \
         }                                                                   \
+        if (UNLIKELY(s != previous_s) && s < reginfo->strend)                 \
+            tmp = TEST_UTF8((U8 *) s, (U8 *) reginfo->strend);                \
     );
 
 /* Like the above two macros, for a UTF-8 target string.  UTF8_CODE is the
@@ -2251,6 +2281,7 @@ STMT_START {                                                                \
     tmp = (s != reginfo->strbeg) ? UCHARAT(s - 1) : '\n';                   \
     tmp = TEST_NON_UTF8(tmp);                                               \
     REXEC_FBC_NON_UTF8_SCAN(/* advances s while s < strend */               \
+        const char * const previous_s = s;                                  \
         if (tmp == ! TEST_NON_UTF8(UCHARAT(s))) {                           \
             IF_SUCCESS;                                                     \
             tmp = !tmp;                                                     \
@@ -2258,6 +2289,8 @@ STMT_START {                                                                \
         else {                                                              \
             IF_FAIL;                                                        \
         }                                                                   \
+        if (UNLIKELY(s != previous_s) && s < reginfo->strend)                 \
+            tmp = TEST_NON_UTF8(UCHARAT(s));                                 \
     );                                                                      \
     /* Here, things have been set up by the previous code so that tmp is    \
      * the return of TEST_NON_UTF8(s-1).   We also have to check if this    \
@@ -2548,8 +2581,9 @@ S_scan_repeated_uv_blocks(const U8 *p, const U8 *end, const U8 *last_start,
     return p;
 }
 
-/* We know what class REx starts with.  Try to find this position... */
-/* if reginfo->intuit, its a dryrun */
+/* We know what class REx starts with.  Try to find this position...
+ * if reginfo->intuit, it's either a dryrun for re_intuit_start or an
+ * attempt to find stclass-is-the-whole-match for re_stclass_match. */
 /* annoyingly all the vars in this routine have different names from their counterparts
    in regmatch. /grrr */
 static char *
@@ -2865,7 +2899,8 @@ S_find_byclass(pTHX_ regexp * prog, const regnode *c, char *s,
 
                 /* Check that the rest of the node matches */
                 if (   (ln == 1 || folder(aTHX_ s + 1, pat_string + 1, ln - 1))
-                    && (reginfo->intuit || regtry(reginfo, &s)) )
+                    && (reginfo->intuit ? (reginfo->stclass_end = (char*)(s+ln), true)
+                                        : regtry(reginfo, &s)) )
                 {
                     goto got_it;
                 }
@@ -2889,7 +2924,8 @@ S_find_byclass(pTHX_ regexp * prog, const regnode *c, char *s,
                     }
 
                     if (   (ln == 1 || folder(aTHX_ s + 1, pat_string + 1, ln - 1))
-                        && (reginfo->intuit || regtry(reginfo, &s)) )
+                        && (reginfo->intuit ? (reginfo->stclass_end = (char*)(s+ln), true)
+                                            : regtry(reginfo, &s)) )
                     {
                         goto got_it;
                     }
@@ -2901,7 +2937,8 @@ S_find_byclass(pTHX_ regexp * prog, const regnode *c, char *s,
                 while (s <= e) {
                     if (    (*(U8*)s == c1 || *(U8*)s == c2)
                         && (ln == 1 || folder(aTHX_ s + 1, pat_string + 1, ln - 1))
-                        && (reginfo->intuit || regtry(reginfo, &s)) )
+                        && (reginfo->intuit ? (reginfo->stclass_end = (char*)(s+ln), true)
+                                            : regtry(reginfo, &s)) )
                     {
                         goto got_it;
                     }
@@ -3010,7 +3047,8 @@ S_find_byclass(pTHX_ regexp * prog, const regnode *c, char *s,
                 if (   foldEQ_utf8_flags(s, &my_strend, 0,  utf8_target,
                                          pat_string, NULL, ln, is_utf8_pat,
                                          utf8_fold_flags)
-                    && (reginfo->intuit || regtry(reginfo, &s)) )
+                    && (reginfo->intuit ? (reginfo->stclass_end = my_strend, true)
+                                        : regtry(reginfo, &s)) )
                 {
                     goto got_it;
                 }
@@ -3108,11 +3146,11 @@ S_find_byclass(pTHX_ regexp * prog, const regnode *c, char *s,
                 goto got_it;
             }
 
-            /* Didn't match.  Try at the next position (if there is one) */
-            s++;
+            /* Try the next position, including the end boundary. */
             if (UNLIKELY(s >= reginfo->strend)) {
                 break;
             }
+            s++;
         }
 
         switch((bound_type) BOUNDARY_TYPE(c)) {
@@ -3282,11 +3320,11 @@ S_find_byclass(pTHX_ regexp * prog, const regnode *c, char *s,
                 goto got_it;
             }
 
-            /* Didn't match.  Try at the next position (if there is one) */
-            s += UTF8_SAFE_SKIP(s, reginfo->strend);
+            /* Try the next position, including the end boundary. */
             if (UNLIKELY(s >= reginfo->strend)) {
                 break;
             }
+            s += UTF8_SAFE_SKIP(s, reginfo->strend);
         }
 
         switch((bound_type) BOUNDARY_TYPE(c)) {
@@ -3641,6 +3679,7 @@ S_find_byclass(pTHX_ regexp * prog, const regnode *c, char *s,
                 points = points_heap;
             }
 
+            const U8 * const repeat_last_start = MIN((U8*)last_start, (U8*)strend - 1);
             /* this is the Aho-Corasick algorithm modified a touch
                to include special handling for long "unknown char" sequences.
                The basic idea being that we use AC as long as we are dealing
@@ -3722,7 +3761,7 @@ S_find_byclass(pTHX_ regexp * prog, const regnode *c, char *s,
                                      * rejected octet at uc. */
                                     uc = (U8 *)S_scan_repeated_uv_blocks(
                                         uc, (U8*)strend,
-                                        MIN((U8*)last_start, (U8*)strend - 1),
+                                        repeat_last_start,
                                         start_map, start_mask, utf8_target);
                                     pointpos = 0;
                                     continue;
@@ -3755,6 +3794,7 @@ S_find_byclass(pTHX_ regexp * prog, const regnode *c, char *s,
                         if (!leftmost || lpos < leftmost) {
                             DEBUG_r(accepted_word = word);
                             leftmost = lpos;
+                            reginfo->stclass_end = (char *) uc;
                         }
                         if (base == 0) break;
 
@@ -3872,6 +3912,7 @@ S_find_byclass(pTHX_ regexp * prog, const regnode *c, char *s,
                     if (!leftmost || lpos < leftmost) {
                         DEBUG_r(accepted_word = aho->states[ state ].wordnum);
                         leftmost = lpos;
+                        reginfo->stclass_end = (char *) uc;
                     }
                 }
                 if (leftmost) {
@@ -3948,10 +3989,22 @@ S_reg_set_capture_string(pTHX_ REGEXP * const rx,
                             bool utf8_target)
 {
     struct regexp *const prog = ReANY(rx);
+    const bool borrow_source_valid = !(flags & REXEC_BORROW_STR)
+        || (SvPOK(sv) && !SvGMAGICAL(sv) && !SvROK(sv)
+            && SvPVX_const(sv) == strbeg
+            && SvCUR(sv) == (STRLEN)(strend - strbeg));
+
+    SvREFCNT_dec(prog->subvalid);
+    prog->subvalid = NULL;
+
+    if (!borrow_source_valid)
+    {
+        flags |= REXEC_COPY_STR;
+    }
 
     if (flags & REXEC_COPY_STR) {
 #ifdef PERL_ANY_COW
-        if (SvCANCOW(sv)) {
+        if (borrow_source_valid && SvCANCOW(sv)) {
             DEBUG_C(re_printf(
                               "Copy on write: regexp capture, type %d\n",
                                     (int) SvTYPE(sv)));
@@ -3974,6 +4027,17 @@ S_reg_set_capture_string(pTHX_ REGEXP * const rx,
             else {
                 /* create new COW SV to share string */
                 RXp_MATCH_COPY_FREE(prog);
+
+                /* The old snapshot can carry a cache of character
+                 * positions, used to convert @- and @+.  Those describe
+                 * the old text, and sv_setsv_cow() expects a plain
+                 * destination.  Start again with a new SV. */
+                if (RXp_SAVED_COPY(prog)
+                    && SvTYPE(RXp_SAVED_COPY(prog)) >= SVt_PVMG)
+                {
+                    SvREFCNT_dec_NN(RXp_SAVED_COPY(prog));
+                    RXp_SAVED_COPY(prog) = NULL;
+                }
                 RXp_SAVED_COPY(prog) = sv_setsv_cow(RXp_SAVED_COPY(prog), sv);
             }
             RXp_SUBBEG(prog) = (char *)SvPVX_const(RXp_SAVED_COPY(prog));
@@ -4089,7 +4153,149 @@ S_reg_set_capture_string(pTHX_ REGEXP * const rx,
         RXp_SUBOFFSET(prog) = 0;
         RXp_SUBCOFFSET(prog) = 0;
         RXp_SUBLEN(prog) = strend - strbeg;
+        if (flags & REXEC_BORROW_STR) {
+            prog->subvalid = reg_capture_token(sv);
+            prog->subvalid_utf8 = cBOOL(SvUTF8(sv));
+            prog->subvalid_match_utf8 = utf8_target;
+        }
     }
+}
+
+/* For patterns that compile to a single regnode AND also have that
+ * regnode as their stclass, finding a valid start position effectively
+ * also means that the match has been successfully executed.
+ * This helper function handles such patterns, avoiding the need to
+ * execute the compiled regex.
+ * It is marked 'noinline' in an attempt to stop perturbation of
+ * Perl_regexec_flags if the compiler would otherwise try to inline. */
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static I32
+S_re_stclass_match(pTHX_ REGEXP * const rx, char *stringarg, char *strend,
+              char *strbeg, SSize_t minend, SV *sv, U32 flags)
+{
+    PERL_ARGS_ASSERT_RE_STCLASS_MATCH;
+    DECLARE_AND_GET_RE_DEBUG_FLAGS;
+    PERL_UNUSED_VAR(minend);
+
+    struct regexp *const prog = ReANY(rx);
+    assert((prog->intflags
+            & (PREGf_STCLASS_MATCH|PREGf_ANCH|PREGf_GPOS_SEEN|PREGf_SKIP))
+            == PREGf_STCLASS_MATCH);
+    assert(!(prog->nparens));
+
+    const SSize_t minlen = prog->minlen;
+    assert(minend <= minlen);
+
+    const bool utf8_target = cBOOL(DO_UTF8(sv));
+    char *s = stringarg;
+
+    DEBUG_EXECUTE_r(
+        debug_start_match(rx, utf8_target, stringarg, strend,
+            "Matching");
+    );
+
+    if (UNLIKELY(s + minlen > strend || s < strbeg)) {
+        DEBUG_EXECUTE_r(
+            re_printf(
+                    "Regex match can't succeed, so not even tried\n");
+        );
+        return 0;
+    }
+
+    regmatch_info reginfo_buf __attribute__uninitialized__;
+    regmatch_info *const reginfo = &reginfo_buf;
+
+#if defined(DEBUGGING) || defined(PERL_POISON)
+    /* Struct members: till, ganch, info_aux, info_aux_eval, and warned
+     * are all untouched by S_find_byclass. cutpoint is pertinent to
+     * PREGf_SKIP cases, which do not reach this function.
+     *
+     * Poison to help flag any future changes that require additional
+     * initialization here. */
+    PoisonNew(reginfo, 1, regmatch_info);
+#endif
+    /* Just enough setup for S_find_byclass() */
+    reginfo->prog = rx;
+    reginfo->strbeg = strbeg;
+    reginfo->strend = strend;
+    reginfo->sv = sv;
+    reginfo->stclass_end = NULL;
+    reginfo->intuit = 1;
+    reginfo->is_utf8_pat = cBOOL(RX_UTF8(rx));
+    reginfo->is_utf8_target = utf8_target;
+
+    /* Note: At the time of addition, RXf_USE_INTUIT does not get set
+     *       on any eligible patterns. It could in the future, if common
+     *       anchors *within* TRIE words are made available for use. */
+    if (UNLIKELY((prog->extflags & RXf_USE_INTUIT) && !(flags & REXEC_CHECKED))) {
+        s = re_intuit_start(rx, sv, strbeg, s, strend, flags, NULL);
+        if (!s)
+            return 0;
+    }
+
+    RXp_MATCH_TAINTED_off(prog);
+    RXp_MATCH_UTF8_set(prog, utf8_target);
+
+    RXi_GET_DECL(prog, progi);
+    const regnode * const stclass = progi->regstclass;
+    assert(stclass);
+    assert(minlen == 1 || (minlen > 1
+                            && (REGNODE_TYPE(OP(stclass)) == EXACT
+                            || REGNODE_TYPE(OP(stclass)) == TRIE)));
+
+    DEBUG_EXECUTE_r({
+        SV * const prop = sv_newmortal();
+        regprop(prog, prop, stclass, reginfo, NULL);
+        {
+            RE_PV_QUOTED_DECL(quoted,utf8_target,PERL_DEBUG_PAD_ZERO(1),
+                s,strend-s,PL_dump_re_max_len);
+            re_printf(
+                "Matching stclass %.*s against %s (%d bytes)\n",
+                (int)SvCUR(prop), SvPVX_const(prop),
+                 quoted, (int)(strend - s));
+        }
+    });
+
+    s = find_byclass(prog, stclass, s, strend, reginfo);
+
+    if (s) {
+        /* Fetch variables back out of reginfo, avoiding register spillage
+         * around the find_byclass() call */
+        char *rbeg = (char*)reginfo->strbeg;
+        char *rend = (char*)reginfo->strend;
+        char * e = reginfo->stclass_end;
+        const bool utf8 = reginfo->is_utf8_target;
+
+        if (!e) {
+            const char * const send = reginfo->strend;
+            e = s + (utf8 ? UTF8_SAFE_SKIP(s, send) : 1);
+            if (OP(stclass) == LNBREAK && *s == '\r' && e < send && *e == '\n')
+                e++;
+        }
+
+        assert(e > s && e <= rend);
+
+        DEBUG_EXECUTE_r(re_printf(
+            "    Start class is the whole pattern\n"
+            "%sMatch successful!%s\n",
+            PL_colors[4], PL_colors[5]));
+
+        RXp_LASTPAREN(prog) = RXp_LASTCLOSEPAREN(prog) = 0;
+        CLOSE_ANY_CAPTURE(prog, 0, s - rbeg, e - rbeg);
+
+        if ( !(flags & REXEC_NOT_FIRST) )
+            S_reg_set_capture_string(aTHX_ reginfo->prog,
+                                     rbeg, rend,
+                                     reginfo->sv, flags, utf8);
+        return 1;
+    }
+
+    DEBUG_EXECUTE_r(re_printf("Contradicts stclass... [re_stclass_match]\n"));
+    DEBUG_EXECUTE_r(re_printf("%sMatch failed%s\n", PL_colors[4], PL_colors[5]));
+
+    return 0;
 }
 
 /*
@@ -4113,6 +4319,15 @@ Perl_regexec_flags(pTHX_ REGEXP * const rx, char *stringarg, char *strend,
     PERL_ARGS_ASSERT_REGEXEC_FLAGS;
 
     struct regexp *const prog = ReANY(rx);
+    /* Be paranoid... */
+    if (UNLIKELY(prog == NULL)) {
+        croak("NULL regexp parameter");
+    }
+    prog->offs_utf8_valid = FALSE;
+
+    if (UNLIKELY(prog->intflags & PREGf_STCLASS_MATCH) && minend <= prog->minlen)
+        return re_stclass_match(rx, stringarg, strend, strbeg, minend, sv, flags);
+
     char *s;
     regnode *c;
     char *startpos;
@@ -4127,14 +4342,11 @@ Perl_regexec_flags(pTHX_ REGEXP * const rx, char *stringarg, char *strend,
     regexp_paren_pair *swap = NULL;
     bool offs_spare_used = FALSE;
     bool intuit_success = FALSE;
+    char *last_float = NULL;
     I32 oldsave;
     DECLARE_AND_GET_RE_DEBUG_FLAGS;
 
     PERL_UNUSED_ARG(data);
-    /* Be paranoid... */
-    if (prog == NULL) {
-        croak("NULL regexp parameter");
-    }
 
     DEBUG_EXECUTE_r(
         debug_start_match(rx, utf8_target, stringarg, strend,
@@ -4216,8 +4428,7 @@ Perl_regexec_flags(pTHX_ REGEXP * const rx, char *stringarg, char *strend,
     if ((prog->extflags & RXf_USE_INTUIT)
         && !(flags & REXEC_CHECKED))
     {
-        s = re_intuit_start(rx, sv, strbeg, startpos, strend,
-                                    flags, NULL);
+        s = S_intuit_start(aTHX_ rx, sv, strbeg, startpos, strend, &last_float);
         if (!s)
             return 0;
         intuit_success = TRUE;
@@ -4470,7 +4681,7 @@ Perl_regexec_flags(pTHX_ REGEXP * const rx, char *stringarg, char *strend,
              * or return the start position, so it's of limited utility.
              * Nevertheless, I made the decision that the potential for
              * quick fail was still worth it - DAPM */
-                s = re_intuit_start(rx, sv, strbeg, s, strend, flags, NULL);
+                s = S_intuit_start(aTHX_ rx, sv, strbeg, s, strend, &last_float);
                 if (!s)
                     goto phooey;
             }
@@ -4678,8 +4889,14 @@ Perl_regexec_flags(pTHX_ REGEXP * const rx, char *stringarg, char *strend,
         if (minlen) {
             const OPCODE op = OP(progi->regstclass);
             /* don't bother with what can't match */
-            if (REGNODE_TYPE(op) != EXACT && REGNODE_TYPE(op) != TRIE)
+            if (REGNODE_TYPE(op) != EXACT && REGNODE_TYPE(op) != TRIE) {
                 strend = HOPc(strend, -(minlen - 1));
+
+                /* The earlier length check counts bytes, so a UTF-8
+                 * string can still have too few characters left. */
+                if (strend < s)
+                    goto phooey;
+            }
         }
         DEBUG_EXECUTE_r({
             SV * const prop = sv_newmortal();
@@ -4848,6 +5065,8 @@ Perl_regexec_flags(pTHX_ REGEXP * const rx, char *stringarg, char *strend,
                                     strbeg, reginfo->strend,
                                     sv, flags, utf8_target);
 
+    /* Code blocks can populate the cache for a recursive match. */
+    prog->offs_utf8_valid = FALSE;
     return 1;
 
   phooey:
@@ -4886,6 +5105,7 @@ Perl_regexec_flags(pTHX_ REGEXP * const rx, char *stringarg, char *strend,
 
     LEAVE_SCOPE(oldsave);
 
+    prog->offs_utf8_valid = FALSE;
     return 0;
 }
 
@@ -7469,8 +7689,8 @@ S_regmatch(pTHX_ regmatch_info *reginfo, char *startpos, regnode *prog)
                                 true:  used as a condition: (?(?=foo))
                             */
     bool seen_nonregular = false; /* we've encountered a non-regular node
-                                     type such as \1 or (??{...}. For more
-                                     details, see
+                                     type such as \1 or (??{...}).
+                                     For more details, see
                                      L<perlreguts/The super-linear cache> */
     U32 maxopenparen = 0;       /* max '(' index seen so far */
     int to_complement;  /* Invert the result? */
@@ -7739,8 +7959,8 @@ S_regmatch(pTHX_ regmatch_info *reginfo, char *startpos, regnode *prog)
                     DEBUG_TRIE_EXECUTE_r(re_exec_indentf(
                         "TRIE: native input, fused octet transitions\n", depth));
                     while (state) {
-                        PERL_DEB(U32 old_state = state);
-                        PERL_DEB(U32 middle_state = 0);
+                        PERL_IF_DEBUGGING(U32 old_state = state);
+                        PERL_IF_DEBUGGING(U32 middle_state = 0);
                         const U32 wordnum = trie->states[state].wordnum;
                         U32 base = trie->states[state].trans.base;
                         if (wordnum) {
@@ -7776,7 +7996,7 @@ S_regmatch(pTHX_ regmatch_info *reginfo, char *startpos, regnode *prog)
 
                         /* A nonzero high octet means a two-octet UTF encoding. */
                         if (encoded > 0xFF) {
-                            PERL_DEB(middle_state = state);
+                            PERL_IF_DEBUGGING(middle_state = state);
                             base = trie->states[state].trans.base;
                             offset = base + (encoded >> 8);
                             if (!base || trie->trans[offset].check != state) {
@@ -7808,7 +8028,7 @@ S_regmatch(pTHX_ regmatch_info *reginfo, char *startpos, regnode *prog)
                     assert(state < trie->statecount);
                     U32 base = trie->states[ state ].trans.base;
                     U32 wordnum = trie->states[ state ].wordnum;
-                    PERL_DEB(U32 old_state = state);
+                    PERL_IF_DEBUGGING(U32 old_state = state);
 
                     if (wordnum) { /* it's an accept state */
                         if (!accepted) {
@@ -9254,6 +9474,8 @@ S_regmatch(pTHX_ regmatch_info *reginfo, char *startpos, regnode *prog)
 
                 if (logical != 2) {
                     if (logical == 1) {
+                        /* note that seen_nonregular will be set later in
+                         * IFTHEN */
                         sw = !!re_sv;
                         logical = 0;
                     }
@@ -9308,6 +9530,8 @@ S_regmatch(pTHX_ regmatch_info *reginfo, char *startpos, regnode *prog)
                 regexp *re = ReANY(re_sv);
 
                 RXp_MATCH_COPIED_off(re);
+                SvREFCNT_dec(re->subvalid);
+                re->subvalid = NULL;
                 RXp_SUBBEG(re) = RXp_SUBBEG(rex);
                 RXp_SUBLEN(re) = RXp_SUBLEN(rex);
                 RXp_SUBOFFSET(re) = RXp_SUBOFFSET(rex);
@@ -10085,8 +10309,12 @@ NULL
             ST.Binfo.count = -1;
             REGCP_SET(ST.cp);
 
+            /* A subpattern call such as (?1) runs A once, so the quantifier's
+             * limits do not apply to it. */
             if (!(ST.minmod ? CURLY_MIN_REPEAT(ST.me)
-                           : CURLY_MAX_REPEAT(ST.me)))
+                           : CURLY_MAX_REPEAT(ST.me))
+                && !EVAL_CLOSE_PAREN_IS_TRUE(cur_eval,
+                                             (U32)CURLY_CAPTURE_PARENS(ST.me)))
                 goto curlym_do_B;
 
           curlym_do_A: /* execute the A in /A{m,n}B/  */
@@ -10375,10 +10603,22 @@ NULL
                 /* avoid taking address of locinput, so it can remain
                  * a register var */
                 char *li = locinput;
-                if (ST.max)
+                ST.count = 0;
+                if (ST.max == REG_INFTY) {
+                    /* regrepeat takes and returns an I32, so one call
+                     * cannot count more than that many characters.  Keep
+                     * calling it while it fills its chunk.  Keep each
+                     * chunk below REG_INFTY, which it treats as a special
+                     * value. */
+                    I32 got;
+                    do {
+                        got = regrepeat(rex, &li, ST.A, loceol, reginfo,
+                                        REG_INFTY - 1);
+                        ST.count += got;
+                    } while (got == REG_INFTY - 1);
+                }
+                else if (ST.max)
                     ST.count = regrepeat(rex, &li, ST.A, loceol, reginfo, ST.max);
-                else
-                    ST.count = 0;
                 if (ST.count < ST.min)
                     sayNO;
                 SET_locinput(li);
@@ -10425,7 +10665,7 @@ NULL
                     sayNO;
             }
             else {
-                int n;
+                STRLEN n;
                 /* Couldn't or didn't -- move forward. */
                 ST.oldloc = locinput;
                 if (utf8_target)
@@ -10510,9 +10750,20 @@ NULL
                      * between oldloc and locinput matches */
                     char *li = ST.oldloc;
                     ST.count += n;
-                    if (regrepeat(rex, &li, ST.A, loceol, reginfo, n) < n)
+
+                    /* regrepeat takes an I32 limit.  Keep each chunk below
+                     * REG_INFTY, which it treats as a special value. */
+                    while (n) {
+                        const I32 chunk = (I32) MIN(n, REG_INFTY - 1);
+                        if (regrepeat(rex, &li, ST.A, loceol, reginfo, chunk)
+                            < chunk)
+                        {
+                            sayNO;
+                        }
+                        n -= chunk;
+                    }
+                    if (locinput != li)
                         sayNO;
-                    assert(n == REG_INFTY || locinput == li);
                 }
             }
 
@@ -11274,7 +11525,7 @@ S_regrepeat(pTHX_ regexp *prog, char **startposp, const regnode *p,
         /* Set up termination info, and quit if we can rule out that we've
          * gotten a match of the termination criteria */
         if (   ! S_setup_EXACTISH_ST(aTHX_ p, &Binfo, reginfo)
-            ||   scan + Binfo.min_length > this_eol
+            ||   Binfo.min_length > this_eol - scan
             || ! S_test_EXACTISH_ST(scan, Binfo))
         {
             break;
@@ -11352,9 +11603,10 @@ S_regrepeat(pTHX_ regexp *prog, char **startposp, const regnode *p,
 
                 /* The first bytes were definitive.  Look at the remaining */
                 for (i = 0; i < Binfo.count; i++) {
-                    if (memEQ(scan + definitive_len,
-                              matches + definitive_len,
-                              Binfo.lengths[i] - definitive_len))
+                    if (   Binfo.lengths[i] <= this_eol - scan
+                        && memEQ(scan + definitive_len,
+                                 matches + definitive_len,
+                                 Binfo.lengths[i] - definitive_len))
                     {
                         goto found_a_completion;
                     }
@@ -11374,7 +11626,7 @@ S_regrepeat(pTHX_ regexp *prog, char **startposp, const regnode *p,
                 scan += Binfo.lengths[i];
 
             } while (   hardcount < max
-                     && scan + definitive_len < this_eol
+                     && Binfo.min_length <= this_eol - scan
                      && S_test_EXACTISH_ST(scan, Binfo));
 
             /* Here, have advanced as far as possible */
@@ -11384,12 +11636,15 @@ S_regrepeat(pTHX_ regexp *prog, char **startposp, const regnode *p,
         /* Here, we can't rule out that we have found the beginning of 'B', but
          * there were no initial bytes that could rule out anything
          * definitively. Use brute force to examine all the possibilities */
-        while (scan < this_eol && hardcount < max) {
+        while (Binfo.min_length <= this_eol - scan && hardcount < max) {
             int i;
             U8 * matches = Binfo.matches;
 
             for (i = 0; i < Binfo.count; i++) {
-                if (memEQ(scan, matches, Binfo.lengths[i])) {
+                /* Fold candidates can have different encoded lengths. */
+                if (   Binfo.lengths[i] <= this_eol - scan
+                    && memEQ(scan, matches, Binfo.lengths[i]))
+                {
                     goto found1;
                 }
 
@@ -12223,11 +12478,10 @@ S_setup_eval_state(pTHX_ regmatch_info *const reginfo)
     eval_state->curpm = PL_curpm;
     PL_curpm_under = PL_curpm;
     PL_curpm = PL_reg_curpm;
-    /* Temporarily set RXp_SUBBEG to the current string so that $1 etc are
-     * valid during code execution. We must save any existing copied or COW
-     * backed state so that cleanup can restore both the pointer values and
-     * the ownership flags. */
-    if (RXp_MATCH_COPIED(rex)
+    /* Inside a regex code block, $1 refers to the match in progress.  Save
+     * the previous buffer, its ownership and any validity token before
+     * exposing the live subject.  Restore them when this state unwinds. */
+    if (RXp_MATCH_COPIED(rex) || rex->subvalid
 #ifdef PERL_ANY_COW
         || RXp_SAVED_COPY(rex)
 #endif
@@ -12236,6 +12490,10 @@ S_setup_eval_state(pTHX_ regmatch_info *const reginfo)
         if (RXp_MATCH_COPIED(rex))
             eval_state->subbeg_flags |= EVAL_STATE_SUBBEG_COPIED;
         eval_state->subbeg     = RXp_SUBBEG(rex);
+        eval_state->subvalid = rex->subvalid;
+        eval_state->subvalid_utf8 = rex->subvalid_utf8;
+        eval_state->subvalid_match_utf8 = rex->subvalid_match_utf8;
+        rex->subvalid = NULL;
         eval_state->sublen     = RXp_SUBLEN(rex);
         eval_state->suboffset  = RXp_SUBOFFSET(rex);
         eval_state->subcoffset = RXp_SUBCOFFSET(rex);
@@ -12297,6 +12555,10 @@ S_cleanup_regmatch_info_aux(pTHX_ void *arg)
 
         if (eval_state->subbeg_flags & EVAL_STATE_HAS_SUBBEG) {
             regexp * const rex = ReANY(eval_state->rx);
+            SvREFCNT_dec(rex->subvalid);
+            rex->subvalid = eval_state->subvalid;
+            rex->subvalid_utf8 = eval_state->subvalid_utf8;
+            rex->subvalid_match_utf8 = eval_state->subvalid_match_utf8;
             RXp_SUBBEG(rex) = eval_state->subbeg;
             RXp_SUBLEN(rex)     = eval_state->sublen;
             RXp_SUBOFFSET(rex)  = eval_state->suboffset;
@@ -13017,27 +13279,35 @@ Perl_reg_named_buff_fetch(pTHX_ REGEXP * const r, SV * const namesv,
     if (rx && RXp_PAREN_NAMES(rx)) {
         HE *he_str = hv_fetch_ent( RXp_PAREN_NAMES(rx), namesv, 0, 0 );
         if (he_str) {
+            const bool borrowed = rx->subvalid != NULL;
             IV i;
             SV* sv_dat = HeVAL(he_str);
             I32 *nums = (I32*)SvPVX(sv_dat);
             AV * const retarray = (flags & RXapif_ALL) ? newAV_alloc_x(SvIVX(sv_dat)) : NULL;
+            /* An invalid capture can raise a fatal warning during the fetch. */
+            if (borrowed && retarray)
+                sv_2mortal(MUTABLE_SV(retarray));
             for ( i = 0; i < SvIVX(sv_dat); i++ ) {
                 if ((I32)(rx->nparens) >= nums[i]
                     && RXp_OFFS_VALID(rx,nums[i]))
                 {
                     ret = newSVpvs("");
+                    if (borrowed)
+                        sv_2mortal(ret);
                     reg_numbered_buff_fetch_flags(r, nums[i], ret, REG_FETCH_ABSOLUTE);
                     if (!retarray)
-                        return ret;
+                        return borrowed ? SvREFCNT_inc_simple_NN(ret) : ret;
                 } else {
                     if (retarray)
-                        ret = newSV_type(SVt_NULL);
+                        ret = borrowed ? sv_newmortal() : newSV_type(SVt_NULL);
                 }
                 if (retarray)
-                    av_push_simple(retarray, ret);
+                    av_push_simple(retarray,
+                                   borrowed ? SvREFCNT_inc_simple_NN(ret) : ret);
             }
             if (retarray)
-                return newRV_noinc(MUTABLE_SV(retarray));
+                return borrowed ? newRV_inc(MUTABLE_SV(retarray))
+                                : newRV_noinc(MUTABLE_SV(retarray));
         }
     }
     return NULL;
@@ -13054,6 +13324,19 @@ Perl_reg_named_buff_exists(pTHX_ REGEXP * const r, SV * const key,
     if (rx && RXp_PAREN_NAMES(rx)) {
         if (flags & RXapif_ALL) {
             return hv_exists_ent(RXp_PAREN_NAMES(rx), key, 0);
+        } else if (rx->subvalid) {
+            /* Existence asks whether a capture participated, not for its text. */
+            HE *he = hv_fetch_ent(RXp_PAREN_NAMES(rx), key, 0, 0);
+            if (he) {
+                SV *data = HeVAL(he);
+                I32 *nums = (I32 *)SvPVX(data);
+                for (IV i = 0; i < SvIVX(data); i++) {
+                    if ((I32)rx->nparens >= nums[i]
+                        && RXp_OFFS_VALID(rx, nums[i]))
+                        return true;
+                }
+            }
+            return false;
         } else {
             SV *sv = CALLREG_NAMED_BUFF_FETCH(r, key, flags);
             if (sv) {
@@ -13219,7 +13502,7 @@ Perl_reg_numbered_buff_fetch_flags(pTHX_ REGEXP * const re, const I32 paren,
             goto ret_undef;
     }
 
-    if (!RXp_SUBBEG(rx))
+    if (!rx->subbeg && !rx->subvalid)
         goto ret_undef;
 
     if (n == RX_BUFF_IDX_CARET_FULLMATCH)
@@ -13230,15 +13513,18 @@ Perl_reg_numbered_buff_fetch_flags(pTHX_ REGEXP * const re, const I32 paren,
         && (i = RXp_OFFS_START(rx,0)) != -1)
     {
         /* $`, ${^PREMATCH} */
-        s = RXp_SUBBEG(rx);
+        s1 = 0;
+        t1 = i;
+        goto found_it;
     }
     else
     if ((n == RX_BUFF_IDX_POSTMATCH || n == RX_BUFF_IDX_CARET_POSTMATCH)
         && (t = RXp_OFFS_END(rx,0)) != -1)
     {
         /* $', ${^POSTMATCH} */
-        s = RXp_SUBBEG(rx) - RXp_SUBOFFSET(rx) + t;
-        i = RXp_SUBLEN(rx) + RXp_SUBOFFSET(rx) - t;
+        s1 = t;
+        t1 = RXp_SUBLEN(rx) + RXp_SUBOFFSET(rx);
+        goto found_it;
     }
     else /* when flags is true we do an absolute lookup, and compare against rx->nparens */
     if (inRANGE(n, 0, flags ? (I32)rx->nparens : logical_nparens)) {
@@ -13249,8 +13535,6 @@ Perl_reg_numbered_buff_fetch_flags(pTHX_ REGEXP * const re, const I32 paren,
                 ((t1 = RXp_OFFS_END(rx,true_parno)) != -1))
             {
                 /* $&, ${^MATCH}, $1 ... */
-                i = t1 - s1;
-                s = RXp_SUBBEG(rx) + s1 - RXp_SUBOFFSET(rx);
                 goto found_it;
             }
             else if (map) {
@@ -13266,6 +13550,10 @@ Perl_reg_numbered_buff_fetch_flags(pTHX_ REGEXP * const re, const I32 paren,
     }
 
   found_it:
+    if (rx->subvalid && !reg_capture_valid(re, s1, t1, TRUE))
+        goto ret_undef;
+    i = t1 - s1;
+    s = RXp_SUBBEG(rx) + s1 - RXp_SUBOFFSET(rx);
     assert(s >= RXp_SUBBEG(rx));
     assert((STRLEN)RXp_SUBLEN(rx) >= (STRLEN)((s - RXp_SUBBEG(rx)) + i) );
     if (i >= 0) {
@@ -13330,8 +13618,8 @@ Perl_reg_numbered_buff_length(pTHX_ REGEXP * const r, const SV * const sv,
     PERL_ARGS_ASSERT_REG_NUMBERED_BUFF_LENGTH;
 
     struct regexp *const rx = ReANY(r);
-    I32 i,j;
-    I32 s1, t1;
+    SSize_t i, j;
+    SSize_t s1, t1;
     I32 logical_nparens = rx->logical_nparens ? rx->logical_nparens : rx->nparens;
 
     if (   paren == RX_BUFF_IDX_CARET_PREMATCH
@@ -13357,7 +13645,7 @@ Perl_reg_numbered_buff_length(pTHX_ REGEXP * const r, const SV * const sv,
       case RX_BUFF_IDX_CARET_PREMATCH: /* ${^PREMATCH} */
       case RX_BUFF_IDX_PREMATCH:       /* $` */
         if ( (i = RXp_OFFS_START(rx,0)) != -1) {
-            if (i > 0) {
+            if (i > 0 || rx->subvalid) {
                 s1 = 0;
                 t1 = i;
                 goto getlen;
@@ -13369,7 +13657,7 @@ Perl_reg_numbered_buff_length(pTHX_ REGEXP * const r, const SV * const sv,
       case RX_BUFF_IDX_POSTMATCH:       /* $' */
         if ( (j = RXp_OFFS_END(rx,0)) != -1 ) {
             i = RXp_SUBLEN(rx) - j;
-            if (i > 0) {
+            if (i > 0 || rx->subvalid) {
                 s1 = j;
                 t1 = RXp_SUBLEN(rx);
                 goto getlen;
@@ -13401,6 +13689,8 @@ Perl_reg_numbered_buff_length(pTHX_ REGEXP * const r, const SV * const sv,
         return 0;
     }
   getlen:
+    if (rx->subvalid && !reg_capture_valid(r, s1, t1, TRUE))
+        return 0;
     if (i > 0 && RXp_MATCH_UTF8(rx)) {
         const char * const s = RXp_SUBBEG(rx) - RXp_SUBOFFSET(rx) + s1;
         const U8 *ep;

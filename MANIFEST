@@ -148,6 +148,7 @@ README.freebsd				Perl notes for FreeBSD
 README.haiku				Perl notes for Haiku
 README.hpux				Perl notes for HP-UX
 README.hurd				Perl notes for Hurd
+README.ios				Perl notes for iOS, Apple TV and Apple Watch
 README.irix				Perl notes for Irix
 README.jp				Perl for Japanese (in EUC-JP)
 README.ko				Perl for Korean (in EUC-KR)
@@ -1145,6 +1146,9 @@ cpan/File-Fetch/t/null_subclass.t	Test file related to File::Fetch
 cpan/File-Path/lib/File/Path.pm		Do things like 'mkdir -p' and 'rm -r'
 cpan/File-Path/t/FilePathTest.pm	See if File::Path works
 cpan/File-Path/t/Path.t			See if File::Path works
+cpan/File-Path/t/Path_chmod_swap.t	File-Path
+cpan/File-Path/t/Path_deep.t		File-Path
+cpan/File-Path/t/Path_long.t		File-Path
 cpan/File-Path/t/Path_root.t		See if File::Path works
 cpan/File-Path/t/Path_win32.t		See if File::Path works
 cpan/File-Path/t/taint.t		See if File::Path works with -T
@@ -1559,12 +1563,27 @@ cpan/JSON-PP/t/118_boolean_values.t			Test file related to JSON::PP
 cpan/JSON-PP/t/119_incr_parse_utf8.t			Test file related to JSON::PP
 cpan/JSON-PP/t/120_incr_parse_truncated.t		Test file related to JSON::PP
 cpan/JSON-PP/t/121_reentrant.t				JSON-PP
+cpan/JSON-PP/t/122_incr_max_size.t			JSON-PP
+cpan/JSON-PP/t/123_decode_scaling.t			JSON-PP
+cpan/JSON-PP/t/124_tag_depth.t				JSON-PP
+cpan/JSON-PP/t/125_bignum_output.t			JSON-PP
+cpan/JSON-PP/t/126_incr_numbers.t			JSON-PP
 cpan/JSON-PP/t/core_bools.t				Test file related to JSON::PP
 cpan/JSON-PP/t/gh_28_json_test_suite.t			Test file related to JSON::PP
 cpan/JSON-PP/t/gh_29_trailing_false_value.t		Test file related to JSON::PP
+cpan/JSON-PP/t/gh_54_context_sensitive_read_file.t	JSON-PP
+cpan/JSON-PP/t/gh_89_space_after_comma.t		JSON-PP
+cpan/JSON-PP/t/incr_nul.t				JSON-PP
+cpan/JSON-PP/t/incr_scalar_drain.t			JSON-PP
+cpan/JSON-PP/t/incr_wide_char.t				JSON-PP
+cpan/JSON-PP/t/large_input_error.t			JSON-PP
+cpan/JSON-PP/t/nonref_boolean.t				JSON-PP
 cpan/JSON-PP/t/rt_116998_wrong_character_offset.t	Test file related to JSON::PP
 cpan/JSON-PP/t/rt_122270_old_xs_boolean.t		Test file related to JSON::PP
 cpan/JSON-PP/t/rt_90071_incr_parse.t			Test file related to JSON::PP
+cpan/JSON-PP/t/surrogate_pair.t				JSON-PP
+cpan/JSON-PP/t/tag_encode.t				JSON-PP
+cpan/JSON-PP/t/unicode_escape.t				JSON-PP
 cpan/JSON-PP/t/zero-mojibake.t				Test file related to JSON::PP
 cpan/libnet/lib/Net/Cmd.pm		Module related to libnet
 cpan/libnet/lib/Net/Config.pm		Module related to libnet
@@ -1582,23 +1601,29 @@ cpan/libnet/lib/Net/POP3.pm		Module related to libnet
 cpan/libnet/lib/Net/SMTP.pm		Module related to libnet
 cpan/libnet/lib/Net/Time.pm		Module related to libnet
 cpan/libnet/Makefile.PL			libnet
-cpan/libnet/t/cmd_buffer_limits.t	libnet
-cpan/libnet/t/config.t			libnet
-cpan/libnet/t/datasend.t		libnet
-cpan/libnet/t/ftp.t			libnet
-cpan/libnet/t/hostname.t		libnet
-cpan/libnet/t/netrc.t			libnet
-cpan/libnet/t/nntp.t			libnet
+cpan/libnet/t/cmd_buffer_limits.t	Test file related to libnet
+cpan/libnet/t/config.t			Test file related to libnet
+cpan/libnet/t/config_setid.t		Test file related to libnet
+cpan/libnet/t/datasend.t		Test file related to libnet
+cpan/libnet/t/ftp.t			Test file related to libnet
+cpan/libnet/t/ftp_active_peer.t		Test file related to libnet
+cpan/libnet/t/ftp_starttls.t		Test file related to libnet
+cpan/libnet/t/hostname.t		Test file related to libnet
+cpan/libnet/t/netrc.t			Test file related to libnet
+cpan/libnet/t/nntp.t			Test file related to libnet
 cpan/libnet/t/nntp_ipv6.t		Test file related to libnet
 cpan/libnet/t/nntp_ssl.t		Test file related to libnet
+cpan/libnet/t/nntp_ssl_fail.t		Test file related to libnet
 cpan/libnet/t/pasv_address_validation.t	Test file related to libnet
 cpan/libnet/t/pop3_ipv6.t		Test file related to libnet
 cpan/libnet/t/pop3_ssl.t		Test file related to libnet
-cpan/libnet/t/require.t			libnet
-cpan/libnet/t/smtp.t			libnet
+cpan/libnet/t/require.t			Test file related to libnet
+cpan/libnet/t/smtp.t			Test file related to libnet
+cpan/libnet/t/smtp_addr.t		Test file related to libnet
 cpan/libnet/t/smtp_ipv6.t		Test file related to libnet
 cpan/libnet/t/smtp_ssl.t		Test file related to libnet
-cpan/libnet/t/time.t			libnet
+cpan/libnet/t/starttls_queue_flush.t	Test file related to libnet
+cpan/libnet/t/time.t			Test file related to libnet
 cpan/Locale-Maketext-Simple/lib/Locale/Maketext/Simple.pm	Locale::Simple
 cpan/Locale-Maketext-Simple/t/0-signature.t			Locale::Simple tests
 cpan/Locale-Maketext-Simple/t/1-basic.t				Locale::Simple tests
@@ -1723,6 +1748,7 @@ cpan/MIME-Base64/t/unicode.t			See whether MIME::Base64 works
 cpan/Module-Load/lib/Module/Load.pm		Module::Load
 cpan/Module-Load/t/01_Module-Load.t		Module::Load tests
 cpan/Module-Load/t/02_Module-Load.t		Module::Load tests
+cpan/Module-Load/t/03_inc-escape.t		Module::Load tests
 cpan/Module-Load/t/to_load/config_file		Module::Load tests
 cpan/Module-Load/t/to_load/LoadIt.pm		Module::Load tests
 cpan/Module-Load/t/to_load/LoadMe.pl		Module::Load tests
@@ -3533,6 +3559,8 @@ Cross/Makefile-cross-SH			Cross-compilation
 Cross/Makefile.SH.patch			Cross-compilation
 Cross/README				Cross-compilation
 Cross/README.new			Cross-compilation
+Cross/run-darwin-ios			iOS cross-compilation runner
+Cross/run-ios				iOS cross-compilation runner
 Cross/TODO				Cross-compilation
 Cross/warp				Cross-compilation
 cygwin/cygwin.c				Additional code for Cygwin port
@@ -5441,6 +5469,73 @@ hints/unicosmk.sh			Hints for named architecture
 hints/unisysdynix.sh			Hints for named architecture
 hints/utekv.sh				Hints for named architecture
 hints/vos.sh				Hints for named architecture
+ios/build.sh				iOS build script
+ios/core/ios_interpreter.c		iOS managed interpreter identity registry
+ios/core/ios_interpreter.h		iOS managed interpreter identity declarations
+ios/core/ios_interpreter_io.c		iOS interpreter-scoped IO context
+ios/core/ios_interpreter_io.h		iOS interpreter-scoped IO declarations
+ios/core/ios_perlio.c			iOS interpreter-scoped PerlIO endpoint layer
+ios/core/ios_perlio.h			iOS interpreter-scoped PerlIO declarations
+ios/core/ios_pseudofork.c		iOS pthread-backed pseudofork implementation
+ios/core/ios_pseudofork.h		iOS pthread-backed pseudofork declarations
+ios/ios/AppMain.h						iOS application entry point declarations
+ios/ios/AppMain.m						iOS application entry point
+ios/ios/CHANGES							iOS port changes
+ios/ios/CPAN/cb_common.pl					iOS CPAN integration helpers
+ios/ios/CPAN/ios.xs						iOS XS integration
+ios/ios/CPAN/lib/ios.pm						iOS XS integration module
+ios/ios/CPAN/lib/TAP/Parser/Iterator/iOS.pm			iOS TAP parser iterator
+ios/ios/CPAN/lib/TAP/Parser/SourceHandler/iOSExecutable.pm	iOS executable TAP source handler
+ios/ios/CPAN/lib/TAP/Parser/SourceHandler/iOSPerl.pm		iOS Perl TAP source handler
+ios/ios/CPAN/Makefile.PL					iOS CPAN integration build configuration
+ios/ios/CPAN/MANIFEST						iOS CPAN integration manifest
+ios/ios/CPAN/MANIFEST.SKIP					iOS CPAN integration manifest exclusions
+ios/ios/CPAN/META.yml						iOS CPAN integration metadata
+ios/ios/CPAN/README						iOS CPAN integration notes
+ios/ios/CPAN/t/00-signal-characterization.t			iOS interpreter signal routing tests
+ios/ios/CPAN/t/02-stdin-bytes.t					iOS byte-backed standard input test
+ios/ios/CPAN/t/03-time-hires-clock.t				iOS Time::HiRes clock tests
+ios/ios/CPAN/t/04-dynaloader.t					iOS DynaLoader import and runtime path test
+ios/ios/CPAN/t/05-piped-open.t					iOS piped-open failure tests
+ios/ios/CPAN/t/06-system-program.t				iOS system program selection test
+ios/ios/CPAN/t/07-readpipe-taint.t				iOS backtick taint tests
+ios/ios/CPAN/t/08-nested-user-props.t				iOS nested interpreter user property cache test
+ios/ios/CPAN/t/09-shell-quoting.t				iOS backtick and system() quoting test
+ios/ios/CPAN/t/10-pseudofork.t					iOS pthread pseudofork lifecycle and wait tests
+ios/ios/CPAN/t/12-interpreter-lifecycle.t			iOS interpreter lifecycle tests
+ios/ios/CPAN/t/13-logical-pid.t					iOS logical PID tests
+ios/ios/CPAN/t/14-is-simulator.t				iOS simulator detection test
+ios/ios/Info.plist						iOS application metadata
+ios/ios/ios.h							iOS application declarations
+ios/ios/NativeMethods.h						iOS native method declarations
+ios/ios/NativeMethods.m						iOS native methods
+ios/ios/PerlCtrl.h						iOS Perl controller declarations
+ios/ios/PerlCtrl.m						iOS Perl controller
+ios/ios/PerlImports.h						iOS Perl import declarations
+ios/ios/perlxsi.c						iOS XS initialization
+ios/ios/perlxsi.h						iOS XS initialization declarations
+ios/Makefile				iOS build configuration
+ios/test.sh				iOS test app
+ios/test/appletv-runner/Info.plist			iOS Apple TV test app
+ios/test/fix_ios_dylibs.pl				iOS test app
+ios/test/ios_harness					iOS test app
+ios/test/iphone-runner/Info.plist			iOS iPhone test app
+ios/test/iphone-runner/main.m				iOS iPhone test app
+ios/test/Makefile					iOS direct runner build
+ios/test/prepare-runtime.sh				iOS test app
+ios/test/t/deployment.t					iOS deployment test
+ios/test/t/harness-discovery.t				iOS harness discovery test
+ios/test/t/simulator-probe.t				iOS simulator Configure probe test
+ios/test/t/workflow.t					iOS workflow phase test
+ios/test/watch-runner/prepare-runtime.sh		iOS Watch test app
+ios/test/watch-runner/watch-main.c			iOS Watch test app
+ios/test/watch-runner/WatchRunner.h			iOS Watch test app
+ios/test/watch-runner/WatchRunner.m			iOS Watch test app
+ios/test/watch-runner/WatchRunner-Bridging-Header.h	iOS Watch test app
+ios/test/watch-runner/WatchRunnerApp.entitlements	iOS Watch test app
+ios/test/watch-runner/WatchRunnerApp.swift		iOS Watch test app
+ios/test/watch-runner/WatchRunnerExtension.entitlements	iOS Watch test app
+ios/test/watch-runner/WatchRunnerExtension-Info.plist	iOS Watch test app
 lib/_charnames.pm			Character names
 lib/AnyDBM_File.pm			Perl module to emulate dbmopen
 lib/AnyDBM_File.t			See if AnyDBM_File works
@@ -5519,6 +5614,7 @@ lib/integer.pm				For "use integer"
 lib/integer.t				For "use integer" testing
 lib/Internals.pod			Document the Internals namespace (implemented by universal.c)
 lib/Internals.t				For Internals::* testing
+lib/ios.pm				iOS tests XS support
 lib/less.pm				For "use less"
 lib/less.t				See if less support works
 lib/locale.pm				For "use locale"
@@ -5878,6 +5974,7 @@ pod/perl5452delta.pod			Perl changes in version 5.45.2
 pod/perl5453delta.pod			Perl changes in version 5.45.3
 pod/perl5454delta.pod			Perl changes in version 5.45.4
 pod/perl5455delta.pod			Perl changes in version 5.45.5
+pod/perl5456delta.pod			Perl changes in version 5.45.6
 pod/perl561delta.pod			Perl changes in version 5.6.1
 pod/perl56delta.pod			Perl changes in version 5.6
 pod/perl581delta.pod			Perl changes in version 5.8.1
@@ -6041,6 +6138,9 @@ Porting/manicheck				Check against MANIFEST
 Porting/manifest_lib.pl				Library for checking and sorting the MANIFEST
 Porting/manisort				Sort the MANIFEST
 Porting/merge-deltas.pl				Merge developments deltas into the final perldelta
+Porting/merge_driver_lib.pl			Shared code for the git merge drivers
+Porting/merge_maintainers			git merge driver for Porting/Maintainers.pl
+Porting/merge_manifest				git merge driver for MANIFEST
 Porting/mksample				Generate Porting/config_H and Porting/config.sh
 Porting/new-perldelta.pl			Generate a new perldelta
 Porting/newtests-perldelta.pl			Generate Perldelta stub for newly added tests
@@ -6053,12 +6153,14 @@ Porting/podtidy					Reformat pod using Pod::Tidy
 Porting/pumpkin.pod				Guidelines and hints for Perl maintainers
 Porting/README.pod				Outline of contents of Porting directory
 Porting/README.y2038				Perl notes for the 2038 fix
+Porting/release.pm				Helper class to manipulate Perl release versions
 Porting/release_announcement_template.txt
 Porting/release_managers_guide.pod		Release Manager's Guide
 Porting/release_schedule.pod			Schedule for future releases
 Porting/rt_list_patches				A tool to help you apply patches from RT
 Porting/security_template.pod			Template for vulnerability announcements
 Porting/sort_perldiag.pl			Keep our diagnostics orderly
+Porting/sponsors.yaml				Sponsors of the Perl Core Development Fund
 Porting/sync-with-cpan				Sync with CPAN
 Porting/test-dist-modules.pl			Test dist/ modules on currently active perl (used for CI)
 Porting/timecheck.c				Test program for the 2038 fix
@@ -6682,13 +6784,18 @@ t/porting/maintainers.t			Test that Porting/Maintainers.pl is up to date
 t/porting/makerel.t			Test that files used by Porting/makerel exist
 t/porting/manifest.t			Test that this MANIFEST file is well formed
 t/porting/merge-deltas.t		Test that the Porting/merge-deltas.pl script does its job
+t/porting/merge-drivers.t		Test the git merge drivers in a scratch repository
+t/porting/merge-maintainers.t		Test Porting/merge_maintainers
+t/porting/merge-manifest.t		Test Porting/merge_manifest
 t/porting/parser_order.t		Check parser C argument evaluation order
+t/porting/patchnum.t			Test make_patchnum.pl in a linked worktree
 t/porting/perlfunc.t			Test that Functions_pm.PL can parse perlfunc.pod
 t/porting/pod_rules.t			Check that various pod lists are consistent
 t/porting/podcheck.t			Test the POD of shipped modules is well formed
 t/porting/re_context.t			Check assumptions made by save_re_context()
 t/porting/readme.t			Check that all files in Porting/ are mentioned in Porting/README.pod
 t/porting/regen.t			Check that regen.pl doesn't need running
+t/porting/release.t			Tests for Porting/release.pm
 t/porting/ss_dup.t			Check that sv.c:ss_dup handles everything
 t/porting/symbol_visibility.dat		Data file for symbol_visibility.t
 t/porting/symbol_visibility.t		Check that symbols' visibility is correct
@@ -6701,6 +6808,7 @@ t/re/anyof.t				See if bracketed char classes [...] compile properly
 t/re/begin-once.t			Checking that /o freeze a variable in a RegExp
 t/re/bigfuzzy_not_utf8.t		Big and ugly tests not storable as UTF-8
 t/re/charset.t				See if regex modifiers like /d, /u work properly
+t/re/cow_subject.t			Scalar //g on subjects that needed copying for each match
 t/re/fold_grind.pl			Core file to see if regex case folding works properly
 t/re/fold_grind_8.t			Wrapper for fold_grind.pl for /l testing with a UTF-8 locale
 t/re/fold_grind_a.t			Wrapper for fold_grind.pl for /a testing
@@ -6709,9 +6817,12 @@ t/re/fold_grind_d.t			Wrapper for fold_grind.pl for /d testing
 t/re/fold_grind_l.t			Wrapper for fold_grind.pl for /l testing with a C locale
 t/re/fold_grind_T.t			Wrapper for fold_grind.pl for /l testing with a Turkic locale
 t/re/fold_grind_u.t			Wrapper for fold_grind.pl for /u testing
+t/re/gcopy.t				Test scalar /g capture preservation
 t/re/gh14081-assertion-failure.t	Test assertion failure
 t/re/keep_tabs.t			Tests where \t can't be expanded.
 t/re/no_utf8_pm.t			Verify utf8.pm doesn't get loaded unless required
+t/re/octal_backref.t			Octal escapes and backreferences after a branch reset
+t/re/offsets.t				Test capture offsets and their UTF-8 cache
 t/re/opt.t				Test regexp optimizations
 t/re/overload.t				Test against string corruption in pattern matches on overloaded objects
 t/re/pat.t				See if esoteric patterns work
@@ -6751,6 +6862,7 @@ t/re/regexp.t				See if regular expressions work
 t/re/regexp_noamp.t			See if regular expressions work with optimizations
 t/re/regexp_nonull.t			See if regexps work without trailing nulls
 t/re/regexp_normal.t			See if regexps work when expressions are normalized in various ways
+t/re/regexp_nostclass_match.t		See if regular expressions work without the stclass_match shortcut
 t/re/regexp_notrie.t			See if regular expressions work without trie optimisation
 t/re/regexp_qr.t			See if regular expressions work as qr//
 t/re/regexp_qr_embed.t			See if regular expressions work with embedded qr//
@@ -6762,6 +6874,8 @@ t/re/rxcode.t				See if /(?{ code })/ works
 t/re/script_run.t			See if script runs works
 t/re/speed.t				See if optimisations are keeping things fast
 t/re/speed_thr.t			ditto under threads
+t/re/stclass_match.t			Test stclass_match shortcut
+t/re/stclass_match_off.t		Test that ${^RE_NO_STCLASS_MATCH}=1 is effective
 t/re/stclass_threads.t			Test if stclass is preserved across threads
 t/re/subst.t				See if substitution works
 t/re/subst_amp.t			See if $&-related substitution works

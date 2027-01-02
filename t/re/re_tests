@@ -148,6 +148,27 @@ a[^]b]c	adc	y	$&	adc
 \b{ sb }		n	-	-
 \b{ wb }		n	-	-
 \b{wb}		n	-	-
+# Unicode boundary scans must try the end of a one-character subject.
+\b{lb}	a	y	$-[0]	1	-	line boundary at end of one-character subject
+\b{lb}	ab	y	$-[0]	2	-	line boundary at end of longer subject
+\b{wb}(?!.)	a	y	$-[0]	1	-	word boundary after one character
+\b{sb}(?![\s\S])	a	y	$-[0]	1	-	sentence boundary after one character
+\b{gcb}(?![\s\S])	a	y	$-[0]	1	-	grapheme boundary after one character
+\b{lb}\z	a	y	$-[0]	1	-	anchored line boundary control
+\b{wb}\z	a	y	$-[0]	1	-	anchored word boundary control
+\b{lb}	\x{100}	y	$-[0]	1	-	line boundary after one multibyte character
+\b{wb}(?![\s\S])	\x{100}	y	$-[0]	1	-	word boundary after one multibyte character
+\b{sb}(?![\s\S])	\x{100}	y	$-[0]	1	-	sentence boundary after one multibyte character
+\b{gcb}(?![\s\S])	\x{100}	y	$-[0]	1	-	grapheme boundary after one multibyte character
+\b{gcb}(?![\s\S])	\x{1F1E6}	y	$-[0]	1	-	grapheme boundary after one Regional Indicator
+\b{wb}(?![\s\S])	\x{1F1E6}	y	$-[0]	1	-	word boundary after one Regional Indicator
+\b{gcb}(?![\s\S])	\r\n	y	$-[0]	2	-	CRLF has no internal grapheme boundary
+\B{lb}(?![\s\S])	a	n	-	-	-	end is a line boundary
+\B{wb}(?![\s\S])	a	n	-	-	-	end is a word boundary
+\B{sb}(?![\s\S])	a	n	-	-	-	end is a sentence boundary
+\B{gcb}(?![\s\S])	a	n	-	-	-	end is a grapheme boundary
+\b{wb}(?:a(*SKIP)(*F)|\z)	a	y	$-[0]	1	-	skip can advance to the end boundary
+\b{wb}(?:a(*COMMIT)(*F)|\z)	a	n	-	-	-	commit forbids retrying at the end boundary
 \B		y	-	-
 \B{gcb}		y	-	-
 \B{ gcb }		y	-	-
@@ -1431,6 +1452,8 @@ foo(\R)bar	foo\rbar	y	$1	\r
 (\V)(\R)	foo\rbar	y	$1-$2	o-\r
 (\R)(\V)	foo\rbar	y	$1-$2	\r-b
 0|\R??\n0	\n\n	n	-	-	-	# GH17746: assertion failure
+\x{400}|\R??\r0	\r\r0	y	$&	\r\r0	-	GH #16990: UTF-8 pattern, non-UTF-8 subject
+\x{400}|\R??\r0	\r\r0\x{400}	y	$&	\r\r0	-	GH #16990: UTF-8 pattern and subject
 
 foo(\v+)bar	foo\r\n\x{85}\r\n\nbar	y	$1	\r\n\x{85}\r\n\n
 (\V+)(\v)	foo\r\n\x{85}\r\n\nbar	y	$1-$2	foo-\r
@@ -1717,6 +1740,13 @@ ab[c\\\](??{"x"})]{3}d	ab\\](d	y	-	-
 /st/i	\x{DF}\x{FB05}	y	$&	\x{FB05}
 /ssst/i	\x{DF}\x{FB05}	y	$&	\x{DF}\x{FB05}
 
+# Open bugs: a multi-character fold must also match when the pattern can
+# match it through an optional or alternative element
+/^ss?$/iu	\x{DF}	Ty	-	-	-	GH \#17285: optional second s still matches a sharp s
+/^(?:a|b|c|s)s$/iu	\x{DF}	Ty	-	-	-	GH \#17285: non-capturing alternation before s matches a sharp s
+/^[abcs]s$/iu	\x{DF}	Ty	-	-	-	GH \#17285: class before s matches a sharp s
+/^ff?i$/iu	\x{FB03}	Ty	-	-	-	GH \#17285: optional second f still matches the ffi ligature
+
 # [perl #101970]
 /[[:lower:]]/i	\x{100}	y	$&	\x{100}
 /[[:upper:]]/i	\x{101}	y	$&	\x{101}
@@ -1734,6 +1764,60 @@ ab[c\\\](??{"x"})]{3}d	ab\\](d	y	-	-
 # which is \p{Cased}, not \p{Alpha},
 /[[:lower:]]/i	\N{U+3400}	n	-	-
 /[[:upper:]]/i	\N{U+01BB}	n	-	-
+
+# Search hints must not bypass backtracking control verbs.
+(?:ab(*COMMIT))?xyz	ab xyz	n	-	-	-	optional commit before required literal
+(?:ab(*COMMIT))?xyz	abxyz	y	$&	abxyz	-	optional commit successful path
+(?:ab(*COMMIT)){0,2}xyz	ab xyz	n	-	-	-	bounded optional commit before required literal
+(?:(?:ab(*COMMIT))?)?xyz	ab xyz	n	-	-	-	nested optional commit
+(?:ab(*COMMIT)c?)?xyz	ab xyz	n	-	-	-	verb barrier survives a later verb-free quantifier
+(?:ab(*COMMIT)c?)?xyz	abxyz	y	$&	abxyz	-	verb-free quantifier after commit successful path
+(?:ab(*COMMIT)|cd)xyz	ab cdxyz	n	-	-	-	branch commit before required literal
+ab(*COMMIT)xyz	ab xyz	n	-	-	-	top-level commit control
+(*COMMIT)ab	xab	n	-	-	-	start class must not bypass commit
+(?:(*COMMIT)ab)?xyz	xyz	n	-	-	-	optional body must execute commit before failing
+(A(*COMMIT)|B)(A|B)D	ABCABD	n	-	-	-	GH #16625: commit in a branch before a later literal
+(?:A(*COMMIT)|B)[AB]D	ABCABD	n	-	-	-	GH #16625: commit before a class and a later literal
+(A(*COMMIT)|B)(A|B)D	ABD	y	$&	ABD	-	GH #16625: successful path
+(A(*COMMIT)|B)(A|B)D	CBAD	y	$&	BAD	-	GH #16625: successful path at a later start
+(?:A(*COMMIT)|B)[AB]D	CBAD	y	$&	BAD	-	GH #16625: class form at a later start
+aa(*SKIP)bc	aaabc	n	-	-	-	literal must not span skip
+aa(*SKIP)bc	aabc	y	$&	aabc	-	literal around skip successful path
+aa(*MARK:cut)(*SKIP:cut)bc	aaabc	n	-	-	-	literal must not span named skip
+a(*MARK:cut)a(*SKIP:cut)bc	aaabc	y	$&	aabc	-	named skip resumes at mark
+(?:ab(*SKIP)){2}xyz	abababxyz	n	-	-	-	quantified body retains skip state
+(?:ab(*SKIP)){0,2}xyz	abababxyz	y	$&	abxyz	-	bounded skip resumes after last completed iteration
+(?:(*SKIP)ab)?xyz	xyz	n	-	-	-	optional body must execute skip before failing
+(?:(*PRUNE)ab)?xyz	xyz	n	-	-	-	optional body must execute prune before failing
+(?:(*THEN)ab)?xyz	xyz	n	-	-	-	optional body must execute then before failing
+(?(DEFINE)(?<p>ab(*COMMIT)))(?&p)?xyz	ab xyz	n	-	-	-	commit in optional subpattern call
+\x{100}\x{100}(*SKIP)bc	\x{100}\x{100}\x{100}bc	n	-	-	-	UTF-8 literal must not span skip
+(?:\x{100}b(*COMMIT))?xyz	\x{100}b xyz	n	-	-	-	UTF-8 optional commit
+(?:1(*COMMIT)2)+.	1213	n	-	-	-	GH #14983: commit in a + group fires on backtracking
+(?:1(*COMMIT)2){1,}.	1213	n	-	-	-	GH #14983: commit in a {1,} group fires on backtracking
+(?:1(*COMMIT)2)+.	12123	y	$&	12123	-	GH #14983: successful path
+\A(?:.(*COMMIT))*c	abcd	n	-	-	-	GH #17074: commit in a * group fires on backtracking
+(a(*COMMIT)b){0}a(?1)|aac	aac	n	-	-	-	GH #16629: commit in a called {0} group
+(?(DEFINE)(a(*COMMIT)b))a(?1)|aac	aac	n	-	-	-	GH #18897: commit in a called DEFINE group
+(a(*COMMIT)b){0}a(?1)|aac	xaab	y	$&	aab	-	GH #16629: successful call path
+
+# Word boundaries after (*SKIP).
+\b(?:\w+=(*SKIP)(*F)|admin)\b	admin	y	$&	admin	-	bare deny word
+\b(?:\w+=(*SKIP)(*F)|admin)\b	role=admin	y	$&	admin	-	word boundary after skipped prefix
+/(?a)\b(?:\w+=(*SKIP)(*F)|admin)\b/	role=admin	y	$&	admin	-	ASCII word boundary after skipped prefix
+/(?u)\b(?:\w+=(*SKIP)(*F)|admin)\b/	role=admin	y	$&	admin	-	Unicode word boundary after skipped prefix
+/(?l)\b(?:\w+=(*SKIP)(*F)|admin)\b/	role=admin	y	$&	admin	-	locale word boundary after skipped prefix
+\b(?:\w+=(*MARK:prefix)(*SKIP:prefix)(*F)|admin)\b	role=admin	y	$&	admin	-	word boundary after named skip
+\b(?:\w+=(*SKIP)(*F)|admin)\b	role=administer	n	-	-	-	trailing word boundary is required
+\b(?:\w+(*SKIP)(*F)|admin)\b	roleadmin	n	-	-	-	skip does not create a word boundary
+\b(?:\w+=(*SKIP)(*F)|\x{100}dmin)\b	role=\x{100}dmin	y	$&	\x{100}dmin	-	Unicode word after skipped prefix
+/(?a)\b(?:\w+\x{100}(*SKIP)(*F)|admin)\b/	role\x{100}admin	y	$&	admin	-	ASCII boundary after skipped multibyte nonword
+\B(?:\w+=(*SKIP)(*F)|admin)	xrole=admin	n	-	-	-	skip does not create a non-boundary
+\B(?:\w+(*SKIP)(*F)|admin)	xroleadmin	n	-	-	-	skipped word stays exempt
+\B(?:=a(*SKIP)(*F)|dmin)	==admin	y	$&	dmin	-	non-boundary after skipped word character
+\B(?:=\x{100}(*SKIP)(*F)|dmin)	==\x{100}dmin	y	$&	dmin	-	non-boundary after skipped multibyte word character
+\b(?:a!(*SKIP)(*F)|\z)	a!	n	-	-	-	no word boundary at end after skipped nonword
+\B(?:!a(*SKIP)(*F)|\z)	!!a	n	-	-	-	no non-boundary at end after skipped word
 
 # [perl #110648]
 [^\p{Alphabetic}]	\x{100}	n	-	-
@@ -1896,6 +1980,10 @@ a?\R	a\n	y	$&	a\n
 ((A(*PRUNE)B|A(*PRUNE)D|A(*PRUNE)C))	AC	n	-	-
 ((A(*PRUNE)B|A(*PRUNE)C|A(*PRUNE)D))	AC	n	-	-
 
+# Open bugs: precedence of stacked backtracking verbs
+aaaaa(*COMMIT)(*PRUNE)b|a+c	aaaaaac	Ty	$-[0]-$+[0]	2-7	-	GH \#12853: (*PRUNE) after (*COMMIT) acts as (*PRUNE) alone
+aaaaa(*PRUNE)b|a+c	aaaaaac	y	$-[0]-$+[0]	2-7	-	GH \#12853: control without the leading (*COMMIT)
+
 A+?(*THEN)BC	AAABC	y	$&	ABC
 A+?(*PRUNE)BC	AAABC	y	$&	ABC
 A+(*THEN)BC	AAABC	y	$&	AAABC
@@ -1910,6 +1998,11 @@ A+(*PRUNE)BC(?{})	AAABC	y	$&	AAABC
 /[#]b/x	a#b	y	$&	#b
 /[#](?{})/x	a#b	y	$&	#
 /[#](??{'b'})/x	a#b	y	$&	#b
+
+# Open bugs: \Q...\E under /x
+/^\Qa#b\E$/x	a#b	Ty	-	-	-	GH \#13257: a hash quoted by \Q is literal under /x
+/^\Qa#\Eb$/x	a#b	Ty	-	-	-	GH \#13257: text after \E stays part of the pattern under /x
+
 /(?#)(?{})b/	a#b	y	$&	b
 /(?#)(??{'b'})/	a#b	y	$&	b
 /[(?#](?{})b/	a#b	y	$&	#b
@@ -1923,6 +2016,18 @@ A+(*PRUNE)BC(?{})	AAABC	y	$&	AAABC
 (?:(a(*SKIP)b)){0}(?:(?1)|ac)	x	n	-	-
 # RT #119073: PCRE regression test: {0} => NOTHING optimization
 (?1)(?:(b)){0}	b	y	$&	b
+# A call to a fixed-width group runs it once, whatever the group's quantifier
+(?:(ab)){0}(?1)	ab	y	$&	ab
+(?:(ab)){0}(?1)	a	n	-	-
+(?:(ab)){0}x(?1){2}	xabab	y	$&	xabab
+(?:(ab)){0}x(?1)+y	xababy	y	$&	xababy
+(?:(ab)){0}(?1)	ab	y	[$1]	[]
+(?<n>ab){0}(?&n)	ab	y	$&	ab
+(?:(ab)){0}?(?1)	ab	y	$&	ab
+(?:(ab))??x(?1)	xab	y	$&	xab
+(?1)x(?:(ab))??	abx	y	$&	abx
+(?:(ab)){2}x(?1)	ababxab	y	$&	ababxab
+(?:(a[bc])){0}(?1)(?1)	abac	y	$&	abac
 # RT #120041
 ^A*\z		y	$&	
 /\N* /x	ab	y	$&	ab	         # Under /x was ignoring the '*'
@@ -1996,6 +2101,10 @@ A+(*PRUNE)BC(?{})	AAABC	y	$&	AAABC
 foo(*ACCEPT:foo)	foo	y	$::REGMARK	foo
 (foo(*ACCEPT:foo))	foo	y	$::REGMARK	foo
 A(*FAIL:foo)[BC]	A	n	$::REGERROR	foo
+
+# Open bugs: $REGMARK after a successful match
+\A(?>(*:A)a)((*:B)x|)	ab	Ty	$::REGMARK	A	-	GH \#16634: a mark in an atomic group on the successful path sets $REGMARK
+\A(?>(*:A)a)((*:B)x|)	ax	y	$::REGMARK	B	-	GH \#16634: control where the later mark is on the successful path
 
 \N(?#comment){SPACE}	A	c	-	Missing braces on \\N{}
 ab(?#Comment){2}c	abbc	y	$&	abbc
@@ -2085,6 +2194,7 @@ AB\s+\x{100}	AB \x{100}X	y	-	-
 /(A(A|B(*ACCEPT)|C)+D)(E)/	ABDE	y	$&	AB	-	# ACCEPT with CurlyM optimization GH #19484
 /(A(A|B(*ACCEPT)|C)+D)(E)/	ABCDE	y	$1-$2	AB-B	-	# ACCEPT with CurlyM optimization GH #19484
 /(A(A|B(*ACCEPT)|C)+D)(E)/	ABCDE	y	$&	AB	-	# ACCEPT with CurlyM optimization GH #19484
+/((0(*ACCEPT)){6}((0))?0)?(?0)/	000000	y	$&-$1-$2	0-0-0	-	# ACCEPT in a CURLYM group before a recursion GH #16984
 /(A(A|B(*ACCEPT)|C)D)(E)/	ABDE	y	$1-$2	AB-B	-	# ACCEPT without CurlyM optimization
 /(A(A|B(*ACCEPT)|C)D)(E)/	ABDE	y	$&	AB	-	# ACCEPT without CurlyM optimization
 /(A(A|B(*ACCEPT)|C)D)(E)/	ABCDE	y	$1-$2	AB-B	-	# ACCEPT without CurlyM optimization
@@ -2128,6 +2238,7 @@ AB\s+\x{100}	AB \x{100}X	y	-	-
 ((?|(?<a>a)(?-1)|(?<b>b)(?-1)|(?<c>c)(?-1)))	aa 	y	$1	aa		# GH 20653
 ((?|(?<a>a)(?-1)|(?<b>b)(?-1)|(?<c>c)(?-1)))	bb 	y	$1	bb		# GH 20653
 ((?|(?<a>a)(?-1)|(?<b>b)(?-1)|(?<c>c)(?-1)))	cc 	y	$1	cc		# GH 20653
+^(.*)(?|(\#)(\s*)(if).*?|(foo)(\((?:(?>[^()]+)|(?-1))*\)))$	x foo(a(b)c)	y	$1-$2-$3	x -foo-(a(b)c)	-	GH #18271: (?-1) in a later branch of (?|...)
 
 (?|(a)|(b))	b	y	$+	b		# GH 20912
 (?|(a)(?{$::plus_got=$+})|(b)(?{$::plus_got=$+}))	b	y	$::plus_got	b		# GH 20912
@@ -2341,6 +2452,22 @@ b.*(*plb:(*plb:(.{4}))?(.{5})).$	abcde5678	y	${\(defined($1) ? $1 : q(undef))}:$
 b.*(*plb:(*plb:(.{4}))?(.{5})).$	abcdef5678	y	${\(defined($1) ? $1 : q(undef))}:$2	abcd:ef567	-	lookbehind without lookahead using long syntax
 b.*(*plb:(*plb:(.{4}))?(.{5})).$	abcdefg5678	y	${\(defined($1) ? $1 : q(undef))}:$2	bcde:fg567	-	lookbehind without lookahead using long syntax
 
+# Finite nested repeats must not wrap the floating substring's max offset.
+/^((a{0,2147483646}){0,2147483646}X){3}/m	XXX	y	$&	XXX
+/^((a{0,2147483646}){0,2147483646}X){3}/m	z\nXXX	y	$-[0]	2
+/^((a{0,2147483646}){0,2147483646}X){3}/m	XXY	n	-	-
+/^((a{0,2147483646}){0,2147483646}X){3}/m	aXaXaX	y	$&	aXaXaX
+/^((a{0,2}){0,2}X){3}/m	XXX	y	$&	XXX
+/^((a{0,2}){0,2}X){3}/m	z\naXaXaX	y	$&	aXaXaX
+
+# Nested repeats with a zero minimum can match just the final X.
+/^(((a{0,2147483646}){0,2147483646}){0,3}X)/m	X	y	$&	X
+/^(((a{0,2147483646}){0,2147483646}){0,3}X)/m	z\nX	y	$-[0]	2
+/^(((a{0,2147483646}){0,2147483646}){0,3}X)/m	Y	n	-	-
+/^(((a{0,2147483646}){0,2147483646}){0,3}X)/m	aaaX	y	$&	aaaX
+/^(((a{0,2}){0,2}){0,3}X)/m	X	y	$&	X
+/^(((a{0,2}){0,2}){0,3}X)/m	z\naaaX	y	$&	aaaX
+
 # GH #24915
 x+(?:b{2}){2}	xxbbbb	y	$&	xxbbbb	-	quantified sub-pattern after PLUS
 
@@ -2403,6 +2530,20 @@ a+X(*COMMIT)j	aXaXj	n	-	-	-	PLUS skip after (*COMMIT) [ASCII]
 \A(?:((aa){2}))*aa\z	aa	y	${\(defined($1) || defined($2) ? q(set) : q(undef))}	undef	-	multiple captures in a failed first iteration
 (?:(\x{100}\x{101}){2})*	\x{100}\x{101}	y	${\(defined($1) ? $1 : q(undef))}	undef	-	failed UTF-8 iteration must not leave a capture
 \A(?:([\x{100}-\x{103}]{2}){2})*\x{102}\x{102}\x{103}\x{103}\z	\x{100}\x{100}\x{101}\x{101}\x{102}\x{102}\x{103}\x{103}	y	$1	\x{101}\x{101}	-	UTF-8 backtracking restores the capture
+
+# Repeated fold candidates can have different encoded lengths
+/\x{29E}+/i	\x{29E}\x{29E}\x{29E}\x{29E}\x{29E}\x{29E}\x{29E}a	y	$+[0]	7	-	short fold run with one trailing byte
+/\x{29E}+/i	\x{A7B0}\x{A7B0}a	y	$+[0]	2	-	long fold run with one trailing byte
+/\x{29E}+/i	\x{29E}\x{29E}	y	$+[0]	2	-	short fold at end of subject
+/\x{29E}+/i	\x{A7B0}\x{A7B0}	y	$+[0]	2	-	long fold at end of subject
+/\x{A7B0}+/i	\x{A7B0}\x{29E}	y	$+[0]	2	-	mixed fold run ending in the shorter candidate
+/\x{A7B0}+/i	\x{29E}\x{A7B0}a	y	$+[0]	2	-	mixed fold run ending in the longer candidate
+/\x{29E}{1,3}/i	\x{29E}\x{A7B0}\x{29E}a	y	$+[0]	3	-	bounded fold run with one trailing byte
+/\x{29E}{1,2}/i	\x{29E}\x{A7B0}\x{29E}a	y	$+[0]	2	-	bounded fold run stops at its maximum
+/\x{29E}+\x{29E}a/i	\x{29E}\x{A7B0}\x{29E}a	y	$+[0]	4	-	backtracking after a mixed fold run
+/\x{29E}+/iaa	\x{29E}\x{A7B0}a	y	$+[0]	2	-	ASCII restriction permits these non-ASCII folds
+/\x{29E}+/i	\x{29E}a\x{A7B0}	y	$+[0]	1	-	fold run stops before a nonmatching character
+/\A\x{29E}+\z/i	\x{29E}a	n	-	-	-	trailing byte is not consumed by the fold run
 
 # Folded alternatives can lower the minimum and raise the maximum together
 /eeeeee|a\xB5\xDFSss/iu	??a\xB5\xDFSssabZ	y	$-[0]:$+[0]	2:8	-	AC ring covers the longest folded alternative
@@ -2467,6 +2608,45 @@ a+X(*COMMIT)j	aXaXj	n	-	-	-	PLUS skip after (*COMMIT) [ASCII]
 #
 # Be aware that the test infra counts blank lines and comment lines as a passing
 # test. Thus the test number corresponds to the line in the file.
+
+# An (*ACCEPT) inside a later alternation must not raise the minimum length
+# that an earlier (*ACCEPT) established.
+ab(*ACCEPT)(?:\d(*ACCEPT)|xy)zzzzzz	ab	y	$&	ab	-	earlier ACCEPT keeps the shorter minimum
+ab(*ACCEPT)(?:\d|xy)zzzzzz	ab	y	$&	ab	-	control without the second ACCEPT
+x?ab(*ACCEPT)(?:\d\d(*ACCEPT)|xy)zzzzzz	ab	y	$&	ab	-	earlier ACCEPT after an optional prefix
+ab(?:c(*ACCEPT)|defg)(?:\d\d(*ACCEPT)|xy)zzzzzz	abc	y	$&	abc	-	ACCEPT in an earlier alternation
+ab(?:c(*ACCEPT)|defg)(?:\d\d(*ACCEPT)|xy)zzzzzz	abdefg12	y	$&	abdefg12	-	ACCEPT in the later alternation
+ab(?:c(*ACCEPT)|defg)(?:\d\d(*ACCEPT)|xy)zzzzzz	ab	n	-	-	-	too short for either ACCEPT
+
+
+# Subpattern calls must account for multi-character folds in target groups.
+/(?1)(ss)/iu	\x{DF}\x{DF}	y	$&	\x{DF}\x{DF}	-	forward call matches ss against sharp s
+/(ss)(?1)/iu	\x{DF}\x{DF}	y	$&	\x{DF}\x{DF}	-	backward call matches ss against sharp s
+/(?&pair)(?<pair>ss)/iu	\x{DF}\x{DF}	y	$&	\x{DF}\x{DF}	-	named forward call matches ss against sharp s
+/(?1)(ss){2}/iu	\x{DF}\x{DF}\x{DF}	y	$&	\x{DF}\x{DF}\x{DF}	-	quantified folded target group
+/(?1)(ssss)/iu	\x{DF}\x{DF}\x{DF}\x{DF}	y	$&	\x{DF}\x{DF}\x{DF}\x{DF}	-	multiple folds in target group
+/(?1)(ss)/ia	\x{DF}\x{DF}	y	$&	\x{DF}\x{DF}	-	ASCII character classes allow Unicode literal folding
+/(?1)(ss)/iaa	\x{DF}\x{DF}	n	-	-	-	/aa keeps ASCII ss distinct from sharp s
+/(?1)(\x{17F}\x{17F})/iu	\x{DF}\x{DF}	y	$&	\x{DF}\x{DF}	-	UTF-8 folded target contracts to Latin1
+/(?1)(\x{FB00})/iu	\x{FB00}\x{FB00}	y	$&	\x{FB00}\x{FB00}	-	UTF-8 ligature target
+/(?1)(\x{DF})/iaa	\x{DF}\x{DF}	y	$&	\x{DF}\x{DF}	-	already classified unfolded multi-character fold
+/(?1)((?:s)s)/iu	\x{DF}\x{DF}	y	$&	\x{DF}\x{DF}	-	forward call into a fold split across two literals
+/((?:s)s)(?1)/iu	\x{DF}\x{DF}	y	$&	\x{DF}\x{DF}	-	backward call into a fold split across two literals
+/(?1)(s(?:s))/iu	\x{DF}\x{DF}	y	$&	\x{DF}\x{DF}	-	forward call into a fold split before its last literal
+/(?1)((?:s)(?:s)(?:s)(?:s))/iu	\x{DF}\x{DF}\x{DF}\x{DF}	y	$&	\x{DF}\x{DF}\x{DF}\x{DF}	-	forward call into folds split across four literals
+/(?1)((?:f)fi)/iu	\x{FB03}\x{FB03}	y	$&	\x{FB03}\x{FB03}	-	forward call into a three-character fold split in two
+/(?1)((?:f)(?:f)i)/iu	\x{FB03}\x{FB03}	y	$&	\x{FB03}\x{FB03}	-	forward call into a three-character fold split in three
+/(?&pair)(?<pair>(?:s)s)/iu	\x{DF}\x{DF}	y	$&	\x{DF}\x{DF}	-	named forward call into a split fold
+/(?1)((?:s)s)/iu	\x{DF}s	n	-	-	-	split fold still needs both halves
+/(?1)((?:s)s)/iaa	\x{DF}\x{DF}	n	-	-	-	/aa keeps a split ss distinct from sharp s
+/(?1)(_(?:s)s)x/iu	_\x{DF}_\x{DF}x	y	$&	_\x{DF}_\x{DF}x	-	split fold beside a non-folding literal
+
+
+# GH #17427: retry a floating substring search at successive line starts
+/^a.*long_string/m	a\x{100}\na\nb long_string\na long_string	y	$&	a long_string
+/^a.*long_string/m	a\x{100}\na\nb long_string\na short	n	-	-
+/^.*bar\s+long_string/m	\x{100}\nfoo long_string\nbar long_string	y	$-[0]	18
+/^(?{})a.*long_string/m	a\nb long_string\na long_string	y	$&	a long_string
 
 # Keep these lines at the end of the file
 # pat	string	y/n/etc	expr	expected-expr	skip-reason	comment

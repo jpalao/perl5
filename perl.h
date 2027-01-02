@@ -4334,7 +4334,26 @@ out there, Solaris being the most prominent.
 #endif
 
 #ifndef PERL_WAIT_FOR_CHILDREN
-#  define PERL_WAIT_FOR_CHILDREN	NOOP
+#  if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+void Perl_ios_pseudofork_join_all(pTHX_ PerlInterpreter *);
+void Perl_ios_pseudofork_record_exit_status(I32);
+int Perl_ios_pseudofork_get_exit_status(I32 *);
+int Perl_ios_interpreter_kill(pTHX_ Pid_t, int);
+Pid_t Perl_ios_interpreter_getpid(void);
+Pid_t Perl_ios_interpreter_native_pid(void);
+Pid_t Perl_ios_interpreter_native_ppid(void);
+void Perl_ios_interpreter_set_inherited_pid(Pid_t);
+void Perl_ios_interpreter_clear_inherited_pid(void);
+void Perl_ios_interpreter_set_inherited_parent_pid(Pid_t);
+void Perl_ios_interpreter_clear_inherited_parent_pid(void);
+Pid_t Perl_ios_interpreter_getppid(void);
+int Perl_ios_interpreter_consume_termination(void);
+void Perl_ios_pseudofork_dispatch_parent_events(pTHX);
+#    define PERL_WAIT_FOR_CHILDREN \
+        Perl_ios_pseudofork_join_all(aTHX_ my_perl)
+#  else
+#    define PERL_WAIT_FOR_CHILDREN	NOOP
+#  endif
 #endif
 
 /* the traditional thread-unsafe notion of "current interpreter". */
@@ -5288,8 +5307,8 @@ Gid_t getegid (void);
 #  define DEBUG_Kv_TEST DEBUG_Kv_TEST_
 #  define DEBUG_yv_TEST DEBUG_yv_TEST_
 
-#  define PERL_DEB(a)                  a
-#  define PERL_DEB2(a,b)               a
+#  define PERL_IF_DEBUGGING(a)         a
+#  define PERL_IF_DEBUGGING_ELSE(a,b)  a
 #  define PERL_DEBUG(a) if (PL_debug)  a
 #  define DEBUG_p(a) if (DEBUG_p_TEST) a
 #  define DEBUG_s(a) if (DEBUG_s_TEST) a
@@ -5427,8 +5446,8 @@ Gid_t getegid (void);
 #  define DEBUG_Kv_TEST (0)
 #  define DEBUG_yv_TEST (0)
 
-#  define PERL_DEB(a)
-#  define PERL_DEB2(a,b)               b
+#  define PERL_IF_DEBUGGING(a)
+#  define PERL_IF_DEBUGGING_ELSE(a,b)   b
 #  define PERL_DEBUG(a)
 #  define DEBUG_p(a)
 #  define DEBUG_s(a)
@@ -5476,6 +5495,88 @@ Gid_t getegid (void);
  * could be a race */
 #define PERL_K_SUFFIXa(locked, m, x, r)                                     \
                             ((locked) ? "" : "?"), (m)->readers_count, x, r
+
+/*
+=for apidoc_section $debugging
+=for apidoc mu||PERL_IF_DEBUGGING|code
+
+A macro which is executed only when DEBUGGING is enabled.
+Functionally identical to
+
+ #ifdef DEBUGGING
+   code
+ #endif
+
+but prettier. This macro is useful for declaring variables that are
+only used on DEBUGGING builds. Note that what this macro does is
+determined at compile time, if you want a run time equivalent then
+use C<PERL_DEBUG()> instead.
+
+=for apidoc mu||PERL_IF_DEBUGGING_ELSE|code_debugging|code_nondebugging
+
+A macro way of expressing different code that should be compiled
+depending on whether DEBUGGING is enabled. Functionally identical
+to
+
+ #ifdef DEBUGGING
+   code_debugging
+ #else
+   code_nondebugging
+ #endif
+
+but prettier.
+
+=for apidoc mu||PERL_DEBUG|code
+A macro way of expressing code that will only be executed when the run
+time internal variable PL_debug is non-zero.
+
+=for apidoc mu||DEBUG_A|code
+=for apidoc_item mu||DEBUG_B|code
+=for apidoc_item mu||DEBUG_C|code
+=for apidoc_item mu||DEBUG_c|code
+=for apidoc_item mu||DEBUG_D|code
+=for apidoc_item mu||DEBUG_f|code
+=for apidoc_item mu||DEBUG_i|code
+=for apidoc_item mu||DEBUG_L|code
+=for apidoc_item mu||DEBUG_l|code
+=for apidoc_item mu||DEBUG_Lv|code
+=for apidoc_item mu||DEBUG_m|code
+=for apidoc_item mu||DEBUG_o|code
+=for apidoc_item mu||DEBUG_P|code
+=for apidoc_item mu||DEBUG_p|code
+=for apidoc_item mu||DEBUG_Pv|code
+=for apidoc_item mu||DEBUG_q|code
+=for apidoc_item mu||DEBUG_R|code
+=for apidoc_item mu||DEBUG_r|code
+=for apidoc_item mu||DEBUG_S|code
+=for apidoc_item mu||DEBUG_s|code
+=for apidoc_item mu||DEBUG_T|code
+=for apidoc_item mu||DEBUG_t|code
+=for apidoc_item mu||DEBUG_u|code
+=for apidoc_item mu||DEBUG_X|code
+=for apidoc_item mu||DEBUG_x|code
+=for apidoc_item mu||DEBUG_Xv|code
+=for apidoc_item mu||DEBUG_y|code
+=for apidoc_item mu||DEBUG_yv|code
+
+These are debugging macros similar to PERL_DEBUG() but which test
+which flags in PL_debug have been set. Each letter corresponds to
+a mode exposed by the -D option to perl. These macros only execute
+when DEBUGGING is enabled, and when the appropriate debug mode
+has been enabled on the command line.
+
+See L<perlrun> for details on the meaning of the different
+switches.
+
+=cut
+*/
+
+#ifndef PERL_CORE
+/* Compatibility for XS modules that use the old macro names. */
+#  define PERL_DEB(a)     PERL_IF_DEBUGGING(a)
+#  define PERL_DEB2(a,b)  PERL_IF_DEBUGGING_ELSE(a,b)
+#endif
+
 
 #define DEBUG_SCOPE(where) \
     DEBUG_l( \
@@ -5776,7 +5877,7 @@ typedef bool (*destroyable_proc_t) (pTHX_ SV *sv);
 typedef void (*despatch_signals_proc_t) (pTHX);
 typedef void (*shutdown_proc_t)();
 
-#if defined(__DYNAMIC__) && defined(PERL_DARWIN) && defined(PERL_CORE)
+#if defined(__DYNAMIC__) && defined(PERL_DARWIN) && defined(PERL_CORE) && !PERL_IOS
 #  include <crt_externs.h>	/* for the env array */
 #  define environ (*_NSGetEnviron())
 #elif defined(USE_ENVIRON_ARRAY) && !defined(environ)
@@ -8949,6 +9050,25 @@ C<strtoul>.
  * massively.
  */
 
+#ifndef PERL_MICRO
+#  ifndef PERL_ASYNC_CHECK
+#    if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+#      define PERL_ASYNC_CHECK() \
+                do { \
+                    if (UNLIKELY(Perl_ios_interpreter_consume_termination())) { \
+                        PL_exit_flags |= PERL_EXIT_EXPECTED; \
+                        my_exit(0); \
+                    } \
+                    Perl_ios_pseudofork_dispatch_parent_events(aTHX); \
+                    if (UNLIKELY(PL_sig_pending)) \
+                        PL_signalhook(aTHX); \
+                } while (0)
+#    else
+#      define PERL_ASYNC_CHECK() \
+                if (UNLIKELY(PL_sig_pending)) PL_signalhook(aTHX)
+#    endif
+#  endif
+#endif
 #ifndef PERL_ASYNC_CHECK
 #define PERL_ASYNC_CHECK() if (UNLIKELY(PL_sig_pending)) PL_signalhook(aTHX)
 #endif

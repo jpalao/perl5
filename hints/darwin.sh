@@ -26,43 +26,8 @@ esac
 
 # finite() deprecated in 10.9, use isfinite() instead.
 case "$osvers" in
-[1-8].*) ;;
+[1-12].*) ;;
 *) d_finite='undef' ;;
-esac
-
-# This was previously used in all but causes three cases
-# (no -Ddprefix=, -Dprefix=/usr, -Dprefix=/some/thing/else)
-# but that caused too much grief.
-# vendorlib="/System/Library/Perl/${version}"; # Apple-supplied modules
-
-case "$darwin_distribution" in
-$define) # We are building/replacing the built-in perl
-	prefix='/usr';
-	installprefix='/usr';
-	bin='/usr/bin';
-	siteprefix='/usr/local';
-	# We don't want /usr/bin/HEAD issues.
-	sitebin='/usr/local/bin';
-	sitescript='/usr/local/bin';
-	installusrbinperl='define'; # You knew what you were doing.
-	privlib="/System/Library/Perl/${version}";
-	sitelib="/Library/Perl/${version}";
-	vendorprefix='/';
-	usevendorprefix='define';
-	vendorbin='/usr/bin';
-	vendorscript='/usr/bin';
-	vendorlib="/Network/Library/Perl/${version}";
-	# 4BSD uses ${prefix}/share/man, not ${prefix}/man.
-	man1dir='/usr/share/man/man1';
-	man3dir='/usr/share/man/man3';
-	# But users' installs shouldn't touch the system man pages.
-	# Transient obsoleted style.
-	siteman1='/usr/local/share/man/man1';
-	siteman3='/usr/local/share/man/man3';
-	# New style.
-	siteman1dir='/usr/local/share/man/man1';
-	siteman3dir='/usr/local/share/man/man3';
-	;;
 esac
 
 ##
@@ -268,6 +233,16 @@ add_macosx_version_min () {
   esac
 }
 
+# Mobile targets must not use the host's macOS version.
+case "$targetrun" in
+darwin-ios)
+   lddlflags="${ldflags} -bundle -undefined dynamic_lookup"
+   # Newer SDKs export these only for OS releases above our deployment
+   # targets, so the link-only probe finds them but headers hide them.
+   d_dup3='undef'
+   d_pipe2='undef'
+   ;;
+*)
 # Perl bundles do not expect two-level namespace, added in Darwin 1.4.
 # But starting from perl 5.8.1/Darwin 7 the default is the two-level.
 case "$osvers" in  # Note: osvers is the kernel version, not the 10.x
@@ -352,6 +327,8 @@ EOM
 
    ;;
 esac
+   ;;
+esac
 
 # Darwin's querylocale() has races
 ccflags="$ccflags -DNO_THREAD_SAFE_QUERYLOCALE"
@@ -375,7 +352,7 @@ ldlibpthname='DYLD_LIBRARY_PATH';
 # 'false' is the default value.  Use Configure -Duseshrplib to override.
 
 cat > UU/archname.cbu <<'EOCBU'
-# This script UU/archname.cbu will get 'called-back' by Configure 
+# This script UU/archname.cbu will get 'called-back' by Configure
 # after it has otherwise determined the architecture name.
 case "$ldflags" in
 *"-flat_namespace"*) ;; # Backward compat, be flat.
@@ -422,7 +399,7 @@ EOM
     ;;
     esac
 
-    case `uname -p` in 
+    case `uname -p` in
     powerpc) arch=ppc64 ;;
     i386) arch=x86_64 ;;
     arm) arch=arm64 ;;

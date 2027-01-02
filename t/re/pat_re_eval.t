@@ -25,14 +25,51 @@ BEGIN {
 our @global;
 
 
-plan tests => 556;  # Update this when adding/deleting tests.
-
 run_tests() unless caller;
 
 # test that runtime code without 'use re eval' is trapped
 
 sub norun {
-    like($@, qr/Eval-group not allowed at runtime/, @_);
+    like($@,
+         qr{\AEval-group not allowed at runtime by default \(see perlre\) in regex m/},
+         @_);
+}
+
+# Run a program that is known to crash in a separate perl. It passes when
+# the program is not killed by a signal and reports no failed assertion
+# or panic. Ordinary compile or runtime errors are allowed, since these
+# tests only record that the program must not crash.
+#
+# When the shell that runperl uses does not exec the child, a signal shows
+# as an exit status of 128 plus the signal number. A die can also exit
+# above 128, since it exits with $! when that is set. The END block put
+# in front of each program turns any perl-level exit above 128 into 255.
+# A program killed by a signal never runs END, so an exit status from 129
+# to 192 can then only be a signal reported by the shell.
+#
+# On Windows a crash is only an exit status and cannot be told apart from
+# an ordinary error, so these tests could pass there by accident. Embedded
+# iOS runperl has no native-process isolation for crashes. Skip this test.
+
+sub runs_without_crash {
+    my ($prog, $name) = @_;
+    local $::Level = $::Level + 1;
+
+    SKIP: {
+        skip "a crash cannot be detected reliably on Windows", 1
+            if $^O eq 'MSWin32';
+        skip "crash tests require native-process isolation", 1
+            if $^O =~ /darwin-ios/;
+
+        my $out = fresh_perl("END { \$? = 255 if \$? > 128 }\n$prog", {});
+        my $status = $?;
+        my $signal = $status & 127;
+        my $exit = $status >> 8;
+        my $crashed = $signal || ($exit > 128 && $exit <= 192);
+
+        ok(!$crashed && $out !~ /Assertion .* failed|\bpanic:/, $name)
+            or diag("status $status: $out");
+    }
 }
 
 #
@@ -1094,6 +1131,24 @@ for ($good, $bad) {
 CODE
     }
 
+    {
+        # The match op inside the code block holds a copy of the qr//,
+        # which in turn holds the CV that contains the op, so freeing
+        # the qr// at global destruction frees the op too. This can fail
+        # only on threaded builds, where the op's regexp lives in a
+        # PL_regex_padav slot, and perl_destruct() frees those slots
+        # only at a nonzero destruct level. Set the level here rather
+        # than rely on the test driver: t/TEST sets it, t/harness does
+        # not.
+        local $ENV{PERL_DESTRUCT_LEVEL} = 2;
+        fresh_perl_is(<<'CODE', "ran", {},
+our $qr;
+$qr = qr/a(?{ "b" =~ $qr; print "ran" })/;
+"a" =~ $qr;
+CODE
+            'qr// matched against in its own code block frees cleanly');
+    }
+
     # check that the optimiser is applied to code blocks: see if aelem has
     # been converted to aelemfast
 
@@ -1489,6 +1544,21 @@ CODE
         is($got, "[A-[X-,X-,XY,XY],A-,AB,AB]", "GH22869");
     }
 
+    # GH #17052: a code block inside a quantified group calls a sub that
+    # runs a different pattern containing a code block. $1 and $^N in the
+    # later iterations used to see the inner match ("A") instead of the
+    # outer one.
+
+    {
+        my $inner = sub { "A" =~ /(.)(?{})/ };
+
+        my (@one, @caret_n);
+        "xyz" =~ /(?:(.)(?{ push @one, $1; push @caret_n, $^N; $inner->() }))*/;
+
+        is("@one",     "x y z", 'GH #17052: $1 after a nested match');
+        is("@caret_n", "x y z", 'GH #17052: $^N after a nested match');
+    }
+
     # GH #16197
     # A subpattern, i.e. (??{...}) or (?&...), when combined with
     # a cut, (?>...), caused the savestack to be prematurely unwound,
@@ -1536,6 +1606,91 @@ CODE
         }
     }
 
+    # Open bugs in code blocks. Each is marked TODO until it is fixed.
+
+    {
+        # A code block interpolated at run time under use re 'eval' must
+        # see the compile-time hints, here the \N{} name lookup.
+        use re 'eval';
+        use charnames ':full';
+
+        our $gh20950 = "";
+        my $block = q<(?{ $gh20950 = "\N{COMMA}" })>;
+
+        local $::TODO = "GH #20950";
+        my $ok = eval { "a" =~ /a$block/; 1 };
+        ok($ok, 'GH #20950: \N{} in a runtime code block compiles')
+            or diag("error: $@");
+        is($gh20950, ",", 'GH #20950: \N{} in a runtime code block resolves');
+    }
+
+    # Crashes, assertion failures and panics, each run in its own perl.
+
+    {
+        # The code blocks of a pattern reused through the empty pattern
+        # run with the pad of the sub or eval that reuses it.
+        local $::TODO = "GH #15906, GH #16470, GH #16866";
+
+        runs_without_crash(<<~'PROG', 'GH #15906: m// in another sub reuses a pattern with a code block');
+            $_ = "";
+            my $test = 1;
+            /(?{ "$test\n" })/;
+            sub f { m//; }
+            f();
+            PROG
+
+        runs_without_crash(<<~'PROG', 'GH #16470: m// in an eval reuses a pattern with a code block');
+            my $a = "";
+            m/(?{"A$a"})/;
+            eval "m//";
+            PROG
+
+        runs_without_crash(<<~'PROG', 'GH #16866: // in a sub reuses a pattern whose code block calls caller');
+            s/((?{caller}))//;
+            foreach $_ (0) { foo() }
+            sub foo { // }
+            PROG
+    }
+
+    {
+        local $::TODO = "GH #15841";
+        runs_without_crash(<<~'PROG', 'GH #15841: return in an interpolated block of a runtime qr// with a code block');
+            qr!@{return%0}0[(?{!
+            PROG
+    }
+
+    {
+        local $::TODO = "GH #16878";
+        runs_without_crash(<<~'PROG', 'GH #16878: (??{}) assigns a new qr// through the REGEXP of another');
+            $t = qr{(?{ })};
+            /(??{ $$t = qr{$t-} })/;
+            PROG
+    }
+
+    # These only fail an assertion, and a perl built without DEBUGGING
+    # runs them silently. Skip them there so they cannot pass by accident.
+
+    SKIP: {
+        skip "assertion failures need a DEBUGGING perl", 3
+            unless $Config{ccflags} =~ /(?<!\S)-DDEBUGGING(?!\S)/;
+
+        local $::TODO = "GH #15051, GH #16867, GH #16876";
+
+        runs_without_crash(<<~'PROG', 'GH #15051: qr// with a code block and a slice of @0');
+            qr/(?{})@0{()}@0/;
+            PROG
+
+        runs_without_crash(<<~'PROG', 'GH #16867: a code block that declares a lexical sub');
+            s((?{my sub f})())00;
+            PROG
+
+        runs_without_crash(<<~'PROG', 'GH #16876: empty-pattern s/// in a code block of s///g on a number');
+            $x = 0;
+            $x =~ s{ x | (?{ s{}{x} }) }{}gx;
+            PROG
+    }
+
+    done_testing();
 } # End of sub run_tests
 
 1;

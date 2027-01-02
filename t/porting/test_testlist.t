@@ -4,6 +4,9 @@ BEGIN {
     require './t/test.pl';
 }
 
+skip_all("test discovery uses unavailable native process paths on iOS")
+    if $^O eq 'darwin-ios';
+
 use strict;
 use warnings;
 use File::Find;
@@ -218,7 +221,8 @@ sub find_in_manifest_but_missing {
         next if $file eq "t/test.pl"
              or $file!~m!(?:\.t|/test\.pl)\z!
              or (!$is_os2 and $file=~m!^(?:t/)?os2/!)
-             or (!$is_win32 and $file=~m!^(?:t/)?win32/!);
+             or (!$is_win32 and $file=~m!^(?:t/)?win32/!)
+             or $file=~m!^(?:ios/ios/CPAN/t|ios/test/t)/!;
         if ($file=~m!^(cpan|dist|ext/[^/]+)!) {
             my $path = $1;
             next unless $extension->{$path};

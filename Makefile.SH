@@ -363,20 +363,30 @@ PERL_EXE_LDFLAGS=$exeldflags
 	;;
 esac
 
-case "$usecrosscompile$perl" in
-define?*)
+case "X$hostperl" in
+X?*)
+	$spitshell >>$Makefile <<'!GROK!THIS!'
+PERL_EXE = perl$(EXE_EXT)
+RUN_PERL = $(LDLIBPTH) $(HOST_PERL) -Ilib -I.
+!GROK!THIS!
+	;;
+*)
+	case "$usecrosscompile$perl" in
+	define?*)
 	$spitshell >>$Makefile <<!GROK!THIS!
 # Macros to invoke a copy of our fully operational perl during the build.
 PERL_EXE = perl\$(EXE_EXT)
 RUN_PERL = \$(LDLIBPTH) \$(RUN) $perl\$(EXE_EXT)
 !GROK!THIS!
-	;;
-*)
+		;;
+	*)
 	$spitshell >>$Makefile <<!GROK!THIS!
 # Macros to invoke a copy of our fully operational perl during the build.
 PERL_EXE = perl\$(EXE_EXT)
 RUN_PERL = \$(LDLIBPTH) \$(RUN) ./perl\$(EXE_EXT) -Ilib -I.
 !GROK!THIS!
+		;;
+	esac
 	;;
 esac
 
@@ -409,7 +419,7 @@ $make_set_make
 !GROK!THIS!
 
 case "${osname}" in
-linux*|darwin)
+linux*|darwin*)
 $spitshell >>$Makefile <<!GROK!THIS!
 # If you're going to use valgrind and it can't be invoked as plain valgrind
 # then you'll need to change this, or override it on the make command line.
@@ -459,7 +469,7 @@ INSTALLPREFIXEXP = $prefix
 # $versiononly
 
 case "${osname}:${osvers}" in
-darwin:*)
+darwin*:*)
 $spitshell >>$Makefile <<EOF
 
 # Your locales are broken (osname $osname, osvers $osvers)
@@ -542,7 +552,8 @@ h = \
     perly.h pp.h \
     proto.h regcomp.h regcomp_internal.h regexp.h regexp_constants.h scope.h \
     sv.h thread.h unixish.h utf8.h warnings.h \
-    $(CONFIGH)
+    $(CONFIGH) ios/core/ios_interpreter.h ios/core/ios_pseudofork.h \
+    ios/core/ios_interpreter_io.h ios/core/ios_perlio.h
 
 c_base = \
     av.c builtin.c caretx.c class.c deb.c doio.c doop.c dquote.c dump.c \
@@ -551,7 +562,8 @@ c_base = \
     pp.c pp_ctl.c pp_hot.c pp_pack.c pp_sort.c pp_sys.c \
     reentr.c regcomp.c regcomp_debug.c regcomp_invlist.c regcomp_study.c \
     regcomp_trie.c regexec.c run.c scope.c sv.c taint.c time64.c toke.c \
-    universal.c utf8.c util.c \
+    universal.c utf8.c util.c ios_interpreter.c ios_interpreter_io.c \
+    ios_perlio.c ios_pseudofork.c \
     $(mallocsrc)
 
 !NO!SUBS!
@@ -583,6 +595,8 @@ common_objs = \
     regcomp_study$(OBJ_EXT) regcomp_trie$(OBJ_EXT) regexec$(OBJ_EXT) \
     run$(OBJ_EXT) scope$(OBJ_EXT) sv$(OBJ_EXT) taint$(OBJ_EXT) \
     time64$(OBJ_EXT) toke$(OBJ_EXT) utf8$(OBJ_EXT) util$(OBJ_EXT) \
+    ios_interpreter$(OBJ_EXT) ios_interpreter_io$(OBJ_EXT) \
+    ios_perlio$(OBJ_EXT) ios_pseudofork$(OBJ_EXT) \
     $(mallocobj) $(ARCHOBJS)
 
 miniperl_objs_nodt = $(mini_only_objs) $(common_objs) miniperlmain$(OBJ_EXT)
@@ -634,7 +648,7 @@ esac
 
 $spitshell >>$Makefile <<'!NO!SUBS!'
 
-perltoc_pod_prereqs = extra.pods pod/perl5456delta.pod pod/perlapi.pod pod/perlintern.pod pod/perlmodlib.pod pod/perluniprops.pod
+perltoc_pod_prereqs = extra.pods pod/perl5457delta.pod pod/perlapi.pod pod/perlintern.pod pod/perlmodlib.pod pod/perluniprops.pod
 generated_pods = pod/perltoc.pod $(perltoc_pod_prereqs)
 generated_headers = uudmap.h bitcount.h mg_data.h
 
@@ -682,7 +696,7 @@ lintflags = \
 	@echo `$(CCCMDSRC)` -S $*.c
 	@`$(CCCMDSRC)` -S $*.c
 
-all: $(FIRSTMAKEFILE) $(MINIPERL_EXE) $(generated_pods) $(private) $(unidatafiles) $(public) $(dynamic_ext) $(nonxs_ext) extras.make $(MANIFEST_SRT) common_build
+all: $(FIRSTMAKEFILE) $(MINIPERL_EXE) $(unidatafiles) $(generated_pods) $(private) $(public) $(dynamic_ext) $(nonxs_ext) extras.make $(MANIFEST_SRT) common_build
 	@echo " ";
 	@echo "	Everything is up to date. Type '$(MAKE) test' to run test suite."
 
@@ -773,6 +787,18 @@ $spitshell >>$Makefile <<'!NO!SUBS!'
 
 cygwin.c: cygwin/cygwin.c
 	$(LNS) cygwin/cygwin.c
+
+ios_pseudofork.c: ios/core/ios_pseudofork.c
+	$(LNS) ios/core/ios_pseudofork.c
+
+ios_interpreter.c: ios/core/ios_interpreter.c
+	$(LNS) ios/core/ios_interpreter.c
+
+ios_interpreter_io.c: ios/core/ios_interpreter_io.c
+	$(LNS) ios/core/ios_interpreter_io.c
+
+ios_perlio.c: ios/core/ios_perlio.c
+	$(LNS) ios/core/ios_perlio.c
 
 globals$(OBJ_EXT): $(generated_headers)
 
@@ -1001,6 +1027,16 @@ lib/buildcustomize.pl: $& $(miniperl_objs) write_buildcustomize.pl
 !NO!SUBS!
 		;;
 	darwin*)
+		if test "X$hostperl" != X; then
+			$spitshell >>$Makefile <<!GROK!THIS!
+lib/buildcustomize.pl: \$& \$(miniperl_dep) write_buildcustomize.pl
+	-@rm -f miniperl.xok
+	-@rm \$(MINIPERL_EXE)
+	\$(LNS) \$(HOST_PERL) \$(MINIPERL_EXE)
+	\$(LDLIBPTH) ./miniperl\$(HOST_EXE_EXT) -w -Ilib -Idist/Exporter/lib -MExporter -e '<?>' || sh -c 'echo >&2 Failed to build miniperl.  Please run make minitest; exit 1'
+	\$(MINIPERL) -f write_buildcustomize.pl 'osname' "$osname"
+!GROK!THIS!
+		else
 		case "$osvers" in
 		[1-6].*) ;;
 		*) case "$ldflags" in
@@ -1021,6 +1057,7 @@ lib/buildcustomize.pl: $& $(miniperl_objs) write_buildcustomize.pl
 	$(LDLIBPTH) ./miniperl$(HOST_EXE_EXT) -w -Ilib -Idist/Exporter/lib -MExporter -e '<?>' || sh -c 'echo >&2 Failed to build miniperl.  Please run make minitest; exit 1'
 	$(MINIPERL) -f write_buildcustomize.pl
 !NO!SUBS!
+		fi
 		;;
 	*)
 		if test "X$hostperl" != X; then
@@ -1063,7 +1100,7 @@ $(PERL_EXE): $& $(perlmain_dep) $(LIBPERL) $(static_ext) ext.libs $(PERLEXPORT) 
 !NO!SUBS!
         ;;
 
-	darwin)
+	darwin*)
 	    case "$useshrplib$osvers" in
 	    true1[5-9]*|true[2-9]*) $spitshell >>$Makefile <<'!NO!SUBS!'
 	$(SHRPENV) $(CC) -o perl $(PERL_EXE_LDFLAGS) $(CLDFLAGS) $(CCDLFLAGS) $(perlmain_objs) $(static_ext) $(LLIBPERL) `cat ext.libs` $(libs)
@@ -1123,7 +1160,7 @@ $(CONFIGPOD): config.sh $(MINIPERL_EXE) configpm Porting/Glossary lib/Config_git
 
 unidatafiles $(unidatafiles) pod/perluniprops.pod: uni.data
 
-uni.data: $(MINIPERL_EXE) $(CONFIGPM) lib/unicore/mktables $(nonxs_ext)
+uni.data: $(MINIPERL_EXE) $(CONFIGPM) lib/unicore/mktables
 	$(MINIPERL) lib/unicore/mktables -C lib/unicore -P pod -maketest -makenormtest -makelist -p
 #	Commented out so always runs, mktables looks at far more files than we
 #	can in this makefile to decide if needs to run or not
@@ -1143,9 +1180,9 @@ pod/perlintern.pod: $(MINIPERL_EXE) autodoc.pl embed.fnc
 pod/perlmodlib.pod: $(MINIPERL_EXE) pod/perlmodlib.PL MANIFEST
 	$(MINIPERL) pod/perlmodlib.PL -q
 
-pod/perl5456delta.pod: pod/perldelta.pod
-	$(RMS) pod/perl5456delta.pod
-	$(LNS) perldelta.pod pod/perl5456delta.pod
+pod/perl5457delta.pod: pod/perldelta.pod
+	$(RMS) pod/perl5457delta.pod
+	$(LNS) perldelta.pod pod/perl5457delta.pod
 
 extra.pods: $(MINIPERL_EXE)
 	-@test ! -f extra.pods || rm -f `cat extra.pods`
@@ -1401,8 +1438,8 @@ _mopup:
 	-rm -f perl.exp ext.libs $(generated_pods) uni.data $(mini_only_objs) pod/roffitall
 	-rm -f perl.export perl.dll perl.libexp perl.map perl.def
 	-rm -f *perl.xok .done_test_prep
-	-rm -f cygwin.c libperl*.def libperl*.dll cygperl*.dll *.exe.stackdump
-	-rm -f $(PERL_EXE) $(MINIPERL_EXE) $(LIBPERL) libperl.*
+	-rm -f cygwin.c ios_interpreter.c ios_pseudofork.c libperl*.def libperl*.dll cygperl*.dll *.exe.stackdump
+	-rm -f $(PERL_EXE) $(MINIPERL_EXE) $(LIBPERL) libperl.* microperl
 	-rm -f config.arch config.over $(DTRACE_H)
 
 _cleaner1:
@@ -1605,14 +1642,12 @@ test_prep test-prep: test_prep_pre \$(MINIPERL_EXE) \$(unidatafiles) \$(PERL_EXE
 	$to cpan/Module-Metadata/*
 	$to cpan/Term-Cap/test.pl
 	$to cpan/Pod-Usage/*
-	$to cpan/Pod-Parser/*
 	$to cpan/IO-Compress/*
 	$to cpan/HTTP-Tiny/lib/*
 	$to cpan/Filter-Util-Call/filter-util.pl
 	$to cpan/Digest-MD5/*
 	$to cpan/Digest-SHA/*
 	$to cpan/Test-Simple/*
-	$to cpan/Pod-Parser/lib/*
 	$to cpan/Test-Harness/*
 	$to cpan/Scalar-List-Utils/*
 	$to ext/IPC-Open3/*
@@ -1701,7 +1736,7 @@ $spitshell >>$Makefile <<'!NO!SUBS!'
 # minitest can't depend on lib/Config.pm because that might be where miniperl
 # is crashing.
 minitest_prep: $(MINIPERL_EXE)
-	-@test -f lib/Config.pm || $(MAKE) lib/Config.pm $(unidatafiles)
+	-@test -f lib/Config.pm || $(MAKE) lib/Config.pm $(unidatafiles) $(nonxs_ext)
 	@echo " "
 	@echo "You may see some irrelevant test failures if you have been unable"
 	@echo "to build lib/Config.pm, or the Unicode data files."

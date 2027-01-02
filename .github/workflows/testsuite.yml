@@ -79,7 +79,7 @@ jobs:
         env:
           GITHUB_CONTEXT: ${{ toJson(github) }}
         run: echo "$GITHUB_CONTEXT"
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 1000
       - name: git setup
@@ -187,7 +187,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgdbm-dev libdb-dev
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
         if: steps.ci_config.outputs.ci_skip_sanity != 'true'
@@ -267,13 +267,14 @@ jobs:
           - "-Accflags=-DNO_TAINT_SUPPORT"
           - "-DDEBUGGING -Accflags=-DPERL_RC_STACK"
           - "-Uusedl"
+          - "-Accflags=-DPERL_SAWAMPERSAND"
 
     steps:
       - name: Install System dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libgdbm-dev libdb-dev
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
       - name: git cfg
         run: |
           git config diff.renameLimit 999999
@@ -385,7 +386,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgdbm-dev libdb-dev
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
       - name: git cfg
         run: |
           git config diff.renameLimit 999999
@@ -423,8 +424,8 @@ jobs:
   # |_|_|_\__,_\__|\___/|___/
 
   smoke-macos-15:
-    name: "macOS (Sequoia) 15"
-    runs-on: macos-15
+    name: "macOS (Sequoia) 15 Intel"
+    runs-on: macos-15-intel
     timeout-minutes: 120
     needs: sanity_check
     if: (! cancelled() && (needs.sanity_check.outputs.run_all_jobs == 'true' || needs.sanity_check.outputs.ci_force_macos == 'true'))
@@ -433,11 +434,10 @@ jobs:
       fail-fast: false
       matrix:
         CONFIGURE_ARGS:
-          - "-Uusethreads"
-          - "-Duseithreads -Duseshrplib"
+          - "-Dusethreads"
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
       - name: Configure
         run: |
           sh ./Configure -des -Dusedevel ${{ matrix.CONFIGURE_ARGS }}
@@ -466,7 +466,7 @@ jobs:
 
     steps:
       - run: git config --global core.autocrlf false
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
       #- name: Install clcache
       #  shell: cmd
       #  run: |
@@ -522,7 +522,7 @@ jobs:
 
     steps:
       - run: git config --global core.autocrlf false
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
       - name: Install mingw-64
         run: |
           mkdir C:\perl_ci && cd C:\perl_ci
@@ -575,7 +575,7 @@ jobs:
       # we use Cygwin git, so no need to configure git here.
 
       - name: Set up Cygwin
-        uses: cygwin/cygwin-install-action@v3
+        uses: cygwin/cygwin-install-action@v7.0.0
         with:
           packages: >
               cygwin-devel gcc-core gcc-g++ make w32api-headers binutils libtool
@@ -668,7 +668,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgdbm-dev libdb-dev
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
       - name: git cfg
         run: |
           git config diff.renameLimit 999999
@@ -719,13 +719,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgdbm-dev libdb-dev
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
       - name: git cfg
         run: |
           git config diff.renameLimit 999999
       - name: Configure
         run: |
-          ./Configure -des -Dusedevel -Dcc="clang -fsanitize=address" -Dld="clang -fsanitize=address" ${{ matrix.CONFIGURE_ARGS }} -Dprefix="$HOME/perl-blead"
+          ./Configure -des -Dusedevel -Dcc="clang" -Dld="clang" -Accflags="-fsanitize=address -fsanitize-ignorelist=$PWD/asan_ignore -fno-omit-frame-pointer" -Aldflags="-fsanitize=address" -Alddlflags="-shared -fsanitize=address" ${{ matrix.CONFIGURE_ARGS }} -Dprefix="$HOME/perl-blead"
       - name: Build
         run: |
           PERL_DESTRUCT_LEVEL=2 make -j2 test_prep
@@ -734,9 +734,8 @@ jobs:
           ASAN_OPTIONS=detect_leaks=0 ./perl -Ilib -V
           ASAN_OPTIONS=detect_leaks=0 ./perl -Ilib -e 'use Config; print Config::config_sh'
       - name: Run Tests
-        # LeakSanitizer is disabled because it randomly crashes, see [gh #19189]
         run: |
-          ASAN_OPTIONS=detect_leaks=0 PERL_DESTRUCT_LEVEL=2 TEST_JOBS=2 ./perl t/harness
+          PERL_DESTRUCT_LEVEL=2 TEST_JOBS=2 ./perl t/harness
 
   #  ____  _____ ____  _        _   _ _   _ ___ ____ ___  ____  _____
   # |  _ \| ____|  _ \| |      | | | | \ | |_ _/ ___/ _ \|  _ \| ____|
@@ -760,14 +759,14 @@ jobs:
         # to give the best overview - "basic sanity" and "everything maxed out"
         CONFIGURE_ARGS:
           - "-Uusethreads"
-          - "-Dusethreads -Accflags=-DPURIFY -Dcc='gcc -fsanitize=address' -Dld='gcc -fsanitize=address'"
+          - "-Dusethreads -Accflags='-DPURIFY -fsanitize=address -fno-omit-frame-pointer' -Aldflags='-fsanitize=address' -Alddlflags='-shared -fsanitize=address'"
 
     steps:
       - name: Install System dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libgdbm-dev libdb-dev
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
       - name: git cfg
         run: |
           git config diff.renameLimit 999999
@@ -784,9 +783,8 @@ jobs:
           ASAN_OPTIONS=detect_leaks=0 ./perl -Ilib -V
           ASAN_OPTIONS=detect_leaks=0 ./perl -Ilib -e 'use Config; print Config::config_sh'
       - name: Run Tests
-        # LeakSanitizer is disabled because it randomly crashes, see [gh #19189]
         run: |
-          ASAN_OPTIONS=detect_leaks=0 PERL_DESTRUCT_LEVEL=2 LC_ALL=en_US.UTF-8 PERL_UNICODE="" TEST_JOBS=2 ./perl t/harness
+          PERL_DESTRUCT_LEVEL=2 LC_ALL=en_US.UTF-8 PERL_UNICODE="" TEST_JOBS=2 ./perl t/harness
 
   #      _ _     _                            _       _
   #   __| (_)___| |_      _ __ ___   ___   __| |_   _| | ___  ___
@@ -817,7 +815,10 @@ jobs:
           - id: ubuntu-latest
             label: Linux
         perl-version:
+          - '5.44'
           - '5.38'
+          - '5.32'
+          - '5.28'
           - '5.24'
           - '5.18'
           - '5.10'
@@ -828,9 +829,9 @@ jobs:
             label: -Uusethreads
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
       - name: Set up perl
-        uses: shogo82148/actions-setup-perl@v1.41.1
+        uses: shogo82148/actions-setup-perl@v1.44.6
         with:
           perl-version: ${{ matrix.perl-version }}
           multi-thread: ${{ matrix.threads.enable }}
@@ -865,7 +866,7 @@ jobs:
       fail-fast: false
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
       - name: perl -V
         run: /usr/bin/perl -V
       - name: Build and test dist modules

@@ -1,0 +1,12 @@
+- name: DuckDuckGo
+  url: https://duckduckgo.com/
+  when:
+    - 5.45.5
+- name: Geizhals
+  url: https://geizhals.at/
+  when:
+    - 5.45.6
+- name: SUSE
+  url: https://www.suse.com/
+  when:
+    - 5.45.7

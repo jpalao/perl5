@@ -2469,6 +2469,7 @@ const struct flag_to_name regexp_core_intflags_names[] = {
     {PREGf_CUTGROUP_SEEN,   "CUTGROUP_SEEN,"},
     {PREGf_USE_RE_EVAL,     "USE_RE_EVAL,"},
     {PREGf_NOSCAN,          "NOSCAN,"},
+    {PREGf_STCLASS_MATCH,   "STCLASS_MATCH,"},
     {PREGf_GPOS_SEEN,       "GPOS_SEEN,"},
     {PREGf_GPOS_FLOAT,      "GPOS_FLOAT,"},
     {PREGf_ANCH_MBOL,       "ANCH_MBOL,"},
@@ -3295,7 +3296,8 @@ Perl_do_sv_dump(pTHX_ I32 level, PerlIO *file, SV *sv, I32 nest, I32 maxnest, bo
                                      (IV)(RXp_SUBOFFSET(r)));
             dump_indent(level, file, "  SUBCOFFSET = %" IVdf "\n",
                                      (IV)(RXp_SUBCOFFSET(r)));
-            if (RXp_SUBBEG(r))
+            if (RXp_SUBBEG(r)
+                && (!r->subvalid || reg_capture_valid((REGEXP *)sv, 0, 0, FALSE)))
                 dump_indent(level, file, "  SUBBEG = 0x%" UVxf " %s\n",
                                          PTR2UV(RXp_SUBBEG(r)),
                             pv_display(d, RXp_SUBBEG(r), RXp_SUBLEN(r), 50, pvlim));

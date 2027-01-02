@@ -41,7 +41,6 @@ use strict;
 use warnings;
 use builtin qw(refaddr);
 use Carp;
-use Config;
 use File::Find;
 use File::Path;
 use File::Spec;
@@ -54,7 +53,11 @@ no warnings qw( experimental::builtin );
 
 sub DEBUG () { 0 }  # Set to 0 for production; 1 for development
 $| = 1 if DEBUG;
-my $debugging_build = Config::DEBUGGING;
+# Whether to add comments and indentation meant for people working on this
+# program to the files it writes.  The -annotate option turns this on.  Its
+# default does not depend on how the perl running this program was built, so
+# that the output depends only on the Unicode data.
+my $developer_output = 0;
 
 sub NON_ASCII_PLATFORM { ord("A") != 65 }
 
@@ -726,7 +729,7 @@ my $make_list = 1;             # ? Should we write $file_list.  Set to always
                                # special things
 my $glob_list = 0;             # ? Should we try to include unknown .txt files
                                # in the input.
-my $output_range_counts = $debugging_build;   # ? Should we include the number
+my $output_range_counts = $developer_output;  # ? Should we include the number
                                               # of code points in ranges in
                                               # the output
 my $annotate = 0;              # ? Should character names be in the output
@@ -798,7 +801,7 @@ while (@ARGV) {
     }
     elsif ($arg eq '-annotate') {
         $annotate = 1;
-        $debugging_build = 1;
+        $developer_output = 1;
         $output_range_counts = 1;
     }
     else {
@@ -3151,7 +3154,7 @@ END
 
             if (@remainder
                 || ! defined $property_name
-                || $range !~ /^ ($code_point_re) (?:\.\. ($code_point_re) )? $/x)
+                || $range !~ /^ ($code_point_re) (?:\.\. ($code_point_re) )? $/xo)
             {
                 Carp::my_carp_bug("Unrecognized input line '$_'.  Ignored");
             }
@@ -3299,7 +3302,7 @@ END
             = split /\s*;\s*/, $_, -1; # -1 => retain trailing null fields
 
         # Examine the range.
-        if ($range =~ /^ ($code_point_re) (?:\.\. ($code_point_re) )? $/x)
+        if ($range =~ /^ ($code_point_re) (?:\.\. ($code_point_re) )? $/xo)
         {
             my $low = hex $1;
             my $high = (defined $2) ? hex $2 : $low;
@@ -5398,6 +5401,14 @@ sub trace { return main::trace(@_); }
     # is dependent on it is.  Other dependencies could be added, so the name
     # was chosen to reflect a more general situation than actually is
     # currently the case.
+    my %creation_order;
+    # When this table was created, relative to all other tables.  Where hash
+    # order would otherwise decide which table is handled first, this gives a
+    # repeatable order instead.  A property's creation order is that of its
+    # map table, which is created along with it.
+    main::set_access('creation_order', \%creation_order, 'r');
+    my $tables_created = 0;
+
     main::set_access('has_dependency', \%has_dependency, 'r', 's');
 
     sub new {
@@ -5455,6 +5466,7 @@ sub trace { return main::trace(@_); }
         $note{$addr} = [ ];
         $file_path{$addr} = [ ];
         $locked{$addr} = "";
+        $creation_order{$addr} = ++$tables_created;
         $has_dependency{$addr} = 0;
 
         push @{$description{$addr}}, $description if $description;
@@ -5833,7 +5845,7 @@ END
 
     sub add_comment($self, $comment) { # Adds the parameter as a comment.
 
-        return unless $debugging_build;
+        return unless $developer_output;
 
         chomp $comment;
 
@@ -6285,12 +6297,13 @@ END
                         }
                         if (length $value) {
                             if ($convert_map_to_from_hex) {
-                                $OUT[-1] .= sprintf "\t$hex_format\n", $value;
+                                $OUT[-1] .= sprintf "\t$hex_format", $value;
                             }
                             else {
-                                $OUT[-1] .= "\t$value\n";
+                                $OUT[-1] .= "\t$value";
                             }
                         }
+                        $OUT[-1] .= "\n";
 
                         # Add a comment with the size of the range, if
                         # requested.
@@ -7017,7 +7030,7 @@ END
         # Just before output, create the comment that heads the file
         # containing this table.
 
-        return unless $debugging_build;
+        return unless $developer_output;
 
         # No sense generating a comment if aren't going to write it out.
         return if ! $self->to_output_map;
@@ -7288,7 +7301,7 @@ END
                 my $to_name = "";
                 my $to_chr = "";
                 foreach my $to (split " ", $map) {
-                    if ($to !~ /^$code_point_re$/) {
+                    if ($to !~ /^$code_point_re$/o) {
                         Carp::my_carp("Illegal code point '$to' in mapping '$map' from $code_point in $self.  No map created");
                         next;
                     }
@@ -8013,7 +8026,7 @@ sub trace { return main::trace(@_); }
             my $table_addr = refaddr $table;
             $leader{$table_addr} = $other;
             $matches_all{$table_addr} = $matches_all;
-            $self->_set_range_list($other->_range_list);
+            $table->_set_range_list($other->_range_list);
             push @{$equivalents{$other_addr}}, $table;
             if ($related) {
                 $parent{$table_addr} = $other;
@@ -8024,7 +8037,7 @@ sub trace { return main::trace(@_); }
                 # would have to look up the parent's reason and use it instead.
                 $table->set_fate($fate, "Parent's fate");
 
-                $self->set_caseless_equivalent($caseless_equivalent);
+                $table->set_caseless_equivalent($caseless_equivalent);
             }
         }
 
@@ -8329,7 +8342,7 @@ sub trace { return main::trace(@_); }
         # ones that share the same file.  It lists all such tables, ordered so
         # that related ones are together.
 
-        return unless $debugging_build;
+        return unless $developer_output;
 
         my $addr = refaddr $leader;
 
@@ -9244,7 +9257,7 @@ sub trace { return main::trace(@_) if main::DEBUG && $to_trace }
                 # deferred until all the data are in.  We keep track of if all
                 # the values are code points for that eventual decision.
                 $has_only_code_point_maps{$addr} &=
-                                            $map =~ / ^ $code_point_re $/x;
+                                            $map =~ / ^ $code_point_re $/xo;
 
                 # For the purposes of disambiguating between binary and other
                 # enumerations at the end, we keep track of the first three
@@ -9354,6 +9367,7 @@ sub trace { return main::trace(@_) if main::DEBUG && $to_trace }
                     complete_name
                     containing_range
                     count
+                    creation_order
                     default_map
                     definition
                     delete_range
@@ -9768,7 +9782,7 @@ sub UCD_name ($table, $alias) {
 
 {   # Closure
 
-    my $indent_increment = " " x ( $debugging_build ? 2 : 0);
+    my $indent_increment = " " x ( $developer_output ? 2 : 0);
     %main::already_output = ();
 
     $main::simple_dumper_nesting = 0;
@@ -9780,7 +9794,7 @@ sub UCD_name ($table, $alias) {
         # It is designed so that on input it is at the beginning of a line,
         # and the final thing output in any call is a trailing ",\n".
 
-        $indent = "" if ! $debugging_build;
+        $indent = "" if ! $developer_output;
 
         # nesting level is localized, so that as the call stack pops, it goes
         # back to the prior value.
@@ -9841,7 +9855,7 @@ sub UCD_name ($table, $alias) {
 
                         # Indent array elements one level
                         $output .= &simple_dumper($item->[$i], $next_indent);
-                        next if ! $debugging_build;
+                        next if ! $developer_output;
                         $output =~ s/\n$//;      # Remove any trailing nl so
                         $output .= " # [$i]\n";  # as to add a comment giving
                                                  # the array index
@@ -10926,6 +10940,8 @@ sub output_perl_charnames_line ($code_point, $name) {
                                          # reference to the match table that
                                          # will contain the list of code
                                          # points that map to $default_map.
+        my $pseudo_map_type;             # The property's pseudo map type,
+                                         # which applies to all its ranges
 
         # Get the next real non-comment line
         LINE:
@@ -10956,7 +10972,7 @@ sub output_perl_charnames_line ($code_point, $name) {
             }
 
             # Examine the range.
-            if ($range !~ /^ ($code_point_re) (?:\.\. ($code_point_re) )? $/x)
+            if ($range !~ /^ ($code_point_re) (?:\.\. ($code_point_re) )? $/xo)
             {
                 $file->carp_bad_line("Range '$range' not of the form 'CP1' or 'CP1..CP2' (where CP1,2 are code points in hex)");
                 next LINE;
@@ -10991,20 +11007,25 @@ sub output_perl_charnames_line ($code_point, $name) {
 
                 # If not the first time for this property, retrieve info about
                 # it from the cache
-                my $this_property_info = $property_info{$property_addr};
+                my $this_property_info = $property_info{$property_addr} //= {};
                 if (defined ($this_property_info->{$TYPE})) {
                     $property_type = $this_property_info->{$TYPE};
                     $default_map = $this_property_info->{$DEFAULT_MAP};
-                    $map_type = $this_property_info->{$PSEUDO_MAP_TYPE};
+                    $pseudo_map_type
+                                = $this_property_info->{$PSEUDO_MAP_TYPE};
                     $default_table = $this_property_info->{$DEFAULT_TABLE};
                 }
                 else {
 
                     # Here, is the first time for this property.  Set up the
-                    # cache.
+                    # cache.  Nothing computed for the previous property
+                    # applies to this one.
+                    undef $default_map;
+                    undef $default_table;
+
                     $property_type = $this_property_info->{$TYPE}
                                    = $property_object->type;
-                    $map_type
+                    $pseudo_map_type
                         = $this_property_info->{$PSEUDO_MAP_TYPE}
                         = $property_object->pseudo_map_type;
 
@@ -11092,10 +11113,10 @@ sub output_perl_charnames_line ($code_point, $name) {
 
                         # The overall default should be first on this list,
                         # and is handled differently than the rest.
-                        $default_map = shift @missings_list;
+                        my $overall = shift @missings_list;
                         Carp::my_carp_bug("\@missings needs to be entire range")
-                            if $default_map->{start} != 0
-                            || $default_map->{end} != $MAX_UNICODE_CODEPOINT;
+                            if $overall->{start} != 0
+                            || $overall->{end} != $MAX_UNICODE_CODEPOINT;
 
                         # We already have looked at this line above.  Use that
                         # result
@@ -11221,6 +11242,8 @@ END
                 } # End of is first time for this property
             } # End of switching properties.
 
+            $map_type = $pseudo_map_type;
+
             # Ready to process the line.
             # The Unicode files are set up so that if the map is not defined,
             # it is a binary property with value 'Y'
@@ -11247,7 +11270,7 @@ END
             }
 
             if (   $default_map eq $CODE_POINT
-                && $map =~ / ^ $code_point_re $/x)
+                && $map =~ / ^ $code_point_re $/xo)
             {
 
                 # Here, we have a map to a particular code point, and the
@@ -11322,7 +11345,9 @@ END
                                 $map = $table->full_name;
                             }
                         }
-                        elsif ($table == $default_table) {
+                        elsif (   defined $default_table
+                               && $table == $default_table)
+                        {
 
                             # When it isn't an ENUM, we we can still tell if
                             # this is a synonym for the default map.  If so,
@@ -11346,7 +11371,7 @@ END
                 elsif
                    (($property_type != $STRING && $property_type != $UNKNOWN)
                    || (defined $map_type && $map_type == $COMPUTE_NO_MULTI_CP)
-                   || $map !~ /^ $code_point_re ( \  $code_point_re )+ $ /x)
+                   || $map !~ /^ $code_point_re ( \  $code_point_re )+ $ /xo)
                 {
                     $map_type = 0;
                 }
@@ -11735,7 +11760,13 @@ END
                 $file->carp_bad_line("Expecting a closing range line, not a $fields[$CHARNAME]'.  Trying anyway");
                 $in_range = 0;
             }
-            if ($fields[$CHARNAME] =~ s/- $cp $//x) {
+            # A pattern interpolating $cp would be compiled anew for every
+            # line, which is slow, so test and remove the suffix directly.
+            my $cp_suffix = "-$cp";
+            if (   length $fields[$CHARNAME] >= length $cp_suffix
+                && substr($fields[$CHARNAME], -length $cp_suffix) eq $cp_suffix)
+            {
+                substr($fields[$CHARNAME], -length $cp_suffix) = "";
 
                 # These are code points whose names end in their code points,
                 # which means the names are algorithmically derivable from the
@@ -12674,13 +12705,13 @@ sub filter_jamo_line {
     my $cp = hex $fields[0];
     my $short_name = $fields[1];
     $Jamo{$cp} = $short_name;
-    if ($cp <= $LBase + $LCount) {
+    if ($cp < $LBase + $LCount) {
         $Jamo_L{$short_name} = $cp - $LBase;
     }
-    elsif ($cp <= $VBase + $VCount) {
+    elsif ($cp < $VBase + $VCount) {
         $Jamo_V{$short_name} = $cp - $VBase;
     }
-    elsif ($cp <= $TBase + $TCount) {
+    elsif ($cp < $TBase + $TCount) {
         $Jamo_T{$short_name} = $cp - $TBase;
     }
     else {
@@ -12998,7 +13029,7 @@ END
         # Convert the tab separators to our standard semi-colons, and convert
         # the U+HHHH notation to the rest of the standard's HHHH
         s/\t/;/g;
-        s/\b U \+ (?= $code_point_re )//xg;
+        s/\b U \+ (?= $code_point_re )//xgo;
 
         #local $to_trace = 1 if main::DEBUG;
         trace $_ if main::DEBUG && $to_trace;
@@ -13144,7 +13175,7 @@ sub filter_blocks_lines($file) {
                         # so clear it so that the caller won't process it
                         # further.
         }
-        elsif (! defined $current_property || $_ !~ /^$code_point_re/) {
+        elsif (! defined $current_property || $_ !~ /^$code_point_re/o) {
 
             # Here, the input line isn't a header defining a property for the
             # following section, and either we aren't in such a section, or
@@ -13620,7 +13651,9 @@ END
     # processed last, after all the other properties have been calculated.
     # (Fortunately, the missing properties so far don't depend on each other.)
     foreach my $property
-        (sort { (defined $a->default_map && ref $a->default_map) ? 1 : -1 }
+        (sort { (ref $a->default_map ? 1 : 0) <=> (ref $b->default_map ? 1 : 0)
+               or $a->name cmp $b->name
+             }
         property_ref('*'))
     {
         # $perl has been defined, but isn't one of the Unicode properties that
@@ -15410,12 +15443,15 @@ END
         # The Age tables are named like 1.5, 2.0, 2.1, ....  Sort so that the
         # lowest numbered (earliest) come first, with the non-numeric one
         # last.
-        my ($first_age, @rest_ages) = sort { ($a->name !~ /^[\d.]*$/)
-                                            ? 1
-                                            : ($b->name !~ /^[\d.]*$/)
-                                                ? -1
-                                                : $a->name <=> $b->name
-                                            } $age->tables;
+        my ($first_age, @rest_ages)
+                    = sort { my $a_is_numeric = ($a->name =~ /^[\d.]*$/) ? 1 : 0;
+                             my $b_is_numeric = ($b->name =~ /^[\d.]*$/) ? 1 : 0;
+
+                             return $b_is_numeric <=> $a_is_numeric
+                                         || $a->name cmp $b->name
+                                 if ! $a_is_numeric || ! $b_is_numeric;
+                             return $a->name <=> $b->name;
+                           } $age->tables;
 
         # The Present_In property is the cumulative age properties.  The first
         # one hence is identical to the first age one.
@@ -15869,25 +15905,31 @@ sub add_perl_synonyms() {
     # conflicts.
 
     # Construct the list of tables to get synonyms for.  Start with all the
-    # binary and the General_Category ones.
-    my @tables = grep { $_->type == $BINARY || $_->type == $FORCED_BINARY }
-                                                            property_ref('*');
-    push @tables, $gc->tables;
+    # binary and the General_Category ones.  Which name a table gets can
+    # depend on which table asks for it first, so visit them in the order
+    # they were created rather than in hash order.
+    my $in_creation_order = sub {
+        return sort { $a->creation_order <=> $b->creation_order } @_;
+    };
+    my @tables = $in_creation_order->(grep { $_->type == $BINARY
+                                            || $_->type == $FORCED_BINARY }
+                                                        property_ref('*'));
+    push @tables, $in_creation_order->($gc->tables);
 
     # If the version of Unicode includes the Script Extensions (preferably),
     # or Script property, add its tables
     if (defined $scx) {
-        push @tables, $scx->tables;
+        push @tables, $in_creation_order->($scx->tables);
     }
     else {
-        push @tables, $script->tables if defined $script;
+        push @tables, $in_creation_order->($script->tables) if defined $script;
     }
 
     # The Block tables are kept separate because they are treated differently.
     # And the earliest versions of Unicode didn't include them, so add only if
     # there are some.
     my @blocks;
-    push @blocks, $block->tables if defined $block;
+    push @blocks, $in_creation_order->($block->tables) if defined $block;
 
     # Here, have the lists of tables constructed.  Process blocks last so that
     # if there are name collisions with them, blocks have lowest priority.
@@ -17079,9 +17121,9 @@ sub pod_alphanumeric_sort {
     # of all the trailing stuff, starting with the trailing '}', so as to sort
     # on just 'Name=Value'
     (my $a = lc $a) =~ s/^ .*? \{ //x;
-    $a =~ s/}.*//;
+    $a =~ s/}.*//s;
     (my $b = lc $b) =~ s/^ .*? \{ //x;
-    $b =~ s/}.*//;
+    $b =~ s/}.*//s;
 
     # Determine if the two operands are both internal only or both not.
     # Character 0 should be a '\'; 1 should be a p; 2 should be '{', so 3
@@ -18478,9 +18520,8 @@ sub write_all_tables() {
     # between runs of this program, but does not affect correctness.
     PROPERTY:
     foreach my $property ($perl,
-                          sort { return -1 if defined $a->file;
-                                 return 1 if defined $b->file;
-                                 return $a->name cmp $b->name;
+                          sort { (defined $b->file) <=> (defined $a->file)
+                                     or $a->name cmp $b->name
                                 } grep { $_ != $perl } property_ref('*'))
     {
         my $type = $property->type;
@@ -18497,29 +18538,38 @@ sub write_all_tables() {
                         # by a shorter one.  The alphabetic sorting prevents
                         # differences between releases
                         sort {  my $ext_a = $a->external_name;
-                                return 1 if ! defined $ext_a;
                                 my $ext_b = $b->external_name;
-                                return -1 if ! defined $ext_b;
+
+                                # Tables with an external name go first.
+                                # The rest go in name order.
+                                my $cmp = defined $ext_b <=> defined $ext_a;
+                                return $cmp if $cmp;
+                                return $a->complete_name cmp $b->complete_name
+                                                        if ! defined $ext_a;
 
                                 # But return the non-complement table before
                                 # the complement one, as the latter is defined
                                 # in terms of the former, and needs to have
                                 # the information for the former available.
-                                return 1 if $a->complement != 0;
-                                return -1 if $b->complement != 0;
+                                $cmp = ($a->complement != 0)
+                                                <=> ($b->complement != 0);
+                                return $cmp if $cmp;
 
                                 # Similarly, return a subservient table after
                                 # a leader
-                                return 1 if $a->leader != $a;
-                                return -1 if $b->leader != $b;
+                                $cmp = ($a->leader != $a) <=> ($b->leader != $b);
+                                return $cmp if $cmp;
 
-                                my $cmp = length $ext_a <=> length $ext_b;
+                                $cmp = length $ext_a <=> length $ext_b;
 
                                 # Return result if lengths not equal
                                 return $cmp if $cmp;
 
-                                # Alphabetic if lengths equal
+                                # Alphabetic if lengths equal, and by the
+                                # tables' names if their external names are
+                                # the same
                                 return $ext_a cmp $ext_b
+                                    || $a->complete_name cmp $b->complete_name;
                         } $property->tables
                     )
         {
@@ -19009,7 +19059,7 @@ sub generate_separator($lhs) {
     # And return the whole complex, half the time using a colon, half the
     # equals
     return $spaces_before
-            . (rand() < 0.5) ? '=' : ':'
+            . ((rand() < 0.5) ? '=' : ':')
             . $spaces_after;
 }
 
@@ -19134,7 +19184,7 @@ sub randomize_stricter_name($name) {
     if ($name =~ qr{ ^ ( -? ) (\d+ ( ( [./] ) \d+ )? ) $ }x) {
         my $sign = $1;
         my $number = $2;
-        my $separator = $3;
+        my $separator = $4;
 
         # If there isn't a sign, part of the time add a plus
         # Note: Not testing having any denominator having a minus sign
@@ -19145,20 +19195,13 @@ sub randomize_stricter_name($name) {
         # And add 0 or more leading zeros.
         $name = $sign . ('0' x int rand(10)) . $number;
 
-        if (defined $separator) {
+        # And leading zeros before any denominator.  Trailing zeros after a
+        # decimal point would not be valid: the only names written that way
+        # are versions, of the Age and Present_In properties, where 1.10 is
+        # not 1.1.
+        if (defined $separator && $separator eq '/') {
             my $extra_zeros = '0' x int rand(10);
-
-            if ($separator eq '.') {
-
-                # Similarly, add 0 or more trailing zeros after a decimal
-                # point
-                $name .= $extra_zeros;
-            }
-            else {
-
-                # Or, leading zeros before the denominator
-                $name =~ s,/,/$extra_zeros,;
-            }
+            $name =~ s,/,/$extra_zeros,;
         }
     }
 
@@ -19166,7 +19209,7 @@ sub randomize_stricter_name($name) {
     # time.  To do this, first split into sections.  The split returns the
     # delimiters
     my @sections;
-    for my $section (split / ( [ - + \s _ . ]+ ) /x, $name) {
+    for my $section (split / ( [-+\s_.]+ ) /x, $name) {
         trace $section if main::DEBUG && $to_trace;
 
         if (length $section > 1 && $section !~ /\D/) {
@@ -19226,7 +19269,7 @@ sub randomize_loose_name($name, $want_error=0) {
 
     # Preserve trailing ones for the sake of not stripping the underscore from
     # 'L_'
-    for my $part (split /[-\s_]+ (?= . )/, $name) {
+    for my $part (split /[-\s_]+ (?= . )/x, $name) {
         if (@parts) {
             if ($want_error and rand() < 0.3) {
                 push @parts, $bad_loose_seps[rand(@bad_loose_seps)];
@@ -19542,7 +19585,7 @@ EOF_CODE
                                           # precision could actually be a
                                           # valid one for some other rational
                                        || ! grep { $this_table
-                                                            =~ / ^ $_ 0* $ /x }
+                                                            =~ / ^ \Q$_\E 0* $ /x }
                                                             @valid_base_floats)
                                 {
                                     push @output,

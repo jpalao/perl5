@@ -63,7 +63,7 @@ INST_TOP := $(INST_DRV)\perl
 # versioned installation can be obtained by setting INST_TOP above to a
 # path that includes an arbitrary version string.
 #
-#INST_VER	:= \5.45.6
+#INST_VER	:= \5.45.7
 
 #
 # Comment this out if you DON'T want your perl installation to have
@@ -1630,6 +1630,7 @@ utils: $(HAVEMINIPERL) ..\utils\Makefile
 	copy ..\README.haiku    ..\pod\perlhaiku.pod
 	copy ..\README.hpux     ..\pod\perlhpux.pod
 	copy ..\README.hurd     ..\pod\perlhurd.pod
+	copy ..\README.ios      ..\pod\perlios.pod
 	copy ..\README.irix     ..\pod\perlirix.pod
 	copy ..\README.jp       ..\pod\perljp.pod
 	copy ..\README.ko       ..\pod\perlko.pod
@@ -1648,7 +1649,7 @@ utils: $(HAVEMINIPERL) ..\utils\Makefile
 	copy ..\README.tw       ..\pod\perltw.pod
 	copy ..\README.vos      ..\pod\perlvos.pod
 	copy ..\README.win32    ..\pod\perlwin32.pod
-	copy ..\pod\perldelta.pod ..\pod\perl5456delta.pod
+	copy ..\pod\perldelta.pod ..\pod\perl5457delta.pod
 	$(MINIPERL) -I..\lib $(PL2BAT) $(UTILS)
 	$(MINIPERL) -I..\lib ..\autodoc.pl -c "win32\$(CONFIG_H)" ..
 	$(MINIPERL) -I..\lib ..\pod\perlmodlib.PL -q ..
@@ -1748,15 +1749,15 @@ distclean: realclean
 	-if exist $(LIBDIR)\Win32API rmdir /s /q $(LIBDIR)\Win32API
 	-if exist $(LIBDIR)\XS rmdir /s /q $(LIBDIR)\XS
 	-cd $(PODDIR) && del /f *.html *.bat roffitall \
-	    perl5456delta.pod perlaix.pod perlamiga.pod perlandroid.pod \
+	    perl5457delta.pod perlaix.pod perlamiga.pod perlandroid.pod \
 	    perlapi.pod perlbs2000.pod perlcn.pod perlcygwin.pod \
 	    perlfreebsd.pod perlhaiku.pod perlhpux.pod perlhurd.pod \
-	    perlintern.pod perlirix.pod perljp.pod perlko.pod perllinux.pod \
-	    perlmacosx.pod perlmodlib.pod perlopenbsd.pod perlos2.pod \
-	    perlos390.pod perlos400.pod perlplan9.pod perlqnx.pod \
-	    perlriscos.pod perlsolaris.pod perlsynology.pod perltoc.pod \
-	    perltru64.pod perltw.pod perluniprops.pod perlvos.pod \
-	    perlwin32.pod
+	    perlintern.pod perlios.pod perlirix.pod perljp.pod perlko.pod \
+	    perllinux.pod perlmacosx.pod perlmodlib.pod perlopenbsd.pod \
+	    perlos2.pod perlos390.pod perlos400.pod perlplan9.pod \
+	    perlqnx.pod perlriscos.pod perlsolaris.pod perlsynology.pod \
+	    perltoc.pod perltru64.pod perltw.pod perluniprops.pod \
+	    perlvos.pod perlwin32.pod
 	-cd ..\utils && del /f h2ph splain perlbug pl2pm h2xs \
 	    perldoc perlivp libnetcfg enc2xs encguess piconv cpan *.bat \
 	    xsubpp pod2html instmodsh json_pp prove ptar ptardiff ptargrep shasum corelist zipdetails
@@ -1852,7 +1853,7 @@ test-reonly : ..\.done_test_prep
 	$(XCOPY) $(PERLEXE) ..\t\$(NULL)
 	$(XCOPY) $(PERLDLL) ..\t\$(NULL)
 	$(XCOPY) $(GLOBEXE) ..\t\$(NULL)
-	cd ..\t && perl.exe harness $(OPT) -re \bpat\\/ $(EXTRA)
+	cd ..\t && perl.exe harness $(OPT) -re \bre/ $(EXTRA)
 
 .PHONY: regen regen-headers \
 	regen_keywords regen-keywords regen_invlist regen-invlist \
@@ -1908,7 +1909,7 @@ _test :
 	set PERL_STATIC_EXT=$(STATIC_EXT) && \
 	    cd ..\t && perl.exe harness $(TEST_ARGS) $(TEST_SWITCHES) $(TEST_FILES)
 
-_clean :
+define CLEAN_CORE
 	-@erase ..\.done_test_prep
 	-@erase miniperlmain$(o)
 	-@erase $(MINIPERL)
@@ -1938,10 +1939,21 @@ _clean :
 	-@erase *.ilk
 	-@erase *.pdb ..\*.pdb
 	-@erase Extensions_static
+endef
 
-clean : Extensions_clean _clean
+# Not used by any other target, but kept so that gmake _clean still
+# cleans up only the core.
+_clean :
+	$(CLEAN_CORE)
 
-realclean : Extensions_realclean _clean
+# Only clean up the core once the extension cleanup is done, because the
+# extension cleanup runs miniperl, which in turn runs perlglob.exe to
+# expand wildcards, and CLEAN_CORE deletes both.
+clean : Extensions_clean
+	$(CLEAN_CORE)
+
+realclean : Extensions_realclean
+	$(CLEAN_CORE)
 
 # Handy way to run perlbug -ok without having to install and run the
 # installed perlbug. We don't re-run the tests here - we trust the user.

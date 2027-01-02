@@ -3912,6 +3912,17 @@ Perl_magic_dump(pTHX_ const MAGIC *mg)
     } STMT_END
 
 PERL_CALLCONV int
+Perl_magic_dupregcapture(pTHX_ MAGIC *mg, CLONE_PARAMS *param)
+        Perl_attribute_nonnull_aTHX
+        Perl_attribute_nonnull(pTHX_1)
+        Perl_attribute_nonnull(pTHX_2)
+        __attribute__visibility__("hidden");
+#define PERL_ARGS_ASSERT_MAGIC_DUPREGCAPTURE    \
+    STMT_START { Perl_assert_aTHX; assert(mg); assert(param);  \
+                 PERL_UNUSED_CONTEXT_FOR_ARGS_ASSERT;          \
+    } STMT_END
+
+PERL_CALLCONV int
 Perl_magic_existspack(pTHX_ SV *sv, const MAGIC *mg)
         Perl_attribute_nonnull_aTHX
         Perl_attribute_nonnull(pTHX_1)
@@ -4372,6 +4383,17 @@ Perl_magic_setpos(pTHX_ SV *sv, MAGIC *mg)
         Perl_attribute_nonnull(pTHX_2)
         __attribute__visibility__("hidden");
 #define PERL_ARGS_ASSERT_MAGIC_SETPOS           \
+    STMT_START { Perl_assert_aTHX; assert(sv); assert(mg);  \
+                 PERL_UNUSED_CONTEXT_FOR_ARGS_ASSERT;       \
+    } STMT_END
+
+PERL_CALLCONV int
+Perl_magic_setregcapture(pTHX_ SV *sv, MAGIC *mg)
+        Perl_attribute_nonnull_aTHX
+        Perl_attribute_nonnull(pTHX_1)
+        Perl_attribute_nonnull(pTHX_2)
+        __attribute__visibility__("hidden");
+#define PERL_ARGS_ASSERT_MAGIC_SETREGCAPTURE    \
     STMT_START { Perl_assert_aTHX; assert(sv); assert(mg);  \
                  PERL_UNUSED_CONTEXT_FOR_ARGS_ASSERT;       \
     } STMT_END
@@ -6889,6 +6911,33 @@ Perl_refcounted_he_new_sv(pTHX_ struct refcounted_he *parent, SV *key, U32 hash,
         Perl_attribute_nonnull(pTHX_2);
 #define PERL_ARGS_ASSERT_REFCOUNTED_HE_NEW_SV   \
     STMT_START { Perl_assert_aTHX; assert(key);        \
+                 PERL_UNUSED_CONTEXT_FOR_ARGS_ASSERT;  \
+    } STMT_END
+
+PERL_CALLCONV void
+Perl_reg_capture_invalidate(pTHX_ SV *sv)
+        Perl_attribute_nonnull_aTHX
+        Perl_attribute_nonnull(pTHX_1);
+#define PERL_ARGS_ASSERT_REG_CAPTURE_INVALIDATE \
+    STMT_START { Perl_assert_aTHX; assert(sv);         \
+                 PERL_UNUSED_CONTEXT_FOR_ARGS_ASSERT;  \
+    } STMT_END
+
+PERL_CALLCONV SV *
+Perl_reg_capture_token(pTHX_ SV *sv)
+        Perl_attribute_nonnull_aTHX
+        Perl_attribute_nonnull(pTHX_1);
+#define PERL_ARGS_ASSERT_REG_CAPTURE_TOKEN      \
+    STMT_START { Perl_assert_aTHX; assert(sv);         \
+                 PERL_UNUSED_CONTEXT_FOR_ARGS_ASSERT;  \
+    } STMT_END
+
+PERL_CALLCONV bool
+Perl_reg_capture_valid(pTHX_ REGEXP * const re, SSize_t start, SSize_t end, bool warn_on_invalid)
+        Perl_attribute_nonnull_aTHX
+        Perl_attribute_nonnull(pTHX_1);
+#define PERL_ARGS_ASSERT_REG_CAPTURE_VALID      \
+    STMT_START { Perl_assert_aTHX; assert(re);         \
                  PERL_UNUSED_CONTEXT_FOR_ARGS_ASSERT;  \
     } STMT_END
 
@@ -15959,6 +16008,14 @@ S_invlist_trim(SV *invlist)
                   PERL_UNUSED_CONTEXT_FOR_ARGS_ASSERT;             \
     } STMT_END
 
+# define PERL_ARGS_ASSERT_STUDY_ADD_REPEAT
+
+# define PERL_ARGS_ASSERT_STUDY_EXACT           \
+     STMT_START { Perl_assert_aTHX; assert(pRExC_state); assert(scan);  \
+                  assert(min_subtract); assert(unfolded_multi_char);    \
+                  PERL_UNUSED_CONTEXT_FOR_ARGS_ASSERT;                  \
+    } STMT_END
+
 # define PERL_ARGS_ASSERT_UNWIND_SCAN_FRAMES    \
      STMT_START { Perl_assert_aTHX; assert(p);          \
                   PERL_UNUSED_CONTEXT_FOR_ARGS_ASSERT;  \
@@ -16026,11 +16083,22 @@ S_ssc_union(pTHX_ regnode_ssc *ssc, SV * const invlist, const bool invert_2nd)
         Perl_attribute_nonnull_aTHX
         Perl_attribute_nonnull(pTHX_1)
         Perl_attribute_nonnull(pTHX_2);
+static U8
+S_study_exact(pTHX_ const RExC_state_t *pRExC_state, const regnode *scan, UV *min_subtract, bool *unfolded_multi_char)
+        Perl_attribute_nonnull_aTHX
+        Perl_attribute_nonnull(pTHX_1)
+        Perl_attribute_nonnull(pTHX_2)
+        Perl_attribute_nonnull(pTHX_3)
+        Perl_attribute_nonnull(pTHX_4);
 static void
 S_unwind_scan_frames(pTHX_ void *p)
         Perl_attribute_nonnull_aTHX
         Perl_attribute_nonnull(pTHX_1);
 # endif /* defined(PERL_CORE) || defined(PERL_EXT) */
+# if defined(PERL_CORE) || defined(PERL_EXT_RE_BUILD)
+static SSize_t
+S_study_add_repeat(const SSize_t base, const SSize_t width, const SSize_t count);
+# endif
 #endif /* defined(PERL_IN_REGCOMP_STUDY_C) */
 #if defined(PERL_IN_REGEXEC_C)
 # define PERL_ARGS_ASSERT_ADVANCE_ONE_LB        \
@@ -16124,6 +16192,12 @@ S_unwind_scan_frames(pTHX_ void *p)
                   assert(strend); assert(strbeg <= curpos);          \
                   assert(curpos < strend);                           \
                   PERL_UNUSED_CONTEXT_FOR_ARGS_ASSERT;               \
+    } STMT_END
+
+# define PERL_ARGS_ASSERT_RE_STCLASS_MATCH      \
+     STMT_START { Perl_assert_aTHX; assert(rx); assert(stringarg);  \
+                  assert(strend); assert(strbeg); assert(sv);       \
+                  PERL_UNUSED_CONTEXT_FOR_ARGS_ASSERT;              \
     } STMT_END
 
 # define PERL_ARGS_ASSERT_REG_CHECK_NAMED_BUFF_MATCHED \
@@ -16305,6 +16379,14 @@ S_isWB(pTHX_ WB_enum previous, WB_enum before, WB_enum after, const U8 * const s
         Perl_attribute_nonnull(pTHX_5)
         Perl_attribute_nonnull(pTHX_6)
         __attribute__warn_unused_result__;
+static I32
+S_re_stclass_match(pTHX_ REGEXP * const rx, char *stringarg, char *strend, char *strbeg, const SSize_t minend, SV *sv, const U32 flags)
+        Perl_attribute_nonnull_aTHX
+        Perl_attribute_nonnull(pTHX_1)
+        Perl_attribute_nonnull(pTHX_2)
+        Perl_attribute_nonnull(pTHX_3)
+        Perl_attribute_nonnull(pTHX_4)
+        Perl_attribute_nonnull(pTHX_6);
 static I32
 S_reg_check_named_buff_matched(const regexp *rex, const regnode *scan)
         Perl_attribute_nonnull(1)

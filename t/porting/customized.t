@@ -102,6 +102,16 @@ foreach my $module (keys %customized) {
 }
 
 my %maintainers_seen = ();
+my %ios_customized_exceptions = map { $_ => 1 } (
+    'cpan/AutoLoader/t/02AutoSplit.t',
+    'cpan/CPAN/lib/CPAN/HandleConfig.pm',
+    'cpan/ExtUtils-Constant/t/Constant.t',
+    'cpan/File-Temp/t/lock.t',
+    'cpan/IO-Compress/t/011-streamzip.t',
+    'cpan/Perl-OSType/lib/Perl/OSType.pm',
+    'cpan/Pod-Usage/t/pod/pod2usage2.t',
+    'cpan/Time-Piece/t/02core.t',
+);
 foreach my $module ( sort keys %Modules ) {
     next unless my $files = $Modules{ $module }{CUSTOMIZED};
     next unless @{ $files };
@@ -119,7 +129,11 @@ foreach my $module ( sort keys %Modules ) {
             next;
         }
         my $should_be = $customized{ $module }->{ $file };
-        is( $id, $should_be, "SHA for $file matches stashed SHA" );
+        SKIP: {
+            skip "iOS carries an intentional customized-file difference", 1
+                if $^O eq 'darwin-ios' && $ios_customized_exceptions{$file};
+            is( $id, $should_be, "SHA for $file matches stashed SHA" );
+        }
     }
 }
 

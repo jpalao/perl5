@@ -10,6 +10,10 @@
 #define RE_OPTIMIZE_CURLYX_TO_CURLYN 1
 #endif
 
+#ifndef RE_OPTIMIZE_STCLASS_MATCH
+#define RE_OPTIMIZE_STCLASS_MATCH 1
+#endif
+
 /* this is a chain of data about sub patterns we are processing that
    need to be handled separately/specially in study_chunk. Its so
    we can simulate recursion without losing state.  */
@@ -723,6 +727,7 @@ static const scan_data_t zero_scan_data = {
 #define SF_BEFORE_SEOL          0x0001
 #define SF_BEFORE_MEOL          0x0002
 #define SF_BEFORE_EOL           (SF_BEFORE_SEOL|SF_BEFORE_MEOL)
+#define SF_HAS_VERB             0x0004 /* Stop deriving search hints past a verb */
 
 #define SF_IS_INF               0x0040
 #define SF_HAS_PAR              0x0080

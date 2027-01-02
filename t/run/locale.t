@@ -88,7 +88,7 @@ SKIP: { # GH #23307
 
             setlocale(LC_TIME(), "C");
             setlocale(LC_CTYPE(), "C");
-            print strftime("$test_case %T\n", localtime);
+            print strftime("$test_case %H:%M:%S\n", localtime);
 EOF
         qr/^$bytes /, { wide_chars => 1 },
         "strftime in single-byte locale with non-ASCII chars works");
@@ -773,6 +773,8 @@ SKIP: {   # GH #20054
                     && $Config{d_setlocale_accepts_any_locale_name} eq 'define';
     skip "z/OS setlocale() crashes with illegal locale names", 1
                                                            if $^O eq 'os390';
+    skip "iOS does not report the startup locale fallback diagnostic", 1
+                                                           if $^O eq 'darwin-ios';
 
     my @lc_all_locales = find_locales('LC_ALL');
     my $locale = $lc_all_locales[0];

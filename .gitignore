@@ -17,6 +17,8 @@ bug*.pl
 /Cross/from-*
 /Cross/mkdir
 /Cross/run-*
+!/Cross/run-ios
+!/Cross/run-darwin-ios
 /Cross/to-*
 
 # files produced by './configure.gnu' on a Linux machine
@@ -122,6 +124,11 @@ MYMETA.*
 /generate_uudmap
 /ugenerate_uudmap
 /uni.data
+/ios_interpreter.c
+/ios_interpreter_io.c
+/ios_perlio.c
+/ios_pseudofork.c
+/pod/perlios.pod
 /.done_test_prep
 /uudmap.h
 /uuudmap.h

@@ -86,6 +86,7 @@
 #     undef PARSE_IDENT_ERROR_POSITION
 #     undef PARSE_IDENT_ERROR_TEXT
 #     undef RExC_parse_advance
+#     undef REXEC_BORROW_STR
 #     undef SURSOLIDUM
 #     undef WARN_HELPER_
 #   endif /* !defined(PERL_EXT_RE_BUILD) */
@@ -1098,6 +1099,7 @@
 #   define magic_clearpack(a,b)                 Perl_magic_clearpack(aTHX_ a,b)
 #   define magic_clearsig(a,b)                  Perl_magic_clearsig(aTHX_ a,b)
 #   define magic_copycallchecker(a,b,c,d,e)     Perl_magic_copycallchecker(aTHX_ a,b,c,d,e)
+#   define magic_dupregcapture(a,b)             Perl_magic_dupregcapture(aTHX_ a,b)
 #   define magic_existspack(a,b)                Perl_magic_existspack(aTHX_ a,b)
 #   define magic_freearylen_p(a,b)              Perl_magic_freearylen_p(aTHX_ a,b)
 #   define magic_freedestruct(a,b)              Perl_magic_freedestruct(aTHX_ a,b)
@@ -1140,6 +1142,7 @@
 #   define magic_setnonelem(a,b)                Perl_magic_setnonelem(aTHX_ a,b)
 #   define magic_setpack(a,b)                   Perl_magic_setpack(aTHX_ a,b)
 #   define magic_setpos(a,b)                    Perl_magic_setpos(aTHX_ a,b)
+#   define magic_setregcapture(a,b)             Perl_magic_setregcapture(aTHX_ a,b)
 #   define magic_setregexp(a,b)                 Perl_magic_setregexp(aTHX_ a,b)
 #   define magic_setsig(a,b)                    Perl_magic_setsig(aTHX_ a,b)
 #   define magic_setsigall(a,b)                 Perl_magic_setsigall(aTHX_ a,b)
@@ -1978,6 +1981,9 @@
 #   define multiconcat_stringify(a)             Perl_multiconcat_stringify(aTHX_ a)
 #   define multideref_stringify(a,b)            Perl_multideref_stringify(aTHX_ a,b)
 #   define parse_ident_msg(a,b,c,d,e)           Perl_parse_ident_msg(aTHX_ a,b,c,d,e)
+#   define reg_capture_invalidate(a)            Perl_reg_capture_invalidate(aTHX_ a)
+#   define reg_capture_token(a)                 Perl_reg_capture_token(aTHX_ a)
+#   define reg_capture_valid(a,b,c,d)           Perl_reg_capture_valid(aTHX_ a,b,c,d)
 #   define reg_named_buff(a,b,c,d)              Perl_reg_named_buff(aTHX_ a,b,c,d)
 #   define reg_named_buff_iter(a,b,c)           Perl_reg_named_buff_iter(aTHX_ a,b,c)
 #   define reg_numbered_buff_fetch(a,b,c)       Perl_reg_numbered_buff_fetch(aTHX_ a,b,c)
@@ -2191,6 +2197,7 @@
 #     define ssc_is_cp_posixl_init              S_ssc_is_cp_posixl_init
 #     define ssc_or(a,b,c)                      S_ssc_or(aTHX_ a,b,c)
 #     define ssc_union(a,b,c)                   S_ssc_union(aTHX_ a,b,c)
+#     define study_exact(a,b,c,d)               S_study_exact(aTHX_ a,b,c,d)
 #     define unwind_scan_frames(a)              S_unwind_scan_frames(aTHX_ a)
 #   endif /* defined(PERL_IN_REGCOMP_STUDY_C) */
 #   if defined(PERL_IN_REGEXEC_C)
@@ -2213,6 +2220,7 @@
 #     define isLB(a,b,c,d,e,f)                  S_isLB(aTHX_ a,b,c,d,e,f)
 #     define isSB(a,b,c,d,e,f)                  S_isSB(aTHX_ a,b,c,d,e,f)
 #     define isWB(a,b,c,d,e,f,g)                S_isWB(aTHX_ a,b,c,d,e,f,g)
+#     define re_stclass_match(a,b,c,d,e,f,g)    S_re_stclass_match(aTHX_ a,b,c,d,e,f,g)
 #     define reg_check_named_buff_matched       S_reg_check_named_buff_matched
 #     define regcp_restore(a,b,c)               S_regcp_restore(aTHX_ a,b,c comma_aDEPTH)
 #     define regcppop(a,b)                      S_regcppop(aTHX_ a,b comma_aDEPTH)
@@ -2239,6 +2247,9 @@
 # endif /* defined(PERL_CORE) || defined(PERL_EXT) */
 # if defined(PERL_CORE) || defined(PERL_EXT_RE_BUILD)
 #   define optimize_invariant_class(a,b)        Perl_optimize_invariant_class(aTHX_ a,b)
+#   if defined(PERL_IN_REGCOMP_STUDY_C)
+#     define study_add_repeat                   S_study_add_repeat
+#   endif
 # endif
 # if defined(PERL_CORE) || defined(PERL_USE_VOLATILE_API)
 #   define finalize_optree(a)                   Perl_finalize_optree(aTHX_ a)

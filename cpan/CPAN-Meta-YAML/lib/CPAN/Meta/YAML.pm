@@ -1,11 +1,11 @@
 use 5.008001; # sane UTF-8 support
 use strict;
 use warnings;
-package CPAN::Meta::YAML; # git description: v1.75-3-g85169f1
+package CPAN::Meta::YAML; # git description: v1.77-3-g6ba8864
 # XXX-INGY is 5.8.1 too old/broken for utf8?
 # XXX-XDG Lancaster consensus was that it was sufficient until
 # proven otherwise
-$CPAN::Meta::YAML::VERSION = '0.020';
+$CPAN::Meta::YAML::VERSION = '0.022';
 ; # original $VERSION removed by Doppelgaenger
 
 #####################################################################
@@ -137,7 +137,7 @@ my %UNESCAPES = (
 
 # These 3 values have special meaning when unquoted and using the
 # default YAML schema. They need quotes if they are strings.
-my %QUOTE = map { $_ => 1 } qw{
+my %QUOTE = map +($_ => 1), qw{
     null true false
 };
 
@@ -148,7 +148,7 @@ my %QUOTE = map { $_ => 1 } qw{
 my $re_capture_double_quoted = qr/\"([^\\"]*(?:\\.[^\\"]*)*)\"/;
 my $re_capture_single_quoted = qr/\'([^\']*(?:\'\'[^\']*)*)\'/;
 # unquoted re gets trailing space that needs to be stripped
-my $re_capture_unquoted_key  = qr/([^:]+(?::+\S(?:[^:]*|.*?(?=:)))*)(?=\s*\:(?:\s+|$))/;
+my $re_capture_unquoted_key  = qr/([^:]+(?::+[^\s:](?:[^:]*|.*?(?=:)))*)(?=\s*\:(?:\s+|$))/;
 my $re_trailing_comment      = qr/(?:\s+\#.*)?/;
 my $re_key_value_separator   = qr/\s*:(?:\s+(?:\#.*)?|$)/;
 
@@ -238,7 +238,7 @@ Did you decode with lax ":utf8" instead of strict ":encoding(UTF-8)"?
         return $self unless length $string;
 
         # Split the file into lines
-        my @lines = grep { ! /^\s*(?:\#.*)?\z/ }
+        my @lines = grep !/^\s*(?:\#.*)?\z/,
                 split /(?:\015{1,2}\012|\015|\012)/, $string;
 
         # Strip the initial YAML header
@@ -327,7 +327,7 @@ sub _load_scalar {
     my ($self, $string, $indent, $lines) = @_;
 
     # Trim trailing whitespace
-    $string =~ s/\s*\z//;
+    $string =~ s/\s+\z//;
 
     # Explitic null/undef
     return undef if $string eq '~';
@@ -402,7 +402,7 @@ sub _load_array {
             die \"CPAN::Meta::YAML found bad indenting in line '$lines->[0]'";
         }
 
-        if ( $lines->[0] =~ /^(\s*\-\s+)[^\'\"]\S*\s*:(?:\s+|$)/ ) {
+        if ( $lines->[0] =~ /^(\s*\-\s+)[^\'\"\s]\S*\s*:(?:\s+|\z)/ ) {
             # Inline nested hash
             my $indent2 = length("$1");
             $lines->[0] =~ s/-/ /;
@@ -438,11 +438,13 @@ sub _load_array {
                 die \"CPAN::Meta::YAML failed to classify line '$lines->[0]'";
             }
 
-        } elsif ( $lines->[0] =~ /^\s*\-(\s*)(.+?)\s*\z/ ) {
+        } elsif ( $lines->[0] =~ /^\s*-/ ) {
             # Array entry with a value
-            shift @$lines;
+            $lines->[0] =~ s/^\s*-\s*//;
+            $lines->[0] =~ s/\s+\z//;
             push @$array, $self->_load_scalar(
-                "$2", [ @$indent, undef ], $lines
+                shift @$lines,
+                [ @$indent, undef ], $lines
             );
 
         } elsif ( defined $indent->[-2] and $indent->[-1] == $indent->[-2] ) {
@@ -645,7 +647,7 @@ sub _dump_string {
         $self->_error($@);
     }
 
-    join '', map { "$_\n" } @lines;
+    join '', map "$_\n", @lines;
 }
 
 sub _has_internal_string_value {
@@ -814,7 +816,7 @@ sub _can_flock {
     else {
         require Config;
         my $c = \%Config::Config;
-        $HAS_FLOCK = grep { $c->{$_} } qw/d_flock d_fcntl_can_lock d_lockf/;
+        $HAS_FLOCK = grep $c->{$_}, qw/d_flock d_fcntl_can_lock d_lockf/;
         require Fcntl if $HAS_FLOCK;
         return $HAS_FLOCK;
     }
@@ -876,7 +878,7 @@ CPAN::Meta::YAML - Read and write a subset of YAML for CPAN Meta files
 
 =head1 VERSION
 
-version 0.020
+version 0.022
 
 =head1 SYNOPSIS
 

@@ -39,6 +39,19 @@
  * once the result needs more than this many ranges of code points. */
 #define SSC_BRANCH_MAX_RANGES 256
 
+/* Return base + width * count, using the optimizer's infinity sentinel
+ * when the finite bound cannot be represented.  All terms are nonnegative. */
+static SSize_t
+S_study_add_repeat(const SSize_t base, const SSize_t width, const SSize_t count)
+{
+    PERL_ARGS_ASSERT_STUDY_ADD_REPEAT;
+
+    assert(base >= 0 && width >= 0 && count >= 0);
+    if (width && count > (OPTIMIZE_INFTY - base) / width)
+        return OPTIMIZE_INFTY;
+    return base + width * count;
+}
+
 static void
 S_unwind_scan_frames(pTHX_ void *p)
 {
@@ -931,6 +944,190 @@ S_ssc_clear_locale(regnode_ssc *ssc)
 
 
 
+/* Under /iu, 'ss' can match a single sharp s.  Account for this even
+ * when a subpattern call prevents us from rewriting the literal.  Otherwise
+ * the length check can reject a string before the matcher sees it. */
+static U8
+S_study_exact(pTHX_ const RExC_state_t *pRExC_state, const regnode *scan,
+              UV *min_subtract, bool *unfolded_multi_char)
+{
+    PERL_ARGS_ASSERT_STUDY_EXACT;
+
+    U8 op = OP(scan) == EXACTFU_S_EDGE ? EXACTFU : OP(scan);
+
+    *min_subtract = 0;
+    *unfolded_multi_char = false;
+
+    /* Analyze the node without changing it.  The caller can apply the
+     * returned node type when in-place optimization is allowed. */
+    if (! IS_EXACT_OR_NF(op)
+        && ! IS_EXACT_REQ8_OR_NF_REQ8(op)
+        && op != EXACTL)
+    {
+        U8* s0 = (U8*) STRING(scan);
+        U8* s = s0;
+        U8* s_end = s0 + STR_LEN(scan);
+
+        int total_count_delta = 0;  /* How much shorter the match can be */
+        if (UTF) {
+            U8* folded = NULL;
+
+            if (op == EXACTFL) {
+                U8 *d;
+
+                /* Locale-dependent characters need special treatment.  The
+                 * runtime locale may be UTF-8, where a fold can change the
+                 * match length.  Our lookup expects folded input, so fold
+                 * the remaining single-character cases in a temporary copy.
+                 * Leave a character that folds to several characters as
+                 * it is.  Expanding it here would only make us subtract the
+                 * extra characters again when calculating the minimum. */
+
+                Newx(folded, UTF8_MAX_FOLD_CHAR_EXPAND * STR_LEN(scan) + 1, U8);
+                d = folded;
+                while (s < s_end) {
+                    STRLEN s_len = UTF8SKIP(s);
+                    if (! is_PROBLEMATIC_LOCALE_FOLD_utf8(s)) {
+                        Copy(s, d, s_len, U8);
+                        d += s_len;
+                    }
+                    else if (is_FOLDS_TO_MULTI_utf8(s)) {
+                        *unfolded_multi_char = true;
+                        Copy(s, d, s_len, U8);
+                        d += s_len;
+                    }
+                    else if (isASCII(*s)) {
+                        *(d++) = toFOLD(*s);
+                    }
+                    else {
+                        STRLEN len;
+                        toFOLD_utf8_flags_(s, s_end, d, &len, FOLD_FLAGS_FULL);
+                        d += len;
+                    }
+                    s += s_len;
+                }
+
+                s = folded;
+                s_end = d;
+            }
+
+            while (s < s_end - 1) /* Can stop 1 before the end, as minimum
+                                     length sequence we are looking for is 2 */
+            {
+                int count = 0;  /* How many characters in a multi-char fold */
+                int len = is_MULTI_CHAR_FOLD_utf8_safe(s, s_end);
+                if (! len) {    /* Not a multi-char fold: get next char */
+                    s += UTF8SKIP(s);
+                    continue;
+                }
+
+                { /* Here is a generic multi-char fold. */
+                    U8* multi_end  = s + len;
+
+                    /* Count how many characters are in it.  In the case of
+                     * /aa, no folds which contain ASCII code points are
+                     * allowed, so check for those, and skip if found. */
+                    if (op != EXACTFAA && op != EXACTFAA_NO_TRIE) {
+                        count = utf8_length(s, multi_end);
+                        s = multi_end;
+                    }
+                    else {
+                        while (s < multi_end) {
+                            if (isASCII(*s)) {
+                                s++;
+                                goto next_iteration;
+                            }
+                            else {
+                                s += UTF8SKIP(s);
+                            }
+                            count++;
+                        }
+                    }
+                }
+
+                /* One input character can match this whole sequence. */
+                total_count_delta += count - 1;
+              next_iteration: ;
+            }
+
+            /* The folded copy can be longer than the original.  Limit what
+             * we subtract to the original character count so the minimum
+             * match length stays nonnegative. */
+            if (op == EXACTFL) {
+                int total_chars = utf8_length((U8*) STRING(scan),
+                                           (U8*) STRING(scan) + STR_LEN(scan));
+                if (total_count_delta > total_chars) {
+                    total_count_delta = total_chars;
+                }
+            }
+
+            *min_subtract += total_count_delta;
+            Safefree(folded);
+        }
+        else if (op == EXACTFAA || op == EXACTFAA_NO_TRIE) {
+
+            /* No multi-character fold stays entirely within non-ASCII
+             * Latin-1, and /aa rules out folding to ASCII.  A sharp s still
+             * rules out a trie here.  See the discussion at join_exact(). */
+#if    UNICODE_MAJOR_VERSION > 3 /* no multifolds in early Unicode */   \
+   || (UNICODE_MAJOR_VERSION == 3 && (   UNICODE_DOT_VERSION > 0)       \
+                                      || UNICODE_DOT_DOT_VERSION > 0)
+            while (s < s_end) {
+                if (*s == LATIN_SMALL_LETTER_SHARP_S) {
+                    op = EXACTFAA_NO_TRIE;
+                    *unfolded_multi_char = true;
+                    break;
+                }
+                s++;
+            }
+        }
+        else if (op != EXACTFAA_NO_TRIE) {
+
+            /* Look for sequences of Latin-1 characters that can match one
+             * input character.  EXACTF and EXACTFL also need to recognize
+             * a single sharp s, including at the end of the string. */
+            const U8* upper = (op == EXACTF || op == EXACTFL)
+                              ? s_end
+                              : s_end -1;
+
+            while (s < upper) {
+                int len = is_MULTI_CHAR_FOLD_latin1_safe(s, s_end);
+                if (! len) {    /* Not a multi-char fold. */
+                    if (*s == LATIN_SMALL_LETTER_SHARP_S
+                        && (op == EXACTF || op == EXACTFL))
+                    {
+                        *unfolded_multi_char = true;
+                    }
+                    s++;
+                    continue;
+                }
+
+                if (len == 2
+                    && isALPHA_FOLD_EQ(*s, 's')
+                    && isALPHA_FOLD_EQ(*(s+1), 's'))
+                {
+
+                    /* EXACTF nodes need to know that the minimum length
+                     * changed so that a sharp s in the string can match this
+                     * ss in the pattern, but they remain EXACTF nodes, as they
+                     * won't match this unless the target string is in UTF-8,
+                     * which we don't know until runtime.  EXACTFL nodes can't
+                     * transform into EXACTFU nodes */
+                    if (op != EXACTF && op != EXACTFL) {
+                        op = EXACTFUP;
+                    }
+                }
+
+                *min_subtract += len - 1;
+                s += len;
+            }
+#endif
+        }
+    }
+
+    return op;
+}
+
 /* The below joins as many adjacent EXACTish nodes as possible into a single
  * one.  The regop may be changed if the node(s) contain certain sequences that
  * require special handling.  The joining is only done if:
@@ -1312,204 +1509,8 @@ Perl_join_exact(pTHX_ RExC_state_t *pRExC_state, regnode *scan,
         OP(scan) = EXACTFU;
     }
 
-    *min_subtract = 0;
-    *unfolded_multi_char = false;
-
-    /* Here, all the adjacent mergeable EXACTish nodes have been merged.  We
-     * can now analyze for sequences of problematic code points.  (Prior to
-     * this final joining, sequences could have been split over boundaries, and
-     * hence missed).  The sequences only happen in folding, hence for any
-     * non-EXACT EXACTish node */
-    if (! IS_EXACT_OR_NF(OP(scan))
-        && ! IS_EXACT_REQ8_OR_NF_REQ8(OP(scan))
-        && OP(scan) != EXACTL)
-    {
-        U8* s0 = (U8*) STRING(scan);
-        U8* s = s0;
-        U8* s_end = s0 + STR_LEN(scan);
-
-        int total_count_delta = 0;  /* Total delta number of characters that
-                                       multi-char folds expand to */
-
-        /* One pass is made over the node's string looking for all the
-         * possibilities.  To avoid some tests in the loop, there are two main
-         * cases, for UTF-8 patterns (which can't have EXACTF nodes) and
-         * non-UTF-8 */
-        if (UTF) {
-            U8* folded = NULL;
-
-            if (OP(scan) == EXACTFL) {
-                U8 *d;
-
-                /* An EXACTFL node would already have been changed to another
-                 * node type unless there is at least one character in it that
-                 * is problematic; likely a character whose fold definition
-                 * won't be known until runtime, and so has yet to be folded.
-                 * For all but the UTF-8 locale, folds are 1-1 in length, but
-                 * to handle the UTF-8 case, we need to create a temporary
-                 * folded copy using UTF-8 locale rules in order to analyze it.
-                 * This is because our macros that look to see if a sequence is
-                 * a multi-char fold assume everything is folded (otherwise the
-                 * tests in those macros would be too complicated and slow).
-                 * Note that here, the non-problematic folds will have already
-                 * been done, so we can just copy such characters.  We actually
-                 * don't completely fold the EXACTFL string.  We skip the
-                 * unfolded multi-char folds, as that would just create work
-                 * below to figure out the size they already are */
-
-                Newx(folded, UTF8_MAX_FOLD_CHAR_EXPAND * STR_LEN(scan) + 1, U8);
-                d = folded;
-                while (s < s_end) {
-                    STRLEN s_len = UTF8SKIP(s);
-                    if (! is_PROBLEMATIC_LOCALE_FOLD_utf8(s)) {
-                        Copy(s, d, s_len, U8);
-                        d += s_len;
-                    }
-                    else if (is_FOLDS_TO_MULTI_utf8(s)) {
-                        *unfolded_multi_char = true;
-                        Copy(s, d, s_len, U8);
-                        d += s_len;
-                    }
-                    else if (isASCII(*s)) {
-                        *(d++) = toFOLD(*s);
-                    }
-                    else {
-                        STRLEN len;
-                        toFOLD_utf8_flags_(s, s_end, d, &len, FOLD_FLAGS_FULL);
-                        d += len;
-                    }
-                    s += s_len;
-                }
-
-                /* Point the remainder of the routine to look at our temporary
-                 * folded copy */
-                s = folded;
-                s_end = d;
-            } /* End of creating folded copy of EXACTFL string */
-
-            /* Examine the string for a multi-character fold sequence.  UTF-8
-             * patterns have all characters pre-folded by the time this code is
-             * executed */
-            while (s < s_end - 1) /* Can stop 1 before the end, as minimum
-                                     length sequence we are looking for is 2 */
-            {
-                int count = 0;  /* How many characters in a multi-char fold */
-                int len = is_MULTI_CHAR_FOLD_utf8_safe(s, s_end);
-                if (! len) {    /* Not a multi-char fold: get next char */
-                    s += UTF8SKIP(s);
-                    continue;
-                }
-
-                { /* Here is a generic multi-char fold. */
-                    U8* multi_end  = s + len;
-
-                    /* Count how many characters are in it.  In the case of
-                     * /aa, no folds which contain ASCII code points are
-                     * allowed, so check for those, and skip if found. */
-                    if (OP(scan) != EXACTFAA && OP(scan) != EXACTFAA_NO_TRIE) {
-                        count = utf8_length(s, multi_end);
-                        s = multi_end;
-                    }
-                    else {
-                        while (s < multi_end) {
-                            if (isASCII(*s)) {
-                                s++;
-                                goto next_iteration;
-                            }
-                            else {
-                                s += UTF8SKIP(s);
-                            }
-                            count++;
-                        }
-                    }
-                }
-
-                /* The delta is how long the sequence is minus 1 (1 is how long
-                 * the character that folds to the sequence is) */
-                total_count_delta += count - 1;
-              next_iteration: ;
-            }
-
-            /* We created a temporary folded copy of the string in EXACTFL
-             * nodes.  Therefore we need to be sure it doesn't go below zero,
-             * as the real string could be shorter */
-            if (OP(scan) == EXACTFL) {
-                int total_chars = utf8_length((U8*) STRING(scan),
-                                           (U8*) STRING(scan) + STR_LEN(scan));
-                if (total_count_delta > total_chars) {
-                    total_count_delta = total_chars;
-                }
-            }
-
-            *min_subtract += total_count_delta;
-            Safefree(folded);
-        }
-        else if (OP(scan) == EXACTFAA) {
-
-            /* Non-UTF-8 pattern, EXACTFAA node.  There can't be a multi-char
-             * fold to the ASCII range (and there are no existing ones in the
-             * upper latin1 range).  But, as outlined in the comments preceding
-             * this function, we need to flag any occurrences of the sharp s.
-             * This character forbids trie formation (because of added
-             * complexity) */
-#if    UNICODE_MAJOR_VERSION > 3 /* no multifolds in early Unicode */   \
-   || (UNICODE_MAJOR_VERSION == 3 && (   UNICODE_DOT_VERSION > 0)       \
-                                      || UNICODE_DOT_DOT_VERSION > 0)
-            while (s < s_end) {
-                if (*s == LATIN_SMALL_LETTER_SHARP_S) {
-                    OP(scan) = EXACTFAA_NO_TRIE;
-                    *unfolded_multi_char = true;
-                    break;
-                }
-                s++;
-            }
-        }
-        else if (OP(scan) != EXACTFAA_NO_TRIE) {
-
-            /* Non-UTF-8 pattern, not EXACTFAA node.  Look for the multi-char
-             * folds that are all Latin1.  As explained in the comments
-             * preceding this function, we look also for the sharp s in EXACTF
-             * and EXACTFL nodes; it can be in the final position.  Otherwise
-             * we can stop looking 1 byte earlier because have to find at least
-             * two characters for a multi-fold */
-            const U8* upper = (OP(scan) == EXACTF || OP(scan) == EXACTFL)
-                              ? s_end
-                              : s_end -1;
-
-            while (s < upper) {
-                int len = is_MULTI_CHAR_FOLD_latin1_safe(s, s_end);
-                if (! len) {    /* Not a multi-char fold. */
-                    if (*s == LATIN_SMALL_LETTER_SHARP_S
-                        && (OP(scan) == EXACTF || OP(scan) == EXACTFL))
-                    {
-                        *unfolded_multi_char = true;
-                    }
-                    s++;
-                    continue;
-                }
-
-                if (len == 2
-                    && isALPHA_FOLD_EQ(*s, 's')
-                    && isALPHA_FOLD_EQ(*(s+1), 's'))
-                {
-
-                    /* EXACTF nodes need to know that the minimum length
-                     * changed so that a sharp s in the string can match this
-                     * ss in the pattern, but they remain EXACTF nodes, as they
-                     * won't match this unless the target string is in UTF-8,
-                     * which we don't know until runtime.  EXACTFL nodes can't
-                     * transform into EXACTFU nodes */
-                    if (OP(scan) != EXACTF && OP(scan) != EXACTFL) {
-                        OP(scan) = EXACTFUP;
-                    }
-                }
-
-                *min_subtract += len - 1;
-                s += len;
-            }
-#endif
-        }
-    }
+    OP(scan) = study_exact(pRExC_state, scan, min_subtract,
+                           unfolded_multi_char);
 
     /* Mark consumed storage in all builds.  Later pairwise joins must be
      * able to cross this padding without interpreting old string bytes as
@@ -1558,6 +1559,11 @@ Perl_study_chunk(pTHX_
     regnode *scan = *scanp; /* the current opcode we are inspecting */
     regnode *next = NULL;   /* the next opcode beyond scan, tmp var */
     regnode *prev_exact = NULL; /* Previous EXACTish node in this scan */
+    regnode *unjoined_next = NULL; /* In a subpattern call: the literal that
+                                      follows the previous literal and may
+                                      later be joined to it */
+    bool unjoined_folds = false;   /* ... and whether the run of literals
+                                      up to it includes a folding one */
     bool merge_left = false;
     regnode *first_non_open = scan; /* FIXME: should this init to NULL?
                                        the first non open regop, if the init
@@ -1636,6 +1642,18 @@ Perl_study_chunk(pTHX_
     }
     );
     while ( scan && OP(scan) != END && scan < last ){
+        /* A nested study may have encountered a verb.  Search hints must
+         * not skip attempts where that verb could change backtracking. */
+        if (data && (data->flags & SF_HAS_VERB)) {
+            if (flags & SCF_DO_SUBSTR) {
+                scan_commit(pRExC_state, data, minlenp, is_inf);
+                flags &= ~SCF_DO_SUBSTR;
+            }
+            if (flags & SCF_DO_STCLASS) {
+                ssc_anything(data->start_class);
+                flags &= ~SCF_DO_STCLASS;
+            }
+        }
         UV min_subtract = 0;    /* How mmany chars to subtract from the minimum
                                    node length to get a real minimum (because
                                    the folded version may be shorter) */
@@ -1662,6 +1680,70 @@ Perl_study_chunk(pTHX_
             join_exact(pRExC_state, scan, &min_subtract,
                        &unfolded_multi_char, 0, NULL, depth + 1,
                        false, false);
+        }
+        else if (REGNODE_TYPE(OP(scan)) == EXACT) {
+            const bool folds = isEXACTFish(OP(scan));
+            bool in_fold_run = scan == unjoined_next
+                               && (unjoined_folds || folds);
+
+            if (folds)
+                (void)study_exact(pRExC_state, scan, &min_subtract,
+                                  &unfolded_multi_char);
+
+            /* A group called by (?N) before its own definition is reached
+             * is examined here before its literals have been joined.  A
+             * multi-character fold can then be split across two or more
+             * nodes, as in /(?1)((?:s)s)/iu, where each node alone looks
+             * like it needs a character of its own.  The nodes will be
+             * joined later, and the joined text can match fewer characters
+             * than the pieces suggest.
+             *
+             * We cannot join them now, so be conservative instead.  A
+             * fold expands one character to at most
+             * UTF8_MAX_FOLD_CHAR_EXPAND, so a run of nodes totalling N
+             * characters needs at least N / UTF8_MAX_FOLD_CHAR_EXPAND
+             * characters of input.  Rounding each node down separately
+             * can only make the total smaller, which is safe: the minimum
+             * length is used to reject strings that are too short. */
+            if (frame && frame->in_gosub) {
+                regnode *n = regnext(scan);
+
+                while (n && REGNODE_TYPE(OP(n)) == NOTHING) {
+                    regnode * const nnext = regnext(n);
+                    if (!nnext)
+                        break;
+                    n = nnext;
+                }
+                if (n && REGNODE_TYPE(OP(n)) == EXACT) {
+                    if (folds || isEXACTFish(OP(n)))
+                        in_fold_run = true;
+                    unjoined_folds = in_fold_run;
+                    unjoined_next = n;
+                }
+                else {
+                    unjoined_next = NULL;
+                }
+
+                if (in_fold_run) {
+                    const UV chars = UTF
+                        ? utf8_length((U8 *) STRING(scan),
+                                      (U8 *) STRING(scan) + STR_LEN(scan))
+                        : STR_LEN(scan);
+                    const UV most = chars - chars / UTF8_MAX_FOLD_CHAR_EXPAND;
+
+                    if (min_subtract < most)
+                        min_subtract = most;
+
+                    /* The joined text can also begin with a character
+                     * that no single piece can, such as a sharp s for
+                     * "s" then "s".  Do not let one piece narrow the set
+                     * of possible first characters. */
+                    if (flags & SCF_DO_STCLASS) {
+                        ssc_anything(data->start_class);
+                        flags &= ~SCF_DO_STCLASS;
+                    }
+                }
+            }
         }
 
         /* Follow the next-chain of the current node and optimize
@@ -1778,15 +1860,18 @@ Perl_study_chunk(pTHX_
                     if (data_fake.flags & (SF_HAS_PAR|SF_IN_PAR))
                         pars++;
                     if (data_fake.flags & SCF_SEEN_ACCEPT) {
-                        if ( stopmin > minnext)
+                        /* stopmin counts from the start of this chunk, but
+                         * minnext only from the start of the branch.
+                         * Compare like with like, so that we never raise a
+                         * smaller stopmin set by an earlier (*ACCEPT). */
+                        if ( stopmin > min + min1)
                             stopmin = min + min1;
                         flags &= ~SCF_DO_SUBSTR;
                         if (data)
                             data->flags |= SCF_SEEN_ACCEPT;
                     }
                     if (data) {
-                        if (data_fake.flags & SF_HAS_EVAL)
-                            data->flags |= SF_HAS_EVAL;
+                        data->flags |= data_fake.flags & (SF_HAS_EVAL|SF_HAS_VERB);
                     }
                     if (flags & SCF_DO_STCLASS) {
                         /* Seed ordinary alternations from their first branch.
@@ -2624,7 +2709,7 @@ Perl_study_chunk(pTHX_
                 }
                 if (data) {
                     fl = data->flags;
-                    data->flags &= ~(SF_HAS_PAR|SF_IN_PAR|SF_HAS_EVAL);
+                    data->flags &= ~(SF_HAS_PAR|SF_IN_PAR|SF_HAS_EVAL|SF_HAS_VERB);
                     if (is_inf)
                         data->flags |= SF_IS_INF;
                 }
@@ -2657,6 +2742,11 @@ Perl_study_chunk(pTHX_
                                    ? (f & ~SCF_DO_SUBSTR)
                                    : f)
                                   , depth+1, mutate_ok);
+
+                /* Do not repeat or extend a substring across a verb in the
+                 * quantified body, including an optional body. */
+                if (data && (data->flags & SF_HAS_VERB))
+                    flags &= ~SCF_DO_SUBSTR;
 
                 if (data && data->flags & SCF_SEEN_ACCEPT) {
                     if (mincount > 1)
@@ -2715,15 +2805,17 @@ Perl_study_chunk(pTHX_
 
                 min += minnext * mincount;
                 chunk_is_inf |= deltanext == OPTIMIZE_INFTY
-                         || (maxcount == REG_INFTY && minnext + deltanext > 0);
+                         || (maxcount == REG_INFTY
+                             && (minnext > 0 || deltanext > 0));
                 is_inf |= chunk_is_inf;
 
                 /* GH#24915: "is this chunk infinite?" (not: "Is the pattern infinite?") */
                 if (chunk_is_inf) {
                     delta = OPTIMIZE_INFTY;
                 } else {
-                    delta += (minnext + deltanext) * maxcount
-                             - minnext * mincount;
+                    delta = study_add_repeat(delta, minnext,
+                                              maxcount - mincount);
+                    delta = study_add_repeat(delta, deltanext, maxcount);
                 }
 
                 if (data && data->flags & SCF_SEEN_ACCEPT) {
@@ -2800,7 +2892,9 @@ Perl_study_chunk(pTHX_
                      && !(RExC_seen & REG_PESSIMIZE_SEEN) /* XXX: for now disable whenever a
                                                             non optimistic eval is seen
                                                             anywhere.*/
-                     && !(data->flags & SF_HAS_PAR) /* no parens! */
+                     /* CURLYM does not preserve the backtracking state of
+                      * control verbs across its separate body matches. */
+                     && !(data->flags & (SF_HAS_PAR|SF_HAS_VERB))
                      /* CURLYM can emulate a capture around its whole body,
                       * but cannot restore captures inside a nested quantifier
                       * when an iteration fails or is backtracked. */
@@ -2965,34 +3059,23 @@ Perl_study_chunk(pTHX_
                         } else {
                             /* start offset must point into the last copy */
                             data->last_start_min += minnext * (mincount - 1);
-                            data->last_start_max =
-                              is_inf
-                               ? OPTIMIZE_INFTY
-                               : data->last_start_max +
-                                 (maxcount - 1) * (minnext + data->pos_delta);
+                            data->last_start_max = is_inf
+                                ? OPTIMIZE_INFTY
+                                : study_add_repeat(
+                                    study_add_repeat(data->last_start_max,
+                                                     minnext, maxcount - 1),
+                                    data->pos_delta, maxcount - 1);
                         }
                     }
                     /* It is counted once already... */
                     data->pos_min += minnext * (mincount - counted);
-#if 0
-    re_printf("counted = %" UVuf " deltanext = %" UVuf
-                              " OPTIMIZE_INFTY = %" UVuf " minnext = %" UVuf
-                              " maxcount = %" UVuf " mincount = %" UVuf
-                              " data->pos_delta = %" UVuf "\n",
-        (UV)counted, (UV)deltanext, (UV)OPTIMIZE_INFTY, (UV)minnext,
-        (UV)maxcount, (UV)mincount, (UV)data->pos_delta);
-    if (deltanext != OPTIMIZE_INFTY)
-        re_printf("LHS = %" UVuf " RHS = %" UVuf "\n",
-            (UV)(-counted * deltanext + (minnext + deltanext) * maxcount
-            - minnext * mincount), (UV)(OPTIMIZE_INFTY - data->pos_delta));
-#endif
-                    if (deltanext == OPTIMIZE_INFTY
-                        || data->pos_delta == OPTIMIZE_INFTY
-                        || -counted * deltanext + (minnext + deltanext) * maxcount - minnext * mincount >= OPTIMIZE_INFTY - data->pos_delta)
-                        data->pos_delta = OPTIMIZE_INFTY;
-                    else
-                        data->pos_delta += - counted * deltanext +
-                        (minnext + deltanext) * maxcount - minnext * mincount;
+                    /* The body delta is already counted once when mincount
+                     * is nonzero.  Keep the remaining terms nonnegative so
+                     * each multiply and add can saturate before overflowing. */
+                    data->pos_delta = study_add_repeat(data->pos_delta,
+                                        minnext, maxcount - mincount);
+                    data->pos_delta = study_add_repeat(data->pos_delta,
+                                        deltanext, maxcount - counted);
                     if (mincount != maxcount) {
                          /* Cannot extend fixed substrings found inside
                             the group.  */
@@ -3009,14 +3092,17 @@ Perl_study_chunk(pTHX_
                             data->last_start_min = data->pos_min - last_chrs;
                             data->last_start_max = is_inf
                                 ? OPTIMIZE_INFTY
-                                : data->pos_min + data->pos_delta - last_chrs;
+                                : study_add_repeat(data->pos_min,
+                                                     data->pos_delta, 1);
+                            if (data->last_start_max != OPTIMIZE_INFTY)
+                                data->last_start_max -= last_chrs;
                         }
                         data->cur_is_floating = 1; /* float */
                     }
                     SvREFCNT_dec(last_str);
                 }
-                if (data && (fl & SF_HAS_EVAL))
-                    data->flags |= SF_HAS_EVAL;
+                if (data)
+                    data->flags |= fl & (SF_HAS_EVAL|SF_HAS_VERB);
               optimize_curly_tail:
                 rck_elide_nothing(oscan);
                 continue;
@@ -3419,8 +3505,7 @@ Perl_study_chunk(pTHX_
                 if (data) {
                     if (data_fake.flags & (SF_HAS_PAR|SF_IN_PAR))
                         pars++;
-                    if (data_fake.flags & SF_HAS_EVAL)
-                        data->flags |= SF_HAS_EVAL;
+                    data->flags |= data_fake.flags & (SF_HAS_EVAL|SF_HAS_VERB);
                 }
                 if (f & SCF_DO_STCLASS_AND) {
                     if (flags & SCF_DO_STCLASS_OR) {
@@ -3529,8 +3614,7 @@ Perl_study_chunk(pTHX_
                 if (data) {
                     if (data_fake.flags & (SF_HAS_PAR|SF_IN_PAR))
                         pars++;
-                    if (data_fake.flags & SF_HAS_EVAL)
-                        data->flags |= SF_HAS_EVAL;
+                    data->flags |= data_fake.flags & (SF_HAS_EVAL|SF_HAS_VERB);
                     if ((flags & SCF_DO_SUBSTR) && data_fake.last_found) {
                         int i;
                         if (RExC_rx->minlen < *minnextp)
@@ -3591,14 +3675,22 @@ Perl_study_chunk(pTHX_
                     stopmin = min;
             }
         }
-        else if (OP(scan) == COMMIT) {
-            /* gh18770: m{abc(*COMMIT)xyz} must fail on "abc abcxyz", so we
-             * must not end up with "abcxyz" as a fixed substring else we'll
-             * skip straight to attempting to match at offset 4.
-             */
+        else if (OP(scan) == COMMIT || OP(scan) == SKIP
+                 || OP(scan) == PRUNE || OP(scan) == MARKPOINT
+                 || OP(scan) == CUTGROUP)
+        {
+            /* Keep hints from before the verb, but do not let later literals
+             * move the first attempt past a commit, skip point, or mark.
+             * Callers must respect this barrier when their study resumes. */
+            if (data)
+                data->flags |= SF_HAS_VERB;
             if (flags & SCF_DO_SUBSTR) {
                 scan_commit(pRExC_state, data, minlenp, is_inf);
                 flags &= ~SCF_DO_SUBSTR;
+            }
+            if (flags & SCF_DO_STCLASS) {
+                ssc_anything(data->start_class);
+                flags &= ~SCF_DO_STCLASS;
             }
         }
         else if (OP(scan) == LOGICAL && LOGICAL_MODE(scan) == 2) /* Embedded follows */
@@ -3712,8 +3804,7 @@ Perl_study_chunk(pTHX_
                             data->flags |= SCF_SEEN_ACCEPT;
                     }
                     if (data) {
-                        if (data_fake.flags & SF_HAS_EVAL)
-                            data->flags |= SF_HAS_EVAL;
+                        data->flags |= data_fake.flags & (SF_HAS_EVAL|SF_HAS_VERB);
                     }
                     if (flags & SCF_DO_STCLASS)
                         ssc_or(pRExC_state, &accum, (regnode_charclass *) &this_class);

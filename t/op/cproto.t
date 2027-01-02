@@ -6,18 +6,39 @@ BEGIN {
     require './test.pl';
     set_up_inc('../lib');
 }
+use strict;
+use warnings;
+use File::Spec::Functions qw(catfile updir);
 
-plan tests => 254;
+my %untested_keywords;
+{
+    my $keywords_file = catfile(updir, 'regen', 'keywords.pl');
+    open my $kh, '<', $keywords_file
+        or die "$0: cannot open $keywords_file: $!";
+    my $seen_end;
+    while (readline $kh) {
+        chomp;
+        if (/^\s*__(END|DATA)__\s*\z/n) {
+            $seen_end = 1;
+            next;
+        }
+        next if !$seen_end || $_ eq '' || /^#/;;
+        s/^[ +\-]//;
+        next if $_ eq 'NULL';
+        $untested_keywords{$_} = 1;
+    }
+}
 
 while (<DATA>) {
     chomp;
-    (my $keyword, my $proto, local $TODO) = split " ", $_, 3;
+    (my $keyword, my $proto, local our $TODO) = split " ", $_, 3;
+    delete $untested_keywords{$keyword};
     if ($proto eq 'undef') {
 	ok( !defined prototype "CORE::".$keyword, $keyword );
     }
     elsif ($proto eq 'unknown') {
-	eval { prototype "CORE::".$keyword };
-	like( $@, qr/Can't find an opnumber for/, $keyword );
+	() = eval { prototype "CORE::".$keyword };
+	like( $@, qr/^Can't find an opnumber for/, $keyword );
     }
     else {
 	is(
@@ -27,32 +48,45 @@ while (<DATA>) {
     }
 }
 
+is
+    join(', ', sort keys %untested_keywords),
+    '',
+    "no untested keyword prototypes";
+
+done_testing;
+
 # the keyword list :
 
 __DATA__
+__CLASS__ ()
+__DATA__ undef
+__END__ undef
 __FILE__ ()
 __LINE__ ()
 __PACKAGE__ ()
-__DATA__ undef
-__END__ undef
 __SUB__ ()
+ADJUST undef
 AUTOLOAD undef
 BEGIN undef
+CHECK undef
 CORE unknown
 DESTROY undef
 END undef
 INIT undef
-CHECK undef
+UNITCHECK undef
 abs (_)
 accept (**)
 alarm (_)
+all (&@)
 and undef
+any (&@)
 atan2 ($$)
 bind (*$)
 binmode (*;$)
 bless ($;$)
 break ()
 caller (;$)
+catch undef
 chdir (;$)
 chmod (@)
 chomp undef
@@ -60,6 +94,7 @@ chop undef
 chown (@)
 chr (_)
 chroot (_)
+class undef
 close (;*)
 closedir (*)
 cmp undef
@@ -70,6 +105,7 @@ crypt ($$)
 dbmclose (\%)
 dbmopen (\%$$)
 default undef
+defer undef
 defined undef
 delete undef
 die (@)
@@ -86,6 +122,7 @@ endpwent ()
 endservent ()
 eof (;*)
 eq undef
+equ undef
 eval undef
 evalbytes (_)
 exec undef
@@ -94,7 +131,9 @@ exit (;$)
 exp (_)
 fc (_)
 fcntl (*$$)
+field undef
 fileno (*)
+finally undef
 flock (*$)
 for undef
 foreach undef
@@ -139,6 +178,7 @@ if undef
 index ($$;$)
 int (_)
 ioctl (*$$)
+isa undef
 join ($@)
 keys (\[%@])
 kill (@)
@@ -157,6 +197,7 @@ lstat (;*)
 lt undef
 m undef
 map undef
+method undef
 mkdir (_;$)
 msgctl ($$$)
 msgget ($$)
@@ -164,6 +205,7 @@ msgrcv ($$$$$)
 msgsnd ($$$)
 my undef
 ne undef
+neu undef
 next undef
 no undef
 not ($;)
@@ -260,6 +302,7 @@ time ()
 times ()
 tr undef
 truncate ($$)
+try undef
 uc (_)
 ucfirst (_)
 umask (;$)

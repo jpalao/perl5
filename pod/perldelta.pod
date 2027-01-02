@@ -5,15 +5,15 @@
 [ this is a template for a new perldelta file. Any text flagged as XXX needs
 to be processed before release. ]
 
-perldelta - what is new for perl v5.45.6
+perldelta - what is new for perl v5.45.7
 
 =head1 DESCRIPTION
 
-This document describes differences between the 5.45.5 release and the 5.45.6
+This document describes differences between the 5.45.6 release and the 5.45.7
 release.
 
-If you are upgrading from an earlier release such as 5.45.4, first read
-L<perl5455delta>, which describes differences between 5.45.4 and 5.45.5.
+If you are upgrading from an earlier release such as 5.45.5, first read
+L<perl5456delta>, which describes differences between 5.45.5 and 5.45.6.
 
 =head1 Notice
 
@@ -33,13 +33,7 @@ XXX Any security-related notices go here. In particular, any security
 vulnerabilities closed should be noted here rather than in the
 L</Selected Bug Fixes> section.
 
-=head2 Overflow on 32-bit multiple string concatenation
-
-On 32-bit systems, a string concatenation, where the same large string
-appears multiple times, could cause an integer overflow when calculating
-the result's length; e.g. C<$long .= "$long$long$long$long....";>.
-
-CVE-2026-144431.
+[ List each security issue as a =head2 entry ]
 
 =head1 Incompatible Changes
 
@@ -95,23 +89,7 @@ There may well be none in a stable release.
 
 =item *
 
-The I<class> feature's C<:reader> and C<:writer> accessors are now
-implemented in XS for better performance.
-[GH #24187]
-
-=item *
-
 XXX
-
-=item *
-
-Patterns such as C</(?:abx|aby)\d|efgcd/> lost the filter that identifies
-possible starting characters.  The matcher should know that a match must
-start with C<a> or C<e>, so it can skip other characters.
-
-The optimizer now combines the starting characters from each alternative
-to restore that filter.  The earlier fix for nested trie merging remains
-in place.  [GH #25059]
 
 =back
 
@@ -147,28 +125,9 @@ XXX Remove this section if F<Porting/corelist-perldelta.pl> did not add any cont
 
 =item *
 
-L<Data::Dumper> has been upgraded from version 2.192 to 2.193. Regexp dumps
-now escape sigils and following opening brackets together, so the dumped
-C<qr//> expression can be evaluated without unintended dereferences. For
-example, dumping C<qr'${[1]}'> no longer produces C<Not a HASH reference>
-when the dump is evaluated.
-
-The documentation clarifies that evaluating Data::Dumper output is useful
-in controlled development work but unsupported for production serialization.
-It describes safety and fidelity limits and recommends dedicated data
-formats such as JSON or Sereal for over-the-wire exchange.
-
-=item *
-
 L<XXX> has been upgraded from version A.xx to B.yy.
 
 XXX If there was something important to note about this change, include that here.
-
-=item *
-
-L<Fcntl> has been upgraded from version 1.21 to 1.22.
-
-It now provides access to C<O_PATH> on Linux and FreeBSD.
 
 =back
 
@@ -407,26 +366,22 @@ manager will later use a regex to expand these into links.
 
 =item *
 
-Regex patterns could have been unnecessarily recompiled at runtime due to a
-mismatched comparison of old and new flags.
-[GH #25126]
+A C<goto> out of a nested block could discard the last successful
+match in the block containing the label.  This affected capture
+variables such as C<$1> and the pattern reused by C<//>.  [GH #21605]
+
+=item *
+
+Compiling C<\p{Name=...}>, a C<\p{name=/.../}> wildcard or a wildcard on
+another property, such as C<\p{gc=/^L/}>, no longer leaks, and neither
+does compiling a named sequence in a bracketed class, as in
+C<[\N{LATIN CAPITAL LETTER A WITH MACRON AND GRAVE}]>, or a pattern that
+dies after one of these or after a multi-character fold in a bracketed
+class, such as C<[\x{DF}]> under C</i>.
 
 =item *
 
 XXX
-
-=item *
-
-Under C</l>, a match could be missed when the pattern could start with a
-class such as C<\w> or C<\d> and the optimizer had to work out the set of
-possible first characters.  For example C<"\x{661}x" =~ /(?l)\w?\dx/>
-failed, because the set omitted the code points above Latin-1 that these
-classes match by Unicode rules.  Combining the sets of several alternatives
-could also drop the classes of all but one alternative.
-
-The optimizer now keeps the code points above Latin-1 for these classes,
-and keeps the classes of every alternative.
-
 
 =back
 
@@ -466,7 +421,7 @@ died, add a short obituary here.
 
 XXX Generate this with:
 
-  perl Porting/acknowledgements.pl v5.45.5..HEAD
+  perl Porting/acknowledgements.pl --version v5.45.7
 
 =head1 Reporting Bugs
 

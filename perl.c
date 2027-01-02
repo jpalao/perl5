@@ -1019,8 +1019,13 @@ perl_destruct(pTHXx)
         SV **ary = AvARRAY(PL_regex_padav);
 
         for (; i; i--) {
-            SvREFCNT_dec(ary[i]);
+            /* Empty the slot before freeing the regexp. Freeing it can
+             * free the op that owns the slot, as when a qr// code block
+             * matches against that same qr//, and op_clear() then frees
+             * whatever the slot still holds. */
+            SV * const re = ary[i];
             ary[i] = &PL_sv_undef;
+            SvREFCNT_dec(re);
         }
     }
 #endif
@@ -5497,6 +5502,9 @@ Perl_my_exit(pTHX_ U32 status)
         STATUS_EXIT_SET(status);
         break;
     }
+#if defined(PERL_IOS) && defined(USE_ITHREADS) && defined(HAS_PSEUDOFORK)
+    Perl_ios_pseudofork_record_exit_status((I32)status);
+#endif
     my_exit_jump();
 }
 

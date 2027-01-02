@@ -104,7 +104,7 @@ while (<DATA>) {
         $skip || is($o->{'anchored utf8'}, $astr, "$comment got anchored utf8");
     } elsif (length $astr) {
         ++$test;
-        $skip || is($o->{anchored_utf8}, undef, "$comment no anchored utf8");
+        $skip || is($o->{'anchored utf8'}, undef, "$comment no anchored utf8");
         ++$test;
         local $TODO = 1 if exists $todo{anchored};
         $skip || is($o->{anchored}, $astr, "$comment got anchored");
@@ -112,11 +112,11 @@ while (<DATA>) {
         ++$test;
         $skip || is($o->{anchored}, undef, "$comment no anchored");
         ++$test;
-        $skip || is($o->{anchored_utf8}, undef, "$comment no anchored utf8");
+        $skip || is($o->{'anchored utf8'}, undef, "$comment no anchored utf8");
     }
     # skip offset checks if we failed to find a string
     my $local_skip = (
-        !$skip && !defined($o->{anchored} // $o->{anchored_utf8})
+        !$skip && !defined($o->{anchored} // $o->{'anchored utf8'})
     ) ? 'no anchored string' : undef;
     if (length $aoff) {
         ++$test;
@@ -140,7 +140,7 @@ while (<DATA>) {
         $skip || is($o->{'floating utf8'}, $fstr, "$comment got floating utf8");
     } elsif (length $fstr) {
         ++$test;
-        $skip || is($o->{floating_utf8}, undef, "$comment no floating utf8");
+        $skip || is($o->{'floating utf8'}, undef, "$comment no floating utf8");
         ++$test;
         local $TODO = 1 if exists $todo{floating};
         $skip || is($o->{floating}, $fstr, "$comment got floating");
@@ -148,11 +148,11 @@ while (<DATA>) {
         ++$test;
         $skip || is($o->{floating}, undef, "$comment no floating");
         ++$test;
-        $skip || is($o->{floating_utf8}, undef, "$comment no floating utf8");
+        $skip || is($o->{'floating utf8'}, undef, "$comment no floating utf8");
     }
     # skip offset checks if we failed to find a string
     $local_skip = (
-        !$skip && !defined($o->{floating} // $o->{floating_utf8})
+        !$skip && !defined($o->{floating} // $o->{'floating utf8'})
     ) ? 'no floating string' : undef;
     if (length $fmin) {
         ++$test;
@@ -180,9 +180,9 @@ while (<DATA>) {
     $local_skip = (
         !$skip && $check && (
             ($check eq 'anchored'
-                    && !defined($o->{anchored} // $o->{anchored_utf8}))
+                    && !defined($o->{anchored} // $o->{'anchored utf8'}))
             || ($check eq 'floating'
-                    && !defined($o->{floating} // $o->{floating_utf8}))
+                    && !defined($o->{floating} // $o->{'floating utf8'}))
         )
     ) ? "$check not found" : undef;
     if (defined $check) {
@@ -270,10 +270,27 @@ a(b|bb)c	3	-ab	1-bc	Tfloating,Tfloating min offset
 a(b|bb){2}c	4	-abb	1-bbc	Tanchored,Tfloating,Tfloating min offset
 
 abc(*COMMIT)xyz	6	0+abc	-	-
+aa(*SKIP)bc	4	0+aa	-	-	keep literal before skip only
+aa(*PRUNE)bc	4	0+aa	-	-	keep literal before prune only
+aa(*MARK:cut)bc	4	0+aa	-	-	keep literal before mark only
+aa(*THEN)bc	4	0+aa	-	-	keep literal before then only
+(?:ab(*COMMIT))?xyz	3	-	-	-	optional commit blocks later literal
+(?:ab(*COMMIT)){0,2}xyz	3	-	-	-	bounded optional commit blocks later literal
+(?:ab(*COMMIT)|cd)xyz	5	-	-	stclass=AHOCORASICK-EXACT	branch commit preserves prefixes before the verb
+(*COMMIT)ab	2	-	-	-	commit blocks later start class
+(?iu)(?1)(ss)	2	-	-	-	forward call includes folded minimum
+(?iu)(ss)(?1)	2	-	-	stclass=EXACTFUP <ss>	backward call includes folded minimum
+(?iu)(?1)(ss){2}	3	-	-	-	quantified group includes folded minimum
+(?iu)(?1)(\x{17F}\x{17F})	2	-	-	-	UTF-8 group includes folded minimum
+(?iu)(?1)(\x{FB00})	2	-	-	-	ligature group includes folded minimum
+(?iu)(?1)((?:s)s)	1	-	-	-	forward call into a fold split across two literals
+(?iu)((?:s)s)(?1)	2	-	-	stclass=EXACTFUP <ss>	backward call sees the joined fold
 abc(*ACCEPT)xyz	3	0+abc	-	-
 # Must not have stclass=[x]
 (*ACCEPT)xyz	0	-	-	-
 (a(*ACCEPT)){2}	1	0+a	-	-
+ab(*ACCEPT)(?:\d(*ACCEPT)|xy)zzzzzz	2	0+ab	-	-	an (*ACCEPT) in a later branch must not raise the minimum length
+ab(?:c(*ACCEPT)|defg)(?:\d\d(*ACCEPT)|xy)zzzzzz	3	0+ab	-	-	the shortest of several (*ACCEPT) paths sets the minimum length
 
 # Nested branches that should be flattened
 # GH #25059: retain a synthetic start class when an extracted prefix keeps

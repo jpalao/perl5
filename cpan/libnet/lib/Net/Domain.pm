@@ -19,7 +19,7 @@ use Net::Config;
 
 our @ISA       = qw(Exporter);
 our @EXPORT_OK = qw(hostname hostdomain hostfqdn domainname);
-our $VERSION = "3.17";
+our $VERSION = "3.19";
 
 my ($host, $domain, $fqdn) = (undef, undef, undef);
 
@@ -226,7 +226,7 @@ sub domainname {
 
   # *.local names are special on darwin. If we call gethostbyname below, it
   # may hang while waiting for another, non-existent computer to respond.
-  if($^O eq 'darwin' && $host =~ /\.local$/) {
+  if($^O =~ 'darwin' && $host =~ /\.local$/) {
     return $host;
   }
 
@@ -395,11 +395,11 @@ License or the Artistic License, as specified in the F<LICENCE> file.
 
 =head1 VERSION
 
-Version 3.17
+Version 3.19
 
 =head1 DATE
 
-21 Nov 2026
+24 Dec 2026
 
 =head1 HISTORY
 

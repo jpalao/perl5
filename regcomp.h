@@ -176,7 +176,7 @@ typedef struct regexp_internal {
 #define PREGf_USE_RE_EVAL	0x00000020 /* compiled with "use re 'eval'" */
 /* these used to be extflags, but are now intflags */
 #define PREGf_NOSCAN            0x00000040
-                                /* spare */
+#define PREGf_STCLASS_MATCH     0x00000080 /* stclass *is* the full match */
 #define PREGf_GPOS_SEEN         0x00000100
 #define PREGf_GPOS_FLOAT        0x00000200
 
@@ -1629,6 +1629,7 @@ enum trie_flags {
     TRIE_FOLD_NATIVE = 8,
     TRIE_FOLD_UNICODE = 16,
     TRIE_CP_NO_LATIN1_WORDS = 32, /* every trie word has a codepoint > 255 */
+    TRIE_STCLASS_MATCH = 64, /* AHO-CORASICK is able to do the match itself */
     TRIE_FOLD_MASK = TRIE_FOLD_NATIVE | TRIE_FOLD_UNICODE
 };
 
@@ -1654,7 +1655,7 @@ struct reg_trie_data_ {
     U32             statecount;      /* Build only - number of states in the states array 
                                         (including the unused zero state) */
     U32             wordcount;       /* Build only */
-    U8              prop_flags;      /* TRIE_CP_* and TRIE_FOLD_* bit mask */
+    U8              prop_flags;      /* TRIE_CP_*, TRIE_FOLD_*, TRIE_STCLASS_MATCH bit mask */
     U16             before_paren;
     U16             after_paren;
 #ifdef DEBUGGING
@@ -1763,6 +1764,7 @@ typedef struct reg_ac_data_ reg_ac_data;
 #define RE_TRIE_MAXBUF_INIT 655360
 #define RE_TRIE_MAXBUF_NAME "\022E_TRIE_MAXBUF"
 #define RE_TRIE_PREFER_LONG_NAME "\022E_TRIE_PREFER_LONG"
+#define RE_NO_STCLASS_MATCH "\022E_NO_STCLASS_MATCH"
 #define RE_DEBUG_FLAGS "\022E_DEBUG_FLAGS"
 
 #define RE_COMPILE_RECURSION_INIT 1000

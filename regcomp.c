@@ -2402,6 +2402,91 @@ Perl_re_op_compile(pTHX_ SV ** const patternp, int pat_count,
     if (RExC_rx->intflags & PREGf_ANCH)
         RExC_rx->extflags |= RXf_IS_ANCHORED;
 
+    /* If there is a stclass, is it capable of finding the entire match by itself? */
+    if (RE_OPTIMIZE_STCLASS_MATCH && RExC_rxi->regstclass && RExC_rx->nparens == 0
+            && !( RExC_seen & (REG_GPOS_SEEN|REG_RECURSE_SEEN|
+                               REG_VERBARG_SEEN|REG_CUTGROUP_SEEN) )
+    ) {
+        const regnode * const first = RExC_rxi->program + 1;
+        const regnode * const next = regnext((regnode *) first);
+        const regnode * const stclass = RExC_rxi->regstclass;
+        bool whole_match = false;
+
+        if (next && OP(next) == END) {
+            switch (OP(stclass)) {
+                /* Nodes matching exactly one character */
+                case ANYOF:
+                case ANYOFD:
+                case ANYOFH:
+                case ANYOFHb:
+                case ANYOFHr:
+                case ANYOFHs:
+                case ANYOFR:
+                case ANYOFRb:
+                case ANYOFHbbm:
+                case ANYOFM:
+                case NANYOFM:
+                case NEXACTb:
+                case POSIXA:
+                case POSIXD:
+                case POSIXU:
+                case NPOSIXA:
+                case NPOSIXD:
+                case NPOSIXU:
+                    assert(REGNODE_SIMPLE(OP(stclass)));
+                    /* FALLTHROUGH */
+                case LNBREAK: /* Matches 1 or 2 chars */
+                /* Folded nodes: find_byclass identifies the length */
+                case EXACTF:
+                case EXACTFU:
+                case EXACTFAA:
+                case EXACTFAA_NO_TRIE:
+                case EXACTFUP:
+                case EXACTFU_REQ8:
+                    whole_match = (stclass == first);
+                    break;
+                case AHOCORASICK:
+                    {
+                        /* Can only shortcut if AHO-CORASICK is guaranteed
+                         * to find the correct match, so no word can be a
+                         * prefix of another word. */
+                        const reg_ac_data * const ac = (reg_ac_data *)
+                            RExC_rxi->data->data[TRIE_DATA_SLOT(stclass)];
+                        const reg_trie_data * const trie = (reg_trie_data *)
+                            RExC_rxi->data->data[ac->trie];
+                        if (
+                            REGNODE_TYPE(OP(first)) == TRIE
+                            && TRIE_DATA_SLOT(first) == ac->trie
+                            && TRIE_LITERAL_TYPE(first) == EXACT
+                            && (trie->prop_flags & TRIE_STCLASS_MATCH)
+                        ) {
+                            /* Should be true through a combination of:
+                             *     TRIE_LITERAL_TYPE(first)== EXACT
+                             *     trie->prop_flags & TRIE_STCLASS_MATCH */
+                            assert(!TRIE_IS_FOLDED(trie));
+                            assert(!trie->jump);
+                            assert(trie->startstate == 1);
+                            assert(!trie->prefixlen_octets);
+                            assert(!trie->prefixlen_chars);
+                            assert(trie->minlen > 0);
+
+                            whole_match = true;
+                        }
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        if (whole_match) {
+            assert(minlen > 0);
+            SV * const no_stclass_match = get_sv(RE_NO_STCLASS_MATCH, 0);
+            if (!(no_stclass_match && SvTRUE(no_stclass_match)))
+                RExC_rx->intflags |= PREGf_STCLASS_MATCH;
+        }
+    }
+
 
     {
         /* this is used to identify "special" patterns that might result
@@ -4130,7 +4215,7 @@ S_reg(pTHX_ RExC_state_t *pRExC_state, I32 paren, I32 *flagp, U32 depth)
                 ) {
                     if (RExC_pm_flags & PMf_USE_RE_EVAL)
                         FAIL("panic: Sequence (?{...}): no code block found\n");
-                    FAIL("Eval-group not allowed at runtime, use re 'eval'");
+                    FAIL("Eval-group not allowed at runtime by default (see perlre)");
                 }
                 /* this is a pre-compiled code block (?{...}) */
                 cb = &pRExC_state->code_blocks->cb[pRExC_state->code_index];
@@ -5768,7 +5853,8 @@ S_grok_bslash_N(pTHX_ RExC_state_t *pRExC_state,
     RExC_start = save_start;
     RExC_parse_set(endbrace);
     RExC_end = orig_end;
-    SET_recode_x_to_native(true);
+    /* Recoding is only for the substitute parse of \N{U+...} */
+    SET_recode_x_to_native(false);
 
     SvREFCNT_dec_NN(substitute_parse);
 
@@ -6890,10 +6976,21 @@ S_regatom(pTHX_ RExC_state_t *pRExC_state, I32 *flagp, U32 depth)
                          * were 118 capture buffers defined already in the
                          * pattern.  */
 
-                        /* NOTE, RExC_npar is 1 more than the actual number of
-                         * parens we have seen so far, hence the "<" as opposed
-                         * to "<=" */
-                        if ( !isDIGIT(p[1]) || S_backref_value(p, RExC_end, NULL) < RExC_npar)
+                        /* NOTE, RExC_logical_npar is 1 more than the actual
+                         * number of capture group numbers we have seen so
+                         * far, hence the "<" as opposed to "<=".
+                         *
+                         * This must be the same test as the one that sent
+                         * us here to parse a literal.  A branch reset
+                         * makes groups share a number, so there can be
+                         * more groups than numbers.  If we counted groups
+                         * here we could decide that this is a backreference
+                         * after the other test decided that it is octal;
+                         * neither would consume it and the parse would
+                         * never advance. */
+                        if (   !isDIGIT(p[1])
+                            || S_backref_value(p, RExC_end, NULL)
+                                                        < RExC_logical_npar)
                         {  /* Not to be treated as an octal constant, go
                                    find backref */
                             p = oldp;
@@ -9741,8 +9838,12 @@ S_add_multi_match(pTHX_ AV* multi_char_matches, SV* multi_string, const STRLEN c
     AV* this_array;
     AV** this_array_ptr;
 
+    /* The list is mortal, as the class can croak or restart the parse
+     * before it is done with it.  Each string in it is mortal too, so the
+     * list takes a reference of its own, which its user frees when it
+     * takes the string out. */
     if (! multi_char_matches) {
-        multi_char_matches = newAV();
+        multi_char_matches = newAV_mortal();
     }
 
     if (av_exists(multi_char_matches, cp_count)) {
@@ -9754,7 +9855,7 @@ S_add_multi_match(pTHX_ AV* multi_char_matches, SV* multi_string, const STRLEN c
         av_store_simple(multi_char_matches, cp_count,
                  (SV*) this_array);
     }
-    av_push_simple(this_array, multi_string);
+    av_push_simple(this_array, SvREFCNT_inc_simple_NN(multi_string));
 
     return multi_char_matches;
 }
@@ -10198,8 +10299,12 @@ S_regclass(pTHX_ RExC_state_t *pRExC_state, I32 *flagp, U32 depth,
                                               process it */
                                 }
                                 else {
-                                    SV * multi_char_N = newSVpvn(backslash_N_beg,
-                                                 RExC_parse - backslash_N_beg);
+                                    /* Mortal, as add_multi_match() takes
+                                     * its own reference */
+                                    SV * multi_char_N = newSVpvn_flags(
+                                                 backslash_N_beg,
+                                                 RExC_parse - backslash_N_beg,
+                                                 SVs_TEMP);
                                     multi_char_matches
                                         = add_multi_match(multi_char_matches,
                                                           multi_char_N,
@@ -10326,6 +10431,10 @@ S_regclass(pTHX_ RExC_state_t *pRExC_state, I32 *flagp, U32 depth,
                     assert(prop_definition || strings);
 
                     if (strings) {
+                        /* Keep the strings and their code points together
+                         * so a parse failure or restart frees them all. */
+                        sv_2mortal((SV *) strings);
+
                         if (ret_invlist) {
                             if (! prop_definition) {
                                 RExC_parse_set(e + 1);
@@ -10344,28 +10453,30 @@ S_regclass(pTHX_ RExC_state_t *pRExC_state, I32 *flagp, U32 depth,
                                     " a multi-character sequence is illegal");
                             }
 
-                            /* For each multi-character string ... */
-                            while (av_count(strings) > 0) {
-                                /* ... Each entry is itself an array of code
-                                * points. */
-                                AV * this_string = (AV *) av_shift( strings);
-                                STRLEN cp_count = av_count(this_string);
-                                SV * final = newSV(cp_count ? cp_count * 4 : 1);
+                            const Size_t count = av_count(strings);
+                            for (Size_t i = 0; i < count; i++) {
+                                AV * const this_string = MUTABLE_AV(
+                                          *av_fetch_simple(strings, i, false));
+                                const STRLEN cp_count = av_count(this_string);
+
+                                /* Mortal, as REQUIRE_UTF8() can leave, and
+                                 * add_multi_match() takes its own
+                                 * reference */
+                                SV * const final = sv_2mortal(
+                                        newSV(cp_count ? cp_count * 4 : 1));
                                 SvPVCLEAR_FRESH(final);
 
-                                /* Create another string of sequences of \x{...} */
-                                while (av_count(this_string) > 0) {
-                                    SV * character = av_shift(this_string);
-                                    UV cp = SvUV(character);
+                                /* Write each code point as \x{...}. */
+                                for (Size_t j = 0; j < cp_count; j++) {
+                                    const UV cp = SvUV(*av_fetch_simple(
+                                                       this_string, j, false));
 
                                     if (cp > 255) {
                                         REQUIRE_UTF8(flagp);
                                     }
                                     sv_catpvf(final, "\\x{%" UVXf "}",
                                                                         cp);
-                                    SvREFCNT_dec_NN(character);
                                 }
-                                SvREFCNT_dec_NN(this_string);
 
                                 /* And add that to the list of such things */
                                 multi_char_matches
@@ -10374,7 +10485,6 @@ S_regclass(pTHX_ RExC_state_t *pRExC_state, I32 *flagp, U32 depth,
                                                             cp_count);
                             }
                         }
-                        SvREFCNT_dec_NN(strings);
                     }
 
                     if (! prop_definition) {    /* If we got only a string,
@@ -11140,6 +11250,7 @@ S_regclass(pTHX_ RExC_state_t *pRExC_state, I32 *flagp, U32 depth,
                     first_time = false;
 
                     sv_catpv(substitute_parse, SvPVX(this_sequence));
+                    SvREFCNT_dec_NN(this_sequence);
                 }
             }
         }
@@ -11193,7 +11304,6 @@ S_regclass(pTHX_ RExC_state_t *pRExC_state, I32 *flagp, U32 depth,
         RExC_start = RExC_copy_start_in_constructed = RExC_copy_start_in_input = save_start;
         RExC_end = save_end;
         RExC_in_multi_char_class = false;
-        SvREFCNT_dec_NN(multi_char_matches);
         SvREFCNT_dec(properties);
         SvREFCNT_dec(cp_list);
         SvREFCNT_dec(simple_posixes);
@@ -13849,6 +13959,7 @@ Perl_pregfree2(pTHX_ REGEXP *rx)
     SvREFCNT_dec(r->saved_copy);
 #endif
     Safefree(RXp_OFFSp(r));
+    Safefree(r->offs_utf8);
     if (r->offs_spare)
         Safefree(r->offs_spare);
     if (r->logical_to_parno) {
@@ -13965,6 +14076,9 @@ Perl_reg_temp_copy(pTHX_ REGEXP *dsv, REGEXP *ssv)
     /* If the copy needs offs_spare, it will lazily allocate it.*/
     drx->offs_spare = NULL;
     drx->offs_spare_used = FALSE;
+    drx->offs_utf8 = NULL;
+    drx->offs_utf8_valid = FALSE;
+    drx->subvalid = SvREFCNT_inc(srx->subvalid);
 
     if (srx->substrs) {
         int i;
@@ -14182,6 +14296,9 @@ Perl_re_dup_guts(pTHX_ const REGEXP *sstr, REGEXP *dstr, CLONE_PARAMS *param)
     /* If the clone needs offs_spare, it will lazily allocate it.*/
     ret->offs_spare = NULL;
     ret->offs_spare_used = FALSE;
+    ret->offs_utf8 = NULL;
+    ret->offs_utf8_valid = FALSE;
+    ret->subvalid = r->subvalid ? newSVuv(0) : NULL;
 
     if (ret->substrs) {
         /* Do it this way to avoid reading from *r after the StructCopy().
@@ -15167,8 +15284,9 @@ S_parse_uniprop_string(pTHX_
     const bool runtime,         /* true if this is being called at run time */
     const bool deferrable,      /* true if it's ok for the definition to not be
                                    known at this call */
-    AV ** strings,              /* To return string property values, like named
-                                   sequences */
+    AV ** strings,              /* Each string is an array of code points.
+                                   The caller owns the returned array of
+                                   strings and must release it. */
     bool *user_defined_ptr,     /* Upon return from this function it will be
                                    set to true if any component is a
                                    user-defined property */
@@ -15327,6 +15445,9 @@ S_parse_uniprop_string(pTHX_
                                                from the beginning, it has to be
                                                set past what we're stripping
                                                off */
+        /* The package is no longer part of lookup_name.  Clear its offset
+         * so the deferred-property fallback doesn't strip it again. */
+        lun_non_pkg_begin = 0;
         stripped_utf8_pkg = true;
     }
 
@@ -15413,24 +15534,32 @@ S_parse_uniprop_string(pTHX_
                     const char * error_msg;
                     const char * revised_name = name + i;
                     Size_t revised_name_len = name_len - (i + 1 + escaped);
+                    SV * const placeholder = newSVpvs("placeholder");
 
                     /* Currently, the only 'special_property' is name, which we
-                     * lookup in _charnames.pm */
+                     * lookup in _charnames.pm.  load_charnames() frees its
+                     * first argument only if it fails. */
 
-                    if (! load_charnames(newSVpvs("placeholder"),
+                    if (! load_charnames(placeholder,
                                          revised_name, revised_name_len,
                                          &error_msg))
                     {
                         sv_catpv(msg, error_msg);
                         goto append_name_to_msg;
                     }
+                    SvREFCNT_dec_NN(placeholder);
 
                     /* Farm this out to a function just to make the current
-                     * function less unwieldy */
+                     * function less unwieldy.  The list it makes is not
+                     * mortal; make it so, as the callers only copy from
+                     * it. */
                     if (handle_names_wildcard(revised_name, revised_name_len,
                                               &prop_definition,
                                               strings))
                     {
+                        if (prop_definition) {
+                            sv_2mortal(prop_definition);
+                        }
                         return prop_definition;
                     }
 
@@ -15493,7 +15622,8 @@ S_parse_uniprop_string(pTHX_
                 SvREFCNT_dec_NN(subpattern_re);
 
                 if (prop_definition) {
-                    return prop_definition;
+                    /* Mortal, as the callers only copy from it */
+                    return sv_2mortal(prop_definition);
                 }
 
                 sv_catpvs(msg, "No Unicode property value wildcard matches:");
@@ -15567,15 +15697,17 @@ S_parse_uniprop_string(pTHX_
             }
 
             /* Finished parsing, save the name into an SV */
-            character_name = newSVpvn(lookup_name + equals_pos, j - equals_pos);
+            character_name = newSVpvn(lookup_name + equals_pos,
+                                      j - equals_pos);
 
             /* Make sure _charnames is loaded.  (The parameters give context
-             * for any errors generated */
+             * for any errors generated.  It frees the name if it fails.) */
             table = load_charnames(character_name, name, name_len, &error_msg);
             if (table == NULL) {
                 sv_catpv(msg, error_msg);
                 goto append_name_to_msg;
             }
+            sv_2mortal(character_name);
 
             lookup_loose = get_cvs("_charnames::_loose_regcomp_lookup", 0);
             if (! lookup_loose) {
@@ -15603,13 +15735,15 @@ S_parse_uniprop_string(pTHX_
             LEAVE ;
             POPSTACK;
 
+            sv_2mortal(character);
             if (! SvOK(character)) {
                 goto failed;
             }
 
             cp = valid_utf8_to_uv((U8 *) SvPVX(character), &character_len);
             if (character_len == SvCUR(character)) {
-                prop_definition = add_cp_to_invlist(NULL, cp);
+                /* Mortal, as the callers only copy from it */
+                prop_definition = sv_2mortal(add_cp_to_invlist(NULL, cp));
             }
             else {
                 AV * this_string;
@@ -16651,11 +16785,12 @@ S_handle_names_wildcard(pTHX_ const char * wname, /* wildcard name to match */
         return false;
     }
 
-    names_string = sv_2mortal(SvRV(names_string));
+    /* Free the references when done, and with them what they refer to */
+    names_string = SvRV(sv_2mortal(names_string));
     all_names_start = SvPVX(names_string);
     cur_pos = all_names_start;
 
-    algorithmic_names = sv_2mortal(SvRV(algorithmic_names));
+    algorithmic_names = SvRV(sv_2mortal(algorithmic_names));
 
     /* Compile the subpattern consisting of the name being looked for */
     subpattern_re = compile_wildcard(wname, wname_len, false /* /-i */ );

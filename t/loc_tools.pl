@@ -20,6 +20,12 @@ my %known_bad_locales = (   # XXX eventually will need version info if and
     solaris => [ 'vi_VN.UTF-8', ],  # Use of U+A8 segfaults: GH #20578
     cygwin => [ 'bs_BA', 'uz_UZ', ], # As of v5.44 and gcc 14.4.
                    # See http://nntp.perl.org/group/perl.perl5.porters/271040 
+    darwin => [
+                'zh_HK.Big5HKSCS',  # Is multi-byte, but system thinks is
+                                    # single-byte
+                'kk_KZ.PT154'    ,  # Thinks the 25 chars B-Z are both upper-
+                                    # and lowercase
+              ],
 );
 
 eval { require POSIX; POSIX->import('locale_h'); };
@@ -145,27 +151,44 @@ my $gathering_platform_locales = 0; # Should we gather locales, or use the
                                     # cache?
 my %seen;   # Used to avoid duplicates
 
-sub _trylocale ($$$$) { # For use only by other functions in this file!
+sub _trylocale ($$$$;$) { # For use only by other functions in this file!
 
     # Adds the locale given by the first parameter to the list given by the
     # 3rd iff the platform supports the locale in each of the category numbers
     # given by the 2nd parameter, which is either a single category or a
     # reference to a list of categories.
     #
-    # The 4th parameter is true if to accept locales that aren't apparently
-    # fully compatible with Perl.
+    # The 4th parameter is non-zero if to accept locales that aren't apparently
+    # fully compatible with Perl.  And if it is a reference to a hash, the sub
+    # will set
+    #   $hash->{$first_parameter} = "reason for incompatibility"
+    # This is skipped if the locale has already been dealt with
+    #
+    # The optional 5th parameter is true if the locale being tried is just
+    # prospective; that is, the caller thinks the name could be one on this
+    # platform, but is unsure -- it's on a fishing expedition of possible
+    # locales.  When true, this routine doesn't consider it a problem worth
+    # noting that the locale doesn't exist.
 
     my $locale = shift;
     my $categories = shift;
     my $list = shift;
     my $allow_incompatible = shift;
+    my $just_fishing = shift // 0;
 
     my $normalized_locale = lc ($locale =~ s/\W//gr);
-    return if ! $locale || grep { $normalized_locale eq lc ($_ =~ s/\W//gr) } @$list;
+    return if ! $locale
+           || grep { $normalized_locale eq lc ($_ =~ s/\W//gr) } @$list;
+
+    my $bad_reason = "";    # Text reason locale is incompatible
 
     # This is a toy (pig latin) locale that is not fully implemented on some
     # systems
-    return if $locale =~ / ^ pig $ /ix;
+    if ($locale =~ / ^ pig $ /ix) {
+        $bad_reason = "Presumed toy locale that platforms don't usually"
+                    . " actually implement";
+        goto do_return;
+    }
 
     # Certain platforms have a crippled locale system in which setlocale
     # returns success for just about any possible locale name, but if anything
@@ -180,7 +203,6 @@ sub _trylocale ($$$$) { # For use only by other functions in this file!
         my @bad_locales = $known_bad_locales{$^O}->@*;
         return if grep { $locale eq $_ } @bad_locales;
     }
-
 
     my $badutf8 = 0;
     my $plays_well = 1;
@@ -214,16 +236,21 @@ sub _trylocale ($$$$) { # For use only by other functions in this file!
         my $save_locale = setlocale($category);
         if (! $save_locale) {
             _my_fail("Verify could save previous locale");
-            return;
+            goto do_return;
         }
 
         # Incompatible locales aren't warned about unless using locales.
         use locale;
 
         my $cur_result = setlocale($category, $locale);
-        return unless defined $cur_result;
+        unless (defined $cur_result) {
+            $bad_reason = "setlocale() failed to set to this locale"
+                                                         unless $just_fishing;
+            goto do_return;
+        }
 
-        # Use filename not return value to survive trip through LC_* environment variables
+        # Use filename not return value to survive trip through LC_*
+        # environment variables
         $cur_result = $locale if $^O eq 'VMS';
 
         no locale;
@@ -244,19 +271,32 @@ sub _trylocale ($$$$) { # For use only by other functions in this file!
             die "Couldn't restore locale '$save_locale', category $category;"
               . $error_text;
         }
+
         if ($badutf8) {
-            _my_fail("Verify locale name doesn't contain malformed utf8");
-            return;
+            $bad_reason = "Locale name contains malformed utf8";
+            goto do_return;
         }
 
-        return if $unsupported;
+        if ($unsupported) {
+            $bad_reason = "Locale is unsupported by Perl";
+            goto do_return;
+        }
 
         # Commas in locale names are bad in Windows, and there is a bug in
         # some versions where setlocale() turns a legal input locale name into
         # an illegal return value, which it can't later parse.
-        return if $cur_result =~ /,/;
+        if ($cur_result =~ /,/) {
+            $bad_reason = "'$cur_result' has a comma in it"
+                        . " by the platform's setlocale(), which may not be"
+                        . " parseable";
+            goto do_return;
+        }
 
-        return unless $plays_well || $allow_incompatible;
+        if (! $plays_well && ! $allow_incompatible) {
+            $bad_reason = "Some operations behave incompatibly with Perl's"
+                        . " expectations";
+            goto do_return;
+        }
 
         if (! defined $result) {    # First time
 
@@ -295,12 +335,20 @@ sub _trylocale ($$$$) { # For use only by other functions in this file!
                 # match what we already have for a previous category for this
                 # same input locale, it's problematic, so discard this whole
                 # locale.
-                return;
+                $bad_reason = "Strange inconsistent results";
+                goto do_return;
             }
         }
     }
 
     push @$list, $result;
+
+  do_return:
+    if ($bad_reason && $allow_incompatible && ref $allow_incompatible) {
+        $allow_incompatible->{$locale} = $bad_reason;
+    }
+
+    return;
 }
 
 sub _decode_encodings { # For use only by other functions in this file!
@@ -475,10 +523,14 @@ sub locales_enabled(;$) {
 
 sub find_locales ($;$) {
 
-    # Returns an array of all the locales we found on the system.  If the
-    # optional 2nd parameter is non-zero, the list includes all found locales;
-    # otherwise it is restricted to those locales that play well with Perl, as
-    # far as we can easily determine.
+    # Returns an array of all the compatible locales we found on the system.
+    # If the optional 2nd parameter is non-zero, the list includes all such
+    # locales; otherwise it is restricted to those locales that play well with
+    # Perl, as far as we can easily determine.  If that 2nd parameter is a
+    # hash ref, it will be populated with the system's locales that are
+    # incompatible with Perl:  each key is the name of an incompatible locale,
+    # and its corresponding value is a textual description as to why it is
+    # incompatible.
     #
     # The first parameter is either a single locale category or a reference to
     # a list of categories to find valid locales for it (or in the case of
@@ -548,20 +600,12 @@ sub find_locales ($;$) {
                         if defined $Config{d_setlocale_accepts_any_locale_name};
 
         foreach (1..16) {
-            _trylocale("ISO8859-$_", \@categories, \@Locale,
-                       $allow_incompatible);
-            _trylocale("iso8859$_", \@categories, \@Locale,
-                       $allow_incompatible);
-            _trylocale("iso8859-$_", \@categories, \@Locale,
-                       $allow_incompatible);
-            _trylocale("iso_8859_$_", \@categories, \@Locale,
-                       $allow_incompatible);
-            _trylocale("isolatin$_", \@categories, \@Locale,
-                       $allow_incompatible);
-            _trylocale("isolatin-$_", \@categories, \@Locale,
-                       $allow_incompatible);
-            _trylocale("iso_latin_$_", \@categories, \@Locale,
-                       $allow_incompatible);
+            foreach my $spelling (qw(ISO8859- iso8859 iso8859- iso_8859_
+                                     isolatin isolatin- iso_latin_))
+            {
+                _trylocale("$spelling$_", \@categories, \@Locale,
+                           $allow_incompatible, 'just-fishing');
+            }
         }
 
         # Sanitize the environment so that we can run the external 'locale'
@@ -654,34 +698,34 @@ sub find_locales ($;$) {
                 my @enc = _decode_encodings($encodings);
                 foreach my $loc (split(/ /, $locale_name)) {
                     _trylocale($loc, \@categories, \@Locale,
-                               $allow_incompatible);
+                               $allow_incompatible, 'just-fishing');
                     foreach my $enc (@enc) {
                         _trylocale("$loc.$enc", \@categories, \@Locale,
-                                   $allow_incompatible);
+                                   $allow_incompatible, 'just-fishing');
                     }
                     $loc = lc $loc;
                     foreach my $enc (@enc) {
                         _trylocale("$loc.$enc", \@categories, \@Locale,
-                                   $allow_incompatible);
+                                   $allow_incompatible, 'just-fishing');
                     }
                 }
                 foreach my $lang (split(/ /, $language_codes)) {
                     _trylocale($lang, \@categories, \@Locale,
-                               $allow_incompatible);
+                               $allow_incompatible, 'just-fishing');
                     foreach my $country (split(/ /, $country_codes)) {
                         my $lc = "${lang}_${country}";
                         _trylocale($lc, \@categories, \@Locale,
-                                   $allow_incompatible);
+                                   $allow_incompatible, 'just-fishing');
                         foreach my $enc (@enc) {
                             _trylocale("$lc.$enc", \@categories, \@Locale,
-                                       $allow_incompatible);
+                                       $allow_incompatible, 'just-fishing');
                         }
                         my $lC = "${lang}_\U${country}";
                         _trylocale($lC, \@categories, \@Locale,
-                                   $allow_incompatible);
+                                   $allow_incompatible, 'just-fishing');
                         foreach my $enc (@enc) {
                             _trylocale("$lC.$enc", \@categories, \@Locale,
-                                       $allow_incompatible);
+                                       $allow_incompatible, 'just-fishing');
                         }
                     }
                 }
@@ -836,7 +880,6 @@ sub find_utf8_turkic_locale (;$) {
     return unless @turkics;
     return $turkics[0]
 }
-
 
 # returns full path to the directory containing the current source
 # file, inspired by mauke's Dir::Self

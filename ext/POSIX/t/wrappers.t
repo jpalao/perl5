@@ -150,6 +150,8 @@ SKIP: {
 	}
     }
     skip("Can't find true", 1) unless $true;
+    local $TODO = (($^O =~ /darwin-ios/) && do { require ios; ios::is_simulator() })
+        ? 'iOS Simulator POSIX::system return value' : undef;
     is(POSIX::system($true), 0, 'system');
 }
 

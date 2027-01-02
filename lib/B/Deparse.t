@@ -13,7 +13,7 @@ BEGIN {
 use warnings;
 use strict;
 
-my $tests = 72; # not counting those in the __DATA__ section
+my $tests = 75; # not counting those in the __DATA__ section
 
 use B::Deparse;
 my $deparse = B::Deparse->new();
@@ -665,6 +665,29 @@ EOF
     like $deparsed,
         qr/my \@rest = \@_\[1..\$#_];/m,
         'Deparsed signature with slurpy slurpy';
+}
+
+{
+    # In s'x$#c'R'x the $ is an end-of-line anchor followed by a /x
+    # comment, since single quotes suppress interpolation. Deparse
+    # escapes a $ that looks like the start of a variable, here $#c, which
+    # turns the anchor into a literal dollar sign. The deparsed code must
+    # still change "ax" and leave the literal 'ax$' alone.
+    my $orig = sub { my $s = shift; $s =~ s'x$#c'R'x; $s };
+    my $code = $deparse->coderef2text($orig);
+    my $copy = eval "sub $code";
+    ok($copy, "GH #17942: deparsed s'...'...' compiles")
+        or diag("error: $@");
+
+    SKIP: {
+        skip "deparsed code does not compile", 2 unless $copy;
+
+        local $::TODO = "GH #17942";
+        is($copy->("ax"), $orig->("ax"),
+           "GH #17942: deparsed s'x\$#c'R'x still matches at the end of the line");
+        is($copy->('ax$'), $orig->('ax$'),
+           "GH #17942: deparsed s'x\$#c'R'x does not match a literal dollar sign");
+    }
 }
 
 done_testing($tests);
@@ -1736,6 +1759,7 @@ keys $~;
 values $!;
 ####
 # readpipe with complex expression
+# SKIP ? $^O =~ /darwin-ios/ && "readpipe not supported"
 readpipe $a + $b;
 ####
 # aelemfast
@@ -1824,7 +1848,7 @@ CORE::given ($x) {
 CORE::evalbytes '';
 () = CORE::__SUB__;
 ####
-# SKIP ?$] < 5.017004 && "lexical subs not implemented on this Perl version"
+# SKIP ?($] < 5.017004 ? "lexical subs not implemented on this Perl version" : $^O =~ /darwin-ios/ ? "lexical subroutine deparsing is not supported on iOS" : "")
 # lexical subroutines and keywords of the same name
 # CONTEXT use feature 'lexical_subs', 'switch'; no warnings 'experimental'; no warnings 'deprecated';
 my sub default;
@@ -2274,7 +2298,7 @@ $a x= $b;
 # @_ with padrange
 my($a, $b, $c) = @_;
 ####
-# SKIP ?$] < 5.017004 && "lexical subs not implemented on this Perl version"
+# SKIP ?($] < 5.017004 ? "lexical subs not implemented on this Perl version" : $^O =~ /darwin-ios/ ? "lexical subroutine deparsing is not supported on iOS" : "")
 # lexical subroutine
 # CONTEXT use feature 'lexical_subs';
 no warnings "experimental::lexical_subs";
@@ -2286,7 +2310,7 @@ my sub f {
 }
 print f();
 ####
-# SKIP ?$] < 5.017004 && "lexical subs not implemented on this Perl version"
+# SKIP ?($] < 5.017004 ? "lexical subs not implemented on this Perl version" : $^O =~ /darwin-ios/ ? "lexical subroutine deparsing is not supported on iOS" : "")
 # lexical "state" subroutine
 # CONTEXT use feature 'state', 'lexical_subs';
 no warnings 'experimental::lexical_subs';
@@ -3266,6 +3290,7 @@ my($a, $b);
 my $x = CORE::sprintf('%s%s', $a, $b);
 ####
 # multiconcat with backticks
+# SKIP ? $^O =~ /darwin-ios/ && "multiconcat with backticks is not supported on iOS"
 my($a, $b);
 our $x;
 $x = `$a-$b`;

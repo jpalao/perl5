@@ -28,8 +28,6 @@ skip_all_without_unicode_tables();
 my $has_locales = locales_enabled('LC_CTYPE');
 my $utf8_locale = find_utf8_ctype_locale();
 
-plan tests => 6832 + 6 * $Config{uvsize};  # Update when adding/deleting tests.
-
 run_tests() unless caller;
 
 #
@@ -2432,8 +2430,11 @@ EOP
         # hence use a lot of C stack.
 
         # Compiling for all 100 nested captures blows the stack under
-        # clang and ASan; reduce.
-        my $max_captures = $Config{ccflags} =~ /sanitize/ ? 20 : 100;
+        # clang, ASan, and the embedded iOS runtime; reduce.
+        my $max_captures =
+            ($Config{ccflags} =~ /sanitize/ || $^O =~ /darwin-ios/)
+                ? 20
+                : 100;
 
         for my $i (1..100) {
             if ($i > $max_captures) {
@@ -2767,7 +2768,9 @@ EOP
                 fresh_perl_is($code, $expect, {}, "$bug - $test_name" );
             }
         }
-        {
+        SKIP: {
+            skip "iOS: process-global alarm has no logical interpreter affinity", 1
+              if $^O =~ /darwin-ios/;
             my $is_cygwin = $^O eq "cygwin";
             local $::TODO = "this flaps on github cygwin vm, but not on cygwin iron #18129"
               if $is_cygwin;
@@ -3288,6 +3291,105 @@ SKIP:
         is($str, "PQR", 'final string should be PQR');
     }
 
+    {
+        "x" =~ /(x)/;
+        {
+            "h" =~ /(h)/;
+            {
+                "z" =~ /(z)/;
+                goto OUT_OF_INNER;
+            }
+          OUT_OF_INNER:
+            is($1, "h", 'GH #21605: goto keeps the match in the target block');
+            ok("h" =~ //, 'GH #21605: // uses the pattern in the target block');
+        }
+    }
+
+    {
+        "x" =~ /(x)/;
+        {
+            my $s = "q";
+            $s =~ s/q/do { "z" =~ m{(z)}; goto OUT_OF_SUBST }/e;
+          OUT_OF_SUBST:
+            is($1, "x", 'goto out of s///e restores the outer capture');
+        }
+    }
+
+    {
+        "h" =~ /(h)/;
+        for (1) {
+            "z" =~ /(z)/;
+            goto OUT_OF_LOOP;
+        }
+      OUT_OF_LOOP:
+        is($1, "h", 'goto out of a loop keeps the match in the target block');
+    }
+
+    # Open bugs in the scoping of match results and of the empty pattern.
+    # Each is marked TODO until it is fixed.
+
+    {
+        # A recursive call that matches with the same op must not change
+        # the caller's $1. A call to a different op already restores it.
+        local $::TODO = "GH #6543";
+        my @got;
+        my $r;
+        $r = sub {
+            my ($str, $recurse) = @_;
+            $str =~ /(.*)/;
+            if ($recurse) {
+                $r->("bar", 0);
+                push @got, $1;
+            }
+        };
+        $r->("foo", 1);
+        undef $r;
+        is("@got", "foo", 'GH #6543: recursion through the same match op keeps the caller\'s $1');
+    }
+
+    {
+        # s//.../ must use the last successful pattern each time it runs,
+        # not the one it used on its first run.
+        local $::TODO = "GH #19907";
+        my @got;
+        for (my @list = ("ab", "cd")) {
+            /a/ || /c/;
+            s//($&)/;
+            push @got, $_;
+        }
+        is("@got", "(a)b (c)d", 'GH #19907: s//.../ follows the last successful pattern');
+    }
+
+    {
+        # Falling off the end of a loop body must undo the body's match
+        # as next does, so ${^LAST_SUCCESSFUL_PATTERN} and $& revert.
+        local $::TODO = "GH #21605";
+        my @got;
+        "x" =~ /x/;
+        for (0, 1) {
+            push @got, "${^LAST_SUCCESSFUL_PATTERN}";
+            /0/;
+            push @got, $&;
+        }
+        is("@got", "(?^:x) 0 (?^:x) x",
+           'GH #21605: a loop iteration restores the outer match when it ends');
+    }
+
+    # Open bug in the parsing of an interpolating pattern, marked TODO
+    # until it is fixed.
+
+    {
+        # In a pattern, \c\ takes the backslash as its character, so a
+        # following @a is literal, as it is in "\c\\@a".
+        my @a = ("a");
+        my $want = "\c\\@a";
+        is($want, chr(utf8::unicode_to_native(28)) . '@a',
+           'GH #14331: "\\c\\\\@a" in a string is the control character and a literal @a');
+
+        local $::TODO = "GH #14331";
+        ok($want =~ /^\c\\@a\z/, 'GH #14331: \\c\\ followed by @a in a pattern does not interpolate @a');
+    }
+
 
     # Various tests for regexes with code blocks interpolated from an
     # array, related to fixing GH #16627.
@@ -3418,7 +3520,7 @@ SKIP:
 
 
     {
-        # Test the super-linear cache
+        # Test the super-linear cache (SLC)
 
         # Use the minimum countdown before enabling the cache, to ensure
         # the cache is being exercised wherever possible:
@@ -3426,6 +3528,8 @@ SKIP:
 
         # RT #79152
         # Test the super-linear cache against nested quantifiers.
+        # See perlreguts for an explanation of why outer quantifiers
+        # with a minimum of 2 or more should disable the cache.
 
         ok("xayxay" =~ /^.*(x(a|bc)*y){2,}/,  'SLC RT #79152 1');
         is($&, "xayxay",                      'SLC RT #79152 1 $&');
@@ -3443,13 +3547,16 @@ SKIP:
             =~ /^(a*?)(?!(a{6}|a{5})*$)/,     'SLC +ve');
         is($+[1], "12",                       'SLC +ve $+[1]');
 
-        # Test running a nested external sub-pattern
+        # Test running a nested external sub-pattern: the inner pattern
+        # should run with any caches disabled.
 
         my $inner_qr = qr/(x(a|bc)*y)/;
         ok("xayxay" =~ /^.*(??{ $inner_qr }){2,3}/, 'SLC nested qr');
         is($&, "xayxay",                            'SLC nested qr $&');
 
-        # Non-regular items such as back-references
+        # The presence of non-regular items such as back-references should
+        # disable setting the cache for any WHILEMs to the left of the
+        # non-regular item.
 
         ok( "aaabbbaa"
           =~ /^
@@ -3465,10 +3572,21 @@ SKIP:
             "SLC backref"
         );
 
-        # multiple quantifiers
+        # Multiple quantifiers. Only the middle one goes super-linear:
+        # check that having a cache per quantifier works ok when not
+        # all caches gets enabled.
 
         ok("aa;bbbbbbbbbbbbbbbbbbbb;cc"
             =~ /^(aa?)*;(bb?)*bbbbbbbbbbbbbbbbbb;(cc?)*$/, "SLC multi");
+
+        # (?(cond)yes|no)
+        # The first cond at position 4 will try to match "xyz". This
+        # failure should *not* be cached, to allow a later cond to match
+        # "bcd" at that position.
+
+        my $count = 0;
+        ok("aaaabcd" =~ /^(aa?)*(?(?{$count++})bcd|xyz)/, "SLC cond");
+        is($&, "aaaabcd",                                 'SLC cond $&');
     }
 
     {
@@ -3526,6 +3644,7 @@ PROG
         PROG
     }
 
+    done_testing();
 } # End of sub run_tests
 
 1;

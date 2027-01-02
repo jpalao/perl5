@@ -4,7 +4,7 @@ use strict;
 use warnings;
 use Module::CoreList;
 
-our $VERSION = '5.20261119';
+our $VERSION = '5.20261220';
 our %utilities;
 
 sub utilities {
@@ -2331,6 +2331,13 @@ my %delta = (
     },
     5.045006 => {
         delta_from => 5.045005,
+        changed => {
+        },
+        removed => {
+        }
+    },
+    5.045007 => {
+        delta_from => 5.045006,
         changed => {
         },
         removed => {

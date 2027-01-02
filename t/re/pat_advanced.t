@@ -1338,6 +1338,22 @@ sub run_tests {
     }
 
     {
+        # The optimizer tries only the start positions where 'a' or 'q'
+        # can begin, while (??{""}) disables that and every position is
+        # tried. Skipping start positions that cannot match must not
+        # change the $REGERROR left by the failed match.
+        local $REGERROR;
+        "axy" =~ /a(*PRUNE:X)bc|qq/;
+        my $optimized = $REGERROR;
+        "axy" =~ /(??{""})a(*PRUNE:X)bc|qq/;
+        my $unoptimized = $REGERROR;
+
+        local $::TODO = "GH #16630";
+        is($optimized, $unoptimized,
+           'GH #16630: $REGERROR after a failed match does not depend on optimization');
+    }
+
+    {
         #Mindnumbingly simple test of (*THEN)
         for ("ABC","BAX") {
             ok /A (*THEN) X | B (*THEN) C/x, "Simple (*THEN) test";
@@ -2163,6 +2179,24 @@ EOP
 	object_ok($r, 'Regexp', $message);
     }
 
+    {
+        # Whether a lookbehind matches must not depend on which pattern
+        # ran before it. Earlier tests in this file already disturb it,
+        # so run it in a fresh perl.
+        local $::TODO = "GH #21787";
+        fresh_perl_is(<<~'PROG', "[b]\n[b]", {}, 'GH #21787: possessive lookbehind matches after another lookbehind');
+            my $m = "";
+            $m .= "[$&]" while "abba" =~ /(?<=b{1}+)b/g;
+            print "$m\n";
+
+            1 while "abba" =~ /(?<=)a{1}+/g;
+
+            $m = "";
+            $m .= "[$&]" while "abba" =~ /(?<=b{1}+)b/g;
+            print "$m\n";
+            PROG
+    }
+
     # RT #82610
     like 'foo/file.fob', qr,^(?=[^\.])[^/]*/(?=[^\.])[^/]*\.fo[^/]$,;
 
@@ -2374,6 +2408,15 @@ EOF
      qr/(.*)\/(.*)\/(.*)\.(?<=(?=(?:\.(?!\d+\b)\w{1,4}$)$)\.)(.*)$()/,
      "[perl #133948]";
 
+    {   # On EBCDIC platforms the \x{} escapes that a \N{} sequence becomes
+        # are converted from Unicode, but a later \x{} in the pattern is
+        # native.  On ASCII platforms the two are the same.
+        ok("AB\x{C1}" =~ /^\N{U+41.42}\x{C1}\z/,
+           '\x{} after a \N{U+...} sequence is a native code point');
+        ok("AB\x{C1}" =~ /^[\N{U+41.42}]\x{C1}\z/,
+           '... and after one in a bracketed class');
+    }
+
 
     # !!! NOTE!  Keep the following tests last -- they may crash perl
 
@@ -2546,6 +2589,20 @@ EOF
     {   # [perl #134034]    Previously assertion failure
         fresh_perl_is('use utf8; q!Ȧिम한글💣΢ყაოსაა!=~/(?li)\b{wb}\B(*COMMIT)0/;',
                       "", {}, "*COMMIT caused positioning beyond EOS");
+    }
+
+    {
+        # When fewer characters than the minimum match length are left,
+        # the start class search must not be given an end before its
+        # start.  A UTF-8 string can pass the length check in bytes and
+        # still be too short in characters.  This failed an assertion in
+        # DEBUGGING builds.
+
+        fresh_perl_is(<<'EOP', "F", {}, 'too few UTF-8 characters left for a start class search');
+my $s = "x\x{212a}b";
+pos($s) = 1;
+print $s =~ /[ac].../g ? "M" : "F";
+EOP
     }
 
     {   # [GH #17486]    Previously assertion failure
@@ -2741,6 +2798,16 @@ EOF_DEBUG_OUT
                     }',
                    { stderr => 'devnull' });
         is($?, 0, "No segfault; [GH 16627]");
+    }
+
+    {   # A named sequence in a pattern built at run time, after another
+        # sequence.  The pattern is UTF-8, as the sequence is above 0xFF.
+        fresh_perl_is(<<~'PROG', "ok", {},
+            my $pat = '^\N{U+41.42}\N{LATIN CAPITAL LETTER A WITH MACRON AND GRAVE}\z';
+            utf8::upgrade($pat);
+            print "AB\x{100}\x{300}" =~ /$pat/ ? "ok" : "not ok";
+            PROG
+            'a run-time \N{NAME} sequence after a \N{U+...} sequence');
     }
 
     { # GH #23388
